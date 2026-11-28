@@ -1,8 +1,8 @@
 # Toolstile
 
-**Let your coding agents touch prod. You approve the DELETEs.**
+**Give each coding agent its own access. Sign off on the risky calls.**
 
-Toolstile is an open-source MCP gateway that gives each coding agent its own endpoint with only the tools you allow. Mark a tool *Require approval* and its calls are refused until you approve the exact arguments in your browser.
+Toolstile is an open-source MCP gateway for delegating to coding agents the way you would to a new colleague. Each agent signs in separately and gets only the tools you allow. A call to a tool you mark *Require approval* is refused until you approve its exact arguments in your browser and the agent retries it. You see what each agent called, and you can take its access back.
 
 ```sh
 npx toolstile server start
@@ -10,19 +10,19 @@ npx toolstile server start
 
 Open the setup link it prints to create your account, then run `claude mcp add --transport http toolstile http://127.0.0.1:4310/mcp`.
 
-<img src="./.github/assets/approval-demo.gif" width="960" alt="Animated illustration: asked to remove the test signups from prod, Claude Code calls supabase__execute_sql with DELETE FROM users WHERE plan = 'free' through Toolstile and receives an approval-required result with a review link. The Approvals page shows the agent, the Supabase connection, the account used and the exact query; the reviewer sees the WHERE clause covers every free user and selects Deny. Nothing ran." />
+<img src="./.github/assets/approval-demo.gif" width="960" alt="Animated illustration of signing off on a call: asked to remove test signups, Claude Code calls supabase__execute_sql with DELETE FROM users WHERE plan = 'free' through Toolstile and receives an approval-required result with a review link. The Approvals page shows the agent, the Supabase connection, the account used and the exact query; the reviewer sees the WHERE clause covers every free user and selects Deny. Nothing ran." />
 
 [![Website](https://img.shields.io/badge/website-toolstile.com-1d4ed8?style=flat-square)](https://www.toolstile.com)
 [![Docs](https://img.shields.io/badge/docs-toolstile.com%2Fdocs-1d4ed8?style=flat-square)](https://www.toolstile.com/docs)
 [![License](https://img.shields.io/badge/license-Apache--2.0-1d4ed8?style=flat-square)](LICENSE)
 
-Connect your remote MCP servers once, then give Claude Code, Codex, Cursor and other agents one endpoint each. Upstream credentials stay in Toolstile, encrypted; agents never see them.
+Connect your MCP servers once, then let Claude Code, Codex, Cursor and other agents each sign in to Toolstile with their own credentials. The OAuth tokens and header values you set for upstream servers stay in Toolstile, encrypted, and are not sent to agents.
 
-Your client may already ask before it calls a tool. Toolstile keeps one set of rules for every client, enforced at the gateway, so they also hold for agents that run unattended or with prompts turned off, and you review calls that require approval in a browser, not in the terminal the agent runs in.
+Your client may already ask before it calls a tool. Toolstile keeps one set of rules for every client, applied at the gateway, so they also hold for agents that run unattended or with prompts turned off, and you review calls that require approval in a browser, not in the terminal the agent runs in. It is there to catch an agent's mistakes; see [Limitations](#limitations) for what local mode does not protect against.
 
 ## Try it
 
-Every path opens the same guided setup in the dashboard and ends with Claude Code calling a real MCP server through Toolstile. The steps assume [Claude Code](https://code.claude.com/docs) is installed; for other clients, see [Connect other agents](#connect-other-agents).
+Every path opens the same guided setup in the dashboard and ends with Claude Code calling a real MCP server through Toolstile and you approving one of its calls. The steps assume [Claude Code](https://code.claude.com/docs) is installed; for other clients, see [Connect other agents](#connect-other-agents).
 
 ### On your machine
 
@@ -40,6 +40,8 @@ Every path opens the same guided setup in the dashboard and ends with Claude Cod
 4. On **Access**, allow DeepWiki's tools for Claude Code and select **Save changes**.
 5. Restart Claude Code so it loads the tools, then ask: *"List the DeepWiki tools you have through Toolstile, then call one that only reads data and show me what it returns."* The call shows up under **Activity**.
 6. To see an approval, go back to **Access**, set one DeepWiki tool to **Require approval** for Claude Code and select **Save changes**. Ask Claude Code to call that tool: the call returns a review link and does not run. Open **Approvals**, check the exact arguments and select **Approve once**, then tell Claude Code to retry. The identical call runs once. If Claude Code reports a disconnect after you save, reconnect `toolstile` from `/mcp`.
+
+To take access back later, open **Devices & agents**, select **Remove agent** on its row and confirm. Its next request is refused; the other agents keep their access.
 
 [Local operation](docs/local-operation.md) covers administrator access for inviting other people, HTTPS and LAN access, upgrades and backups.
 
@@ -68,14 +70,18 @@ node scripts/local.mjs start
 
 ## What it does
 
-- **Approvals.** Mark a tool *Require approval* and a call to it returns a review link instead of running. After you approve the exact arguments in your browser, the agent retries the identical call. Approval is set per tool, not per statement: a tool that takes arbitrary input, such as one that runs SQL, asks for every call, reads included. See [approvals](docs/approvals.md).
-- **One endpoint per agent.** Each agent sees only what it has been granted, combined from all of your connections.
-- **Any MCP server.** Add a remote one by URL (Streamable HTTP or SSE) and sign in with OAuth or set headers; a bundled catalog fills in common servers. In local mode, operators can also run stdio servers as local commands.
-- **Per-agent access.** Allow everything, including tools added later, or pick individual tools, resources and prompts. Blocks always win. Rules can apply to all agents, including future ones.
-- **Tool review.** Turned on per connection: new or changed tool definitions are held until you accept them. See [tool review](docs/tool-review.md).
-- **Agents and devices.** Agents sign in through a consent page and appear under their device. Remove a device to revoke every agent on it. Scripts can use per-agent tokens with an expiry.
-- **Activity.** Call metadata is recorded by default. Payload capture is off until you start a time-limited capture for chosen agents and connections.
-- **Multi-user instances.** Invitation-only registration, recovery codes and optional SMTP, GitHub or Google sign-in. Each user's connections, credentials, agents and activity are private to them.
+Each part is a step you already take when you delegate work to a person.
+
+- **Give each agent its own access.** Every agent has its own credentials and grants, and from your connections it sees only what you granted it, combined in one tool list. Allow everything a connection offers, including tools added later, or pick individual tools, resources and prompts. Blocks always win. Rules can apply to all agents, including future ones.
+- **Sign off on the risky calls.** Mark a tool *Require approval* and a call to it returns a review link instead of running. After you approve the exact arguments in your browser, the agent retries the identical call. Approval is set per tool, not per statement: a tool that takes arbitrary input, such as one that runs SQL, asks for every call, reads included. See [approvals](docs/approvals.md).
+- **Keep the credentials yourself.** Set up each server's sign-in once, in Toolstile. Agents authenticate to Toolstile; the upstream OAuth tokens and header values stay there, encrypted.
+- **Re-read what changes.** Tool review, turned on per connection, holds new or changed tool definitions until you accept them. See [tool review](docs/tool-review.md).
+- **See what each agent did.** Activity records call metadata by default. Payload capture is off until you start a time-limited capture for chosen agents and connections.
+- **Take access back.** Agents sign in through a consent page and appear under their device. Remove one agent, or remove a device to revoke every agent on it. Scripts can use per-agent tokens with an expiry.
+
+Connect remote MCP servers over Streamable HTTP or SSE: add one by URL and sign in with OAuth or set headers; a bundled catalog fills in common servers. In local mode, operators can also run stdio servers as local commands.
+
+An instance can serve several people: invitation-only registration by default, recovery codes, optional email delivery over SMTP, and optional GitHub or Google sign-in. Each user's connections, credentials, agents and activity are private to them.
 
 Team workspaces and shared accounts are part of the hosted service only.
 
@@ -99,6 +105,7 @@ On the hosted service the address is `https://mcp.toolstile.com/mcp`. A new agen
 
 ## Limitations
 
+- In local mode Toolstile runs as your operating-system user and keeps its keys in its data directory. It checks what agents do through MCP; it does not stop a process running as the same user, such as an agent with a shell, from reading or changing that directory and recovering the stored credentials. For a stronger boundary, run Toolstile on a separate host that agents reach only through the gateway.
 - Stdio MCP servers run only in local mode, when the operator starts the server with `TOOLSTILE_STDIO=on` ([local commands](docs/local-operation.md#local-commands)). Container and Kubernetes deployments reach them through a stdio-to-HTTP bridge.
 - One application replica. MCP sessions reconnect after a restart.
 - Executables are published with each release; there is no container image yet. The `toolstile` npm package is the CLI that downloads and runs the server.
