@@ -10,7 +10,7 @@ npx toolstile server start
 
 Open the setup link it prints to create your account, then run `claude mcp add --transport http toolstile http://127.0.0.1:4310/mcp`.
 
-<img src="./.github/assets/approval-demo.gif" width="960" alt="Animated illustration of signing off on a call: asked to remove test signups, Claude Code calls supabase__execute_sql with DELETE FROM users WHERE plan = 'free' through Toolstile and receives an approval-required result with a review link. The Approvals page shows the agent, the Supabase connection, the account used and the exact query; the reviewer sees the WHERE clause covers every free user and selects Deny. Nothing ran." />
+<img src="./.github/assets/delegation-demo.gif" width="960" alt="Animated illustration of the Toolstile dashboard beside a terminal running Claude Code. On the Access page for a Supabase connection, Codex has execute_sql blocked; the owner opens Claude Code, sets execute_sql to Require approval and saves. Asked to remove the test signups, Claude Code calls execute_sql with DELETE FROM users WHERE plan = 'free'; Toolstile answers that approval is required and Claude Code stops. On the Approvals page the owner sees the query would delete every free user and denies it, so nothing runs. The Activity page lists the calls each agent made, and on Devices &amp; agents the owner removes Codex while Claude Code stays." />
 
 [![Website](https://img.shields.io/badge/website-toolstile.com-1d4ed8?style=flat-square)](https://www.toolstile.com)
 [![Docs](https://img.shields.io/badge/docs-toolstile.com%2Fdocs-1d4ed8?style=flat-square)](https://www.toolstile.com/docs)
