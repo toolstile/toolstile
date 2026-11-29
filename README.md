@@ -70,8 +70,6 @@ node scripts/local.mjs start
 
 ## What it does
 
-Each part is a step you already take when you delegate work to a person.
-
 - **Give each agent its own access.** Every agent has its own credentials and grants, and from your connections it sees only what you granted it, combined in one tool list. Allow everything a connection offers, including tools added later, or pick individual tools, resources and prompts. Blocks always win. Rules can apply to all agents, including future ones.
 - **Sign off on the risky calls.** Mark a tool *Require approval* and a call to it returns a review link instead of running. After you approve the exact arguments in your browser, the agent retries the identical call. Approval is set per tool, not per statement: a tool that takes arbitrary input, such as one that runs SQL, asks for every call, reads included. See [approvals](docs/approvals.md).
 - **Keep the credentials yourself.** Set up each server's sign-in once, in Toolstile. Agents authenticate to Toolstile; the upstream OAuth tokens and header values stay there, encrypted.
