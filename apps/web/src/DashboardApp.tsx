@@ -476,7 +476,14 @@ export function DashboardApp({
 				) : (
 					children
 				)}
-				{dialogs.catalog ? <CatalogDialog onClose={closeDialogs} /> : null}
+				{dialogs.catalog ? (
+					<CatalogDialog
+						// A dialog the catalog opened in its place stays open.
+						onClose={() =>
+							setDialogs((current) => (current.catalog ? {} : current))
+						}
+					/>
+				) : null}
 			</DashboardShell>
 		</DashboardAppContext.Provider>
 	);

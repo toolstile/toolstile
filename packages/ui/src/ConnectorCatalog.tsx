@@ -31,6 +31,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { Checkbox } from "./Checkbox";
 import { ConnectorLogo } from "./ConnectorLogo";
 import { controls } from "./Control.styles";
@@ -218,6 +219,11 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 		if (next === "featured") setQuery("");
 		results.current?.scrollTo({ top: 0 });
 	};
+	// Closes first, so focus is back on the catalog's opener when the URL dialog records it.
+	const custom = () => {
+		flushSync(props.onClose);
+		props.onCustom();
+	};
 	const tiles = () =>
 		Array.from(
 			grid.current?.querySelectorAll<HTMLElement>("[data-catalog-tile]") ?? [],
@@ -243,6 +249,8 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 		if (next === undefined) return;
 		event.preventDefault();
 		if (next < 0 && event.key === "ArrowUp") searchInput.current?.focus();
+		// The last row has no tile below it; focus stays put.
+		else if (next >= items.length && event.key === "ArrowDown") return;
 		else items[Math.max(0, Math.min(next, items.length - 1))]?.focus();
 	}
 	const renderTile = (entry: CatalogEntry) => {
@@ -358,7 +366,7 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 					<button
 						type="button"
 						{...stylex.props(s.navItem, s.custom)}
-						onClick={props.onCustom}
+						onClick={custom}
 					>
 						<PlugsConnectedIcon
 							size={16}
@@ -502,7 +510,7 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 										<button
 											type="button"
 											{...stylex.props(controls.button)}
-											onClick={props.onCustom}
+											onClick={custom}
 										>
 											Add custom URL
 										</button>
