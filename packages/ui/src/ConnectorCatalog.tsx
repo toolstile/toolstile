@@ -1,9 +1,8 @@
 import {
-	ArrowLeftIcon,
-	ArrowSquareOutIcon,
 	MagnifyingGlassIcon,
 	PlugsConnectedIcon,
-	PlusIcon,
+	SquaresFourIcon,
+	StarIcon,
 	WarningCircleIcon,
 	XIcon,
 } from "@phosphor-icons/react";
@@ -13,7 +12,6 @@ import {
 	applyCatalogFields,
 	type CatalogField,
 	type ConnectorCatalogEntry,
-	type ConnectorInventory,
 	type ConnectorSearch,
 	connectorCategories,
 	matchCatalogEntry,
@@ -26,6 +24,7 @@ import type {
 } from "@toolstile/api/contract";
 import {
 	type FormEvent,
+	type KeyboardEvent,
 	type ReactNode,
 	useEffect,
 	useId,
@@ -38,7 +37,6 @@ import { controls } from "./Control.styles";
 import { layout } from "./Layout.styles";
 import { ModalFrame } from "./ModalFrame";
 import { EmptyState } from "./Primitives";
-import { SelectField } from "./SelectField";
 import {
 	connectionNeedsSignIn,
 	connectionUnreachable,
@@ -58,25 +56,20 @@ export { leaveForSignIn, refreshOnReturn } from "./provider-sign-in";
 
 type Created = Awaited<ReturnType<ConnectorClient["connectConnector"]>>;
 type CatalogEntry = ConnectorCatalogEntry;
+type Category = NonNullable<ConnectorSearch["category"]>;
+/** What the grid lists: featured servers, every server, or one category. */
+type View = "featured" | "all" | Category;
 export type ConnectorCatalogProps = {
 	api: ConnectorClient;
 	scopeKey: string;
 	connections: Snapshot["connections"];
-	search: ConnectorSearch;
-	connectorId?: string;
-	basePath: string;
-	onSearch(search: ConnectorSearch): void;
-	navigate(path: string): void;
-	renderLink(props: {
-		to: string;
-		children: ReactNode;
-		className?: string;
-		"aria-current"?: "page";
-	}): ReactNode;
+	/** Asks to close the catalog; also called once a saved connection has been handed over. */
+	onClose(): void;
+	/** Leaves the catalog for the dialog that adds any server by its address. */
 	onCustom(): void;
 	/**
 	 * Runs after a connection is saved, with the form still open and busy; the host shows what
-	 * comes next. `isCurrent` turns false once the form closes, the view changes or the catalog
+	 * comes next. `isCurrent` turns false once the form closes, the scope changes or the catalog
 	 * unmounts; check it after any wait and before leaving the page. Resolve true when the
 	 * browser is leaving for the provider's sign-in, so the form stays busy until it does.
 	 */
@@ -99,18 +92,34 @@ const authLabel = {
 	bearer: "API key or access token",
 	none: "No sign-in",
 };
+const viewLabel = (view: View) =>
+	view === "featured"
+		? "Featured"
+		: view === "all"
+			? "All MCP servers"
+			: connectorCategories[view];
 
+/**
+ * The connector catalog as a dialog: sections and categories on the left, a searchable grid of
+ * MCP servers on the right. Choosing a server opens its connection form above the catalog, and
+ * the catalog closes once the host has the saved connection. Its search and section are dialog
+ * state, never in the URL. Browsing does not contact upstream servers.
+ */
 export function ConnectorCatalog(props: ConnectorCatalogProps) {
 	const { api, scopeKey } = props;
+	const titleId = useId();
 	const [state, setState] = useState<{
 		key?: string;
 		entries?: CatalogEntry[];
 		error?: string;
 	}>({});
 	const [retry, setRetry] = useState(0);
+	const [query, setQuery] = useState("");
+	// Unset until the person picks a section: featured servers when the catalog has any.
+	const [view, setView] = useState<View>();
 	const [selection, setSelected] = useState<{
 		entry: CatalogEntry;
-		viewKey: string;
+		scopeKey: string;
 		/** The catalog load the form opened in; another one means the scope changed. */
 		generation: number;
 		requestId: string;
@@ -119,10 +128,9 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 	} | null>(null);
 	// Saved connections by form request: a retry after the provider page continues, not re-adds.
 	const saved = useRef(new Map<string, Created>());
-	const viewKey = JSON.stringify([scopeKey, props.connectorId]);
-	const activeView = useRef(viewKey);
-	activeView.current = viewKey;
-	const selected = selection?.viewKey === viewKey ? selection : null;
+	const activeScope = useRef(scopeKey);
+	activeScope.current = scopeKey;
+	const selected = selection?.scopeKey === scopeKey ? selection : null;
 	const openForm = useRef(selected?.requestId);
 	openForm.current = selected?.requestId;
 	const mounted = useRef(true);
@@ -135,28 +143,8 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 	const fetchKey = JSON.stringify([scopeKey, retry]);
 	const requestGeneration = useRef(0);
 	const searchInput = useRef<HTMLInputElement>(null);
-	// "/" jumps to search, as in most catalogs, unless the person is already typing.
-	useEffect(() => {
-		const onKey = (event: KeyboardEvent) => {
-			const target = event.target;
-			if (
-				event.key !== "/" ||
-				event.metaKey ||
-				event.ctrlKey ||
-				event.altKey ||
-				(target instanceof Element &&
-					target.closest(
-						"input, textarea, select, [contenteditable=true], [role=dialog]",
-					))
-			)
-				return;
-			if (!searchInput.current) return;
-			event.preventDefault();
-			searchInput.current.focus();
-		};
-		document.addEventListener("keydown", onKey);
-		return () => document.removeEventListener("keydown", onKey);
-	}, []);
+	const results = useRef<HTMLDivElement>(null);
+	const grid = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const generation = ++requestGeneration.current;
 		setState({ key: fetchKey });
@@ -184,475 +172,366 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 			++requestGeneration.current;
 		};
 	}, [api, fetchKey]);
-	if (state.key === fetchKey && state.error)
-		return (
-			<div role="alert">
-				<EmptyState
-					icon={WarningCircleIcon}
-					title="Catalog unavailable"
-					action={
-						<button
-							type="button"
-							{...stylex.props(controls.button)}
-							onClick={() => setRetry((value) => value + 1)}
-						>
-							Try again
-						</button>
-					}
-				>
-					{state.error}
-				</EmptyState>
-			</div>
-		);
-	if (state.key !== fetchKey || !state.entries)
-		return (
-			<p role="status" {...stylex.props(s.muted)}>
-				Loading MCP servers…
-			</p>
-		);
-	const entries = state.entries;
-	const detail = props.connectorId
-		? entries.find((entry) => entry.slug === props.connectorId)
-		: undefined;
+	const current = state.key === fetchKey ? state : {};
+	const entries = current.entries ?? [];
+	const featuredCount = entries.filter((entry) => entry.featured).length;
+	const picked = view ?? (featuredCount ? "featured" : "all");
+	const search = query.trim();
+	// A search looks through every server; clearing it returns to the featured ones.
+	const active: View = search && picked === "featured" ? "all" : picked;
+	const category =
+		active === "featured" || active === "all" ? undefined : active;
+	const matches = searchConnectors(entries, {
+		query: search || undefined,
+		category,
+	});
+	const shown =
+		active === "featured" ? matches.filter((entry) => entry.featured) : matches;
+	const categoryCounts = Object.keys(connectorCategories)
+		.map((key) => ({
+			key: key as Category,
+			count: entries.filter((entry) =>
+				entry.categories.includes(key as Category),
+			).length,
+		}))
+		.filter(({ count }) => count);
 	// Display only: a connection belongs to the entry its URL display-matches.
-	const matching = (entry: CatalogEntry) =>
-		props.connections.filter(
-			(connection) => matchCatalogEntry(entries, connection.url) === entry,
-		);
-	const connectionCount = (entry: CatalogEntry) => matching(entry).length;
-	const open = (entry: CatalogEntry) => {
+	const connected = new Map<string, Snapshot["connections"]>();
+	for (const connection of props.connections) {
+		const match = matchCatalogEntry(entries, connection.url);
+		if (match)
+			connected.set(match.slug, [
+				...(connected.get(match.slug) ?? []),
+				connection,
+			]);
+	}
+	const open = (entry: CatalogEntry) =>
 		setSelected({
 			entry,
-			viewKey,
+			scopeKey,
 			generation: requestGeneration.current,
 			requestId: crypto.randomUUID(),
 		});
+	const choose = (next: View) => {
+		setView(next);
+		// Featured is a starting point, not a search scope.
+		if (next === "featured") setQuery("");
+		results.current?.scrollTo({ top: 0 });
 	};
-	const matches = searchConnectors(entries, props.search);
-	const filtered = Boolean(
-		props.search.query || props.search.category || props.search.auth,
-	);
-	const clearFilters = () => props.onSearch({});
-	const categoryCounts: Record<string, number> = Object.fromEntries(
-		Object.keys(connectorCategories).map((key) => [
-			key,
-			searchConnectors(entries, {
-				...props.search,
-				category: key as ConnectorSearch["category"],
-			}).length,
-		]),
-	);
-	// The name link stretches over the tile, so the whole tile opens the details.
+	const tiles = () =>
+		Array.from(
+			grid.current?.querySelectorAll<HTMLElement>("[data-catalog-tile]") ?? [],
+		);
+	// Arrow keys move through the grid row by row; up from the first row returns to search.
+	function onTileKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+		const items = tiles();
+		const index = items.indexOf(event.currentTarget);
+		if (index < 0 || event.altKey || event.metaKey || event.ctrlKey) return;
+		const columns = grid.current
+			? getComputedStyle(grid.current)
+					.gridTemplateColumns.split(" ")
+					.filter(Boolean).length || 1
+			: 1;
+		const next = {
+			ArrowRight: index + 1,
+			ArrowLeft: index - 1,
+			ArrowDown: index + columns,
+			ArrowUp: index - columns,
+			Home: 0,
+			End: items.length - 1,
+		}[event.key];
+		if (next === undefined) return;
+		event.preventDefault();
+		if (next < 0 && event.key === "ArrowUp") searchInput.current?.focus();
+		else items[Math.max(0, Math.min(next, items.length - 1))]?.focus();
+	}
 	const renderTile = (entry: CatalogEntry) => {
-		const saved = matching(entry);
+		const saved = connected.get(entry.slug) ?? [];
 		const count = saved.length;
 		// Saved but not signed in yet is not connected; the label matches the connections list.
 		const pending = saved.filter(connectionNeedsSignIn).length;
-		const method = entry.authMethods[0];
+		const status =
+			count === 0
+				? ""
+				: count === 1
+					? pending
+						? statusLabel("authentication required")
+						: "Connected"
+					: pending
+						? `${pending} of ${count} need sign-in`
+						: `${count} connected`;
 		return (
-			<article
+			<button
 				key={entry.slug}
-				{...stylex.props(stylex.defaultMarker(), s.card)}
+				type="button"
+				data-catalog-tile=""
+				title={entry.description}
+				aria-label={
+					count
+						? `${entry.name}, ${status}. Add another account`
+						: `Connect ${entry.name}`
+				}
+				{...stylex.props(s.tile)}
+				onClick={() => open(entry)}
+				onKeyDown={onTileKeyDown}
 			>
-				<div {...stylex.props(s.cardHeader)}>
-					<ConnectorLogo logoUrl={entry.logoUrl} size={32} />
-					<div {...stylex.props(s.identityText, s.cardIdentity)}>
-						<h3 {...stylex.props(s.cardTitle)}>
-							{props.renderLink({
-								to: `${props.basePath}/catalog/${entry.slug}`,
-								...stylex.props(s.nameLink),
-								children: entry.name,
-							})}
-						</h3>
-						<p {...stylex.props(s.publisher)}>
-							{/* Browser sign-in is the norm, so only other methods are named. */}
-							<span {...stylex.props(s.publisherText)}>
-								{[
-									entry.categories[0] &&
-										connectorCategories[entry.categories[0]],
-									count === 0 && method !== "oauth" && authLabel[method],
-								]
-									.filter(Boolean)
-									.join(" · ")}
+				<ConnectorLogo logoUrl={entry.logoUrl} size={44} />
+				<span {...stylex.props(s.tileName)}>{entry.name}</span>
+				{count ? (
+					<span {...stylex.props(s.tileStatus)}>
+						<span
+							aria-hidden="true"
+							{...stylex.props(
+								s.statusDot,
+								pending === count && s.statusDotPending,
+							)}
+						/>
+						{status}
+					</span>
+				) : null}
+			</button>
+		);
+	};
+	const navItem = (
+		key: View,
+		label: string,
+		count: number,
+		icon?: ReactNode,
+	) => (
+		<button
+			key={key}
+			type="button"
+			aria-pressed={active === key}
+			{...stylex.props(s.navItem, active === key && s.navSelected)}
+			onClick={() => choose(key)}
+		>
+			{icon}
+			<span {...stylex.props(s.navLabel)}>{label}</span>
+			<span {...stylex.props(s.navCount)}>{count}</span>
+		</button>
+	);
+	return (
+		<ModalFrame labelledBy={titleId} width="xl" onClose={props.onClose}>
+			<div {...stylex.props(s.card)}>
+				<h2 id={titleId} {...stylex.props(layout.visuallyHidden)}>
+					Add an MCP connection
+				</h2>
+				<div {...stylex.props(s.sidebar)}>
+					<p {...stylex.props(s.sidebarTitle)}>
+						MCP servers
+						{current.entries ? (
+							<span {...stylex.props(s.navCount)}>{entries.length}</span>
+						) : null}
+					</p>
+					{current.entries ? (
+						<nav aria-label="Catalog sections" {...stylex.props(s.nav)}>
+							{featuredCount
+								? navItem(
+										"featured",
+										"Featured",
+										featuredCount,
+										<StarIcon
+											size={16}
+											aria-hidden="true"
+											{...stylex.props(s.navIcon)}
+										/>,
+									)
+								: null}
+							{navItem(
+								"all",
+								"All",
+								entries.length,
+								<SquaresFourIcon
+									size={16}
+									aria-hidden="true"
+									{...stylex.props(s.navIcon)}
+								/>,
+							)}
+							{categoryCounts.length ? (
+								<p {...stylex.props(s.navHeading)}>Categories</p>
+							) : null}
+							{categoryCounts.map(({ key, count }) =>
+								navItem(key, connectorCategories[key], count),
+							)}
+						</nav>
+					) : null}
+					<button
+						type="button"
+						{...stylex.props(s.navItem, s.custom)}
+						onClick={props.onCustom}
+					>
+						<PlugsConnectedIcon
+							size={16}
+							aria-hidden="true"
+							{...stylex.props(s.navIcon)}
+						/>
+						<span {...stylex.props(s.navLabel)}>Custom URL</span>
+					</button>
+				</div>
+				<div {...stylex.props(s.main)}>
+					<div {...stylex.props(s.header)}>
+						<label {...stylex.props(s.search)}>
+							<span {...stylex.props(layout.visuallyHidden)}>
+								Search MCP servers
 							</span>
-						</p>
-					</div>
-					{count > 0 ? (
-						// A saved server shows its status in the action slot; adding another
-						// account appears beside it on hover or keyboard focus.
-						<div {...stylex.props(s.cardStatus)}>
+							<MagnifyingGlassIcon
+								aria-hidden="true"
+								size={18}
+								{...stylex.props(s.searchIcon)}
+							/>
+							<input
+								ref={searchInput}
+								data-autofocus
+								type="search"
+								value={query}
+								placeholder="Search MCP servers or tasks, like issue tracking"
+								autoComplete="off"
+								spellCheck={false}
+								{...stylex.props(controls.input, s.searchInput)}
+								onChange={(event) => setQuery(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Escape" && query) {
+										// Clears the search first; the next Escape closes the dialog.
+										event.preventDefault();
+										setQuery("");
+									} else if (event.key === "ArrowDown" && shown.length) {
+										event.preventDefault();
+										tiles()[0]?.focus();
+									} else if (
+										event.key === "Enter" &&
+										search &&
+										shown[0] &&
+										!event.nativeEvent.isComposing
+									) {
+										event.preventDefault();
+										open(shown[0]);
+									}
+								}}
+							/>
+						</label>
+						{query ? (
 							<button
 								type="button"
-								aria-label={`Add another account to ${entry.name}`}
-								title={`Add another ${entry.name} account`}
+								aria-label="Clear search"
 								{...stylex.props(
 									controls.button,
 									controls.small,
 									controls.quiet,
 									controls.iconOnly,
-									s.cardAction,
-									s.cardAddAnother,
 								)}
-								onClick={() => open(entry)}
+								onClick={() => {
+									setQuery("");
+									searchInput.current?.focus();
+								}}
 							>
-								<PlusIcon size={16} aria-hidden="true" />
+								<XIcon size={14} aria-hidden="true" />
 							</button>
-							<span
-								{...stylex.props(
-									s.connected,
-									pending === count && s.needsSignIn,
-								)}
-							>
-								<span
-									aria-hidden="true"
-									{...stylex.props(
-										s.connectedDot,
-										pending === count && s.needsSignInDot,
-									)}
-								/>
-								{count === 1
-									? pending
-										? statusLabel("authentication required")
-										: "Connected"
-									: pending
-										? `${count} connected, ${pending} ${pending === 1 ? "needs" : "need"} sign-in`
-										: `${count} connected`}
-							</span>
-						</div>
-					) : (
+						) : null}
 						<button
 							type="button"
-							aria-label={`Connect ${entry.name}`}
+							aria-label="Close dialog"
 							{...stylex.props(
 								controls.button,
-								controls.small,
-								s.cardAction,
-								s.cardConnect,
+								controls.quiet,
+								controls.iconOnly,
 							)}
-							onClick={() => open(entry)}
+							onClick={props.onClose}
 						>
-							Connect
+							<XIcon size={18} />
 						</button>
-					)}
-				</div>
-				<p title={entry.description} {...stylex.props(s.cardDescription)}>
-					{entry.description}
-				</p>
-			</article>
-		);
-	};
-	return (
-		<section aria-label="Connector catalog" {...stylex.props(s.stack)}>
-			{props.connectorId ? (
-				detail ? (
-					<article {...stylex.props(s.detail)}>
-						{props.renderLink({
-							to: `${props.basePath}/catalog`,
-							...stylex.props(s.back),
-							children: (
-								<>
-									<ArrowLeftIcon size={16} aria-hidden="true" /> All MCP servers
-								</>
-							),
-						})}
-						<header {...stylex.props(s.identity)}>
-							<ConnectorLogo logoUrl={detail.logoUrl} eager />
-							<div {...stylex.props(s.identityText)}>
-								<h2 {...stylex.props(layout.pageTitle)}>{detail.name}</h2>
-								<p {...stylex.props(s.publisher)}>
-									Published by {detail.publisher}
-								</p>
-							</div>
-						</header>
-						<p {...stylex.props(s.description)}>{detail.description}</p>
-						<div {...stylex.props(s.tags)}>
-							{detail.categories.map((key) => (
-								<span key={key} {...stylex.props(s.tag)}>
-									{connectorCategories[key]}
-								</span>
-							))}
-						</div>
-						<div {...stylex.props(s.detailsGrid)}>
-							<section {...stylex.props(s.detailSection)}>
-								<h3 {...stylex.props(s.smallTitle)}>What you can use it for</h3>
-								<ul {...stylex.props(s.list)}>
-									{detail.capabilities.map((text) => (
-										<li key={text}>{text}</li>
-									))}
-								</ul>
-							</section>
-							<section {...stylex.props(s.detailSection)}>
-								<h3 {...stylex.props(s.smallTitle)}>Before you connect</h3>
-								<p {...stylex.props(s.paragraph)}>{detail.requirements}</p>
-								{detail.setupNotice && (
-									<p {...stylex.props(s.muted)}>{detail.setupNotice}</p>
-								)}
-								<p {...stylex.props(s.muted)}>
-									Sign-in:{" "}
-									{detail.authMethods
-										.map((method) => authLabel[method])
-										.join(" or ")}
-								</p>
-							</section>
-						</div>
-						<ConnectorInventoryDetails
-							key={detail.slug}
-							api={api}
-							connectorId={detail.slug}
-						/>
-						<div {...stylex.props(s.detailActions)}>
-							<button
-								type="button"
-								{...stylex.props(controls.button, controls.primary)}
-								onClick={() => open(detail)}
-							>
-								<PlusIcon aria-hidden="true" />
-								{connectionCount(detail)
-									? "Add another account"
-									: `Connect ${detail.name}`}
-							</button>
-							<a
-								href={detail.documentation}
-								target="_blank"
-								rel="noreferrer"
-								{...stylex.props(s.link)}
-							>
-								Provider documentation{" "}
-								<ArrowSquareOutIcon size={16} aria-hidden="true" />
-							</a>
-						</div>
-					</article>
-				) : (
-					<EmptyState
-						icon={PlugsConnectedIcon}
-						title="Connector unavailable"
-						action={
-							<button
-								type="button"
-								{...stylex.props(controls.button)}
-								onClick={() => props.navigate(`${props.basePath}/catalog`)}
-							>
-								Browse catalog
-							</button>
-						}
-					>
-						It may have been removed from the catalog. Your existing connections
-						remain in Connected.
-					</EmptyState>
-				)
-			) : (
-				<>
-					{/* Search and categories stay in reach while the long grid scrolls. */}
-					<div {...stylex.props(s.toolbar)}>
-						<div {...stylex.props(s.filters)}>
-							<div {...stylex.props(s.search)}>
-								<label {...stylex.props(s.searchLabel)}>
-									<span {...stylex.props(layout.visuallyHidden)}>
-										Search connectors
-									</span>
-									<MagnifyingGlassIcon
-										aria-hidden="true"
-										size={16}
-										{...stylex.props(s.searchIcon)}
-									/>
-									<input
-										ref={searchInput}
-										type="search"
-										value={props.search.query ?? ""}
-										placeholder="Search MCP servers or tasks, like issue tracking"
-										aria-keyshortcuts="/"
-										{...stylex.props(controls.input, s.searchInput)}
-										onChange={(event) =>
-											props.onSearch({
-												...props.search,
-												query: event.target.value || undefined,
-											})
-										}
-										onKeyDown={(event) => {
-											if (event.key === "Escape" && props.search.query) {
-												event.preventDefault();
-												props.onSearch({ ...props.search, query: undefined });
-											}
-										}}
-									/>
-								</label>
-								{props.search.query ? (
-									<button
-										type="button"
-										aria-label="Clear search"
-										{...stylex.props(
-											controls.button,
-											controls.small,
-											controls.quiet,
-											controls.iconOnly,
-											s.clearSearch,
-										)}
-										onClick={() => {
-											props.onSearch({ ...props.search, query: undefined });
-											searchInput.current?.focus();
-										}}
-									>
-										<XIcon size={14} aria-hidden="true" />
-									</button>
-								) : (
-									<span aria-hidden="true" {...stylex.props(s.shortcut)}>
-										/
-									</span>
-								)}
-							</div>
-							<div {...stylex.props(s.method)}>
-								<SelectField
-									aria-label="Sign-in method"
-									value={props.search.auth ?? ""}
-									onValueChange={(value) =>
-										props.onSearch({
-											...props.search,
-											auth: (value || undefined) as ConnectorSearch["auth"],
-										})
-									}
-									items={[
-										{ value: "", label: "Any sign-in" },
-										...Object.entries(authLabel).map(([value, label]) => ({
-											value,
-											label,
-										})),
-									]}
-								/>
-							</div>
-							<button
-								type="button"
-								{...stylex.props(controls.button, s.custom)}
-								onClick={props.onCustom}
-							>
-								<PlugsConnectedIcon aria-hidden="true" /> Custom URL
-							</button>
-						</div>
-						<div {...stylex.props(s.categoryRow)}>
-							<fieldset
-								aria-label="Connector categories"
-								{...stylex.props(controls.fieldset, s.categories)}
-							>
-								{[
-									{ key: "", label: "All" },
-									...Object.entries(connectorCategories).map(
-										([key, label]) => ({ key, label }),
-									),
-								].map(({ key, label }) => (
-									<button
-										type="button"
-										key={key}
-										aria-pressed={(props.search.category ?? "") === key}
-										{...stylex.props(
-											s.category,
-											key !== "" && !categoryCounts[key] && s.emptyCategory,
-											(props.search.category ?? "") === key &&
-												s.selectedCategory,
-										)}
-										onClick={() =>
-											props.onSearch({
-												...props.search,
-												category: (key ||
-													undefined) as ConnectorSearch["category"],
-											})
-										}
-									>
-										{label}
-										{key && (
-											<span
-												{...stylex.props(
-													s.categoryCount,
-													(props.search.category ?? "") === key &&
-														s.categoryCountSelected,
-												)}
-											>
-												{categoryCounts[key]}
-											</span>
-										)}
-									</button>
-								))}
-							</fieldset>
-						</div>
 					</div>
-					{filtered && matches.length > 0 && (
-						<p aria-live="polite" {...stylex.props(s.count)}>
-							{matches.length}{" "}
-							{matches.length === 1 ? "MCP server" : "MCP servers"}
-							<button
-								type="button"
-								{...stylex.props(s.textButton)}
-								onClick={clearFilters}
-							>
-								Clear filters
-							</button>
-						</p>
-					)}
-					{matches.length ? (
-						(filtered
-							? [{ title: "", items: matches }]
-							: [
-									{
-										title: "Featured",
-										items: matches.filter((entry) => entry.featured),
-									},
-									{
-										title: "All MCP servers",
-										items: matches.filter((entry) => !entry.featured),
-									},
-								]
-						)
-							.filter((group) => group.items.length)
-							.map((group) => (
-								<section
-									key={group.title}
-									aria-label={group.title || "Results"}
-									{...stylex.props(s.group)}
+					<div ref={results} {...stylex.props(s.results)}>
+						{current.error ? (
+							<div role="alert">
+								<EmptyState
+									icon={WarningCircleIcon}
+									title="Catalog unavailable"
+									action={
+										<button
+											type="button"
+											{...stylex.props(controls.button)}
+											onClick={() => setRetry((value) => value + 1)}
+										>
+											Try again
+										</button>
+									}
 								>
-									{group.title && (
-										<h2 {...stylex.props(s.groupTitle)}>
-											{group.title}
-											<span {...stylex.props(s.groupCount)}>
-												{group.items.length}
-											</span>
-										</h2>
-									)}
-									<div {...stylex.props(s.grid)}>
-										{group.items.map((entry) => renderTile(entry))}
-									</div>
-								</section>
-							))
-					) : (
-						<EmptyState
-							icon={MagnifyingGlassIcon}
-							title={
-								props.search.query
-									? `No MCP servers match “${props.search.query.trim()}”`
-									: "No matching MCP servers"
-							}
-							action={
-								<div {...stylex.props(s.emptyActions)}>
-									<button
-										type="button"
-										{...stylex.props(controls.button)}
-										onClick={clearFilters}
-									>
-										Clear filters
-									</button>
-									<button
-										type="button"
-										{...stylex.props(controls.button)}
-										onClick={props.onCustom}
-									>
-										Add custom URL
-									</button>
+									{current.error}
+								</EmptyState>
+							</div>
+						) : !current.entries ? (
+							<p role="status" {...stylex.props(s.muted, s.loading)}>
+								Loading MCP servers…
+							</p>
+						) : shown.length ? (
+							<section aria-label={viewLabel(active)}>
+								<h3 {...stylex.props(s.resultsTitle)}>
+									{search
+										? `${viewLabel(active)} matching “${search}”`
+										: viewLabel(active)}
+									<span {...stylex.props(s.navCount, s.resultsCount)}>
+										{shown.length}
+									</span>
+								</h3>
+								<div ref={grid} {...stylex.props(s.grid)}>
+									{shown.map(renderTile)}
 								</div>
-							}
-						>
-							Try another server name or task. If the server is not listed, add
-							it by its URL.
-						</EmptyState>
-					)}
-				</>
-			)}
+							</section>
+						) : (
+							<EmptyState
+								icon={MagnifyingGlassIcon}
+								title={
+									search
+										? `No MCP servers match “${search}”`
+										: "No MCP servers here"
+								}
+								action={
+									<div {...stylex.props(s.emptyActions)}>
+										{search ? (
+											<button
+												type="button"
+												{...stylex.props(controls.button)}
+												onClick={() => {
+													setQuery("");
+													searchInput.current?.focus();
+												}}
+											>
+												Clear search
+											</button>
+										) : null}
+										<button
+											type="button"
+											{...stylex.props(controls.button)}
+											onClick={props.onCustom}
+										>
+											Add custom URL
+										</button>
+									</div>
+								}
+							>
+								Try another server name or task. If the server is not listed,
+								add it by its URL.
+							</EmptyState>
+						)}
+						<p aria-live="polite" {...stylex.props(layout.visuallyHidden)}>
+							{search && current.entries
+								? `${shown.length} ${shown.length === 1 ? "MCP server" : "MCP servers"}`
+								: ""}
+						</p>
+					</div>
+					<p aria-hidden="true" {...stylex.props(s.keys)}>
+						<span>
+							<kbd {...stylex.props(s.kbd)}>↑↓</kbd> navigate
+						</span>
+						<span>
+							<kbd {...stylex.props(s.kbd)}>↵</kbd> connect
+						</span>
+						<span>
+							<kbd {...stylex.props(s.kbd)}>esc</kbd> close
+						</span>
+					</p>
+				</div>
+			</div>
 			{selected &&
 				props.renderConnectionForm({
 					definition: selected.entry,
@@ -661,13 +540,13 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 					preview: (url) => api.previewConnection({ url }),
 					onClose: () => setSelected(null),
 					onSubmit: async (input, fields) => {
-						// The form, scope and page it opened in; any change since then cancels what follows.
-						const current = () =>
+						// The form and scope it opened in; any change since then cancels what follows.
+						const isCurrent = () =>
 							mounted.current &&
 							openForm.current === selected.requestId &&
 							selected.generation === requestGeneration.current &&
-							selected.viewKey === activeView.current;
-						if (!current()) return;
+							selected.scopeKey === activeScope.current;
+						if (!isCurrent()) return;
 						const { requestId } = selected;
 						let result = saved.current.get(requestId);
 						if (!result) {
@@ -678,143 +557,15 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 								now?.requestId === requestId ? { ...now, saved: true } : now,
 							);
 						}
-						if (!current()) return;
+						if (!isCurrent()) return;
 						// Browser sign-in starts from here; the form stays busy until the page leaves.
-						if (await props.onCreated(result, current)) return true;
-						if (!current()) return;
+						if (await props.onCreated(result, isCurrent)) return true;
+						if (!isCurrent()) return;
 						setSelected(null);
+						props.onClose();
 					},
 				})}
-		</section>
-	);
-}
-
-const inventorySource: Record<ConnectorInventory["source"], string> = {
-	discovery: "automatic discovery",
-	refresh: "an administrator's refresh",
-	docs: "provider documentation",
-};
-const plural = (count: number, word: string) =>
-	`${count} ${count === 1 ? word : `${word}s`}`;
-/** Last observed listing for the details page; a live connection still loads its own. */
-function ConnectorInventoryDetails({
-	api,
-	connectorId,
-}: {
-	api: ConnectorClient;
-	connectorId: string;
-}) {
-	const [state, setState] = useState<{
-		inventory?: ConnectorInventory | null;
-		error?: boolean;
-	}>({});
-	useEffect(() => {
-		const controller = new AbortController();
-		api
-			.connectorInventory({ connectorId }, { signal: controller.signal })
-			.then((inventory) => {
-				if (!controller.signal.aborted) setState({ inventory });
-			})
-			.catch(() => {
-				if (!controller.signal.aborted) setState({ error: true });
-			});
-		return () => controller.abort();
-	}, [api, connectorId]);
-	const after =
-		"The available tools, resources and prompts are refreshed from the server after you connect.";
-	if (state.error || state.inventory === null)
-		return <p {...stylex.props(s.muted)}>{after}</p>;
-	const inventory = state.inventory;
-	if (!inventory)
-		return (
-			<p role="status" {...stylex.props(s.muted)}>
-				Loading tools…
-			</p>
-		);
-	const observed = new Date(inventory.observedAt).toLocaleDateString(
-		undefined,
-		{ year: "numeric", month: "short", day: "numeric" },
-	);
-	const groups = [
-		{
-			title: "Tools",
-			items: inventory.tools.map((tool) => ({
-				key: tool.name,
-				name: tool.title ?? tool.name,
-				code: tool.title ? tool.name : undefined,
-				description: tool.description,
-				tags: [
-					tool.annotations?.readOnlyHint && "Read-only",
-					tool.annotations?.destructiveHint && "Destructive",
-				].filter((tag): tag is string => !!tag),
-			})),
-		},
-		{
-			title: "Resources",
-			items: inventory.resources.map((resource) => ({
-				key: resource.uri ?? resource.uriTemplate ?? resource.name,
-				name: resource.name,
-				code: resource.uri ?? resource.uriTemplate,
-				description: resource.description,
-				tags: resource.uriTemplate ? ["Template"] : [],
-			})),
-		},
-		{
-			title: "Prompts",
-			items: inventory.prompts.map((prompt) => ({
-				key: prompt.name,
-				name: prompt.name,
-				code: undefined,
-				description: prompt.description,
-				tags: [],
-			})),
-		},
-	].filter((group) => group.items.length);
-	return (
-		<section
-			aria-label="Tools, resources and prompts"
-			{...stylex.props(s.inventory)}
-		>
-			<p {...stylex.props(s.muted)}>
-				{[
-					plural(inventory.tools.length, "tool"),
-					plural(inventory.resources.length, "resource"),
-					plural(inventory.prompts.length, "prompt"),
-				].join(" · ")}
-				. Last observed {observed} by {inventorySource[inventory.source]}; a
-				connection loads the current list from the server.
-			</p>
-			{groups.map((group) => (
-				<section key={group.title} {...stylex.props(s.detailSection)}>
-					<h3 {...stylex.props(s.smallTitle)}>
-						{group.title}
-						<span {...stylex.props(s.categoryCount)}>{group.items.length}</span>
-					</h3>
-					<ul {...stylex.props(s.inventoryList)}>
-						{group.items.map((item) => (
-							<li key={item.key} {...stylex.props(s.inventoryItem)}>
-								<div {...stylex.props(s.inventoryName)}>
-									<span {...stylex.props(s.inventoryTitle)}>{item.name}</span>
-									{item.code && item.code !== item.name && (
-										<code {...stylex.props(s.inventoryCode)}>{item.code}</code>
-									)}
-									{item.tags.map((tag) => (
-										<span key={tag} {...stylex.props(s.tag)}>
-											{tag}
-										</span>
-									))}
-								</div>
-								{item.description && (
-									<p {...stylex.props(s.inventoryDescription)}>
-										{item.description}
-									</p>
-								)}
-							</li>
-						))}
-					</ul>
-				</section>
-			))}
-		</section>
+		</ModalFrame>
 	);
 }
 
@@ -895,8 +646,8 @@ export function ConnectorConnectionForm({
 		method === "bearer"
 			? "required"
 			: method === "none" &&
-					definition.authMethods[0] === "none" &&
-					definition.authMethods.includes("bearer")
+				  definition.authMethods[0] === "none" &&
+				  definition.authMethods.includes("bearer")
 				? "optional"
 				: null;
 	const [values, setValues] = useState<Record<string, string>>({});
@@ -1121,10 +872,288 @@ export function ConnectorConnectionForm({
 	);
 }
 
-const mobile = "@media (max-width: 650px)";
-// Matches Layout.styles: the page bar stops pinning at this width.
-const pageBarFlow = "@media (max-width: 760px)";
+// Matches ModalFrame: phones and small tablets get the compact frame.
+const touch = "@media (max-width: 760px)";
+const coarse = "@media (pointer: coarse)";
 const s = stylex.create({
+	// The catalog card: sections on the left, search and the server grid on the right. A fixed
+	// height keeps the dialog still while the grid's contents change.
+	card: {
+		display: "grid",
+		gridTemplateColumns: {
+			default: "232px minmax(0, 1fr)",
+			[touch]: "minmax(0, 1fr)",
+		},
+		gridTemplateRows: {
+			default: "minmax(0, 1fr)",
+			[touch]: "auto minmax(0, 1fr)",
+		},
+		height: {
+			default: "min(640px, calc(100dvh - 48px))",
+			[touch]: "calc(100dvh - 24px)",
+		},
+		overflow: "hidden",
+		backgroundColor: colors.popover,
+		color: colors.text,
+		borderRadius: geometry.corner,
+		boxShadow: elevation.high,
+		fontFamily: geometry.fontSans,
+	},
+	// A column of sections; on phones a strip of chips that scrolls sideways above the search.
+	sidebar: {
+		display: "flex",
+		flexDirection: { default: "column", [touch]: "row" },
+		alignItems: { default: "stretch", [touch]: "center" },
+		gap: { default: space.s0_5, [touch]: space.s1 },
+		minWidth: 0,
+		minHeight: 0,
+		padding: { default: space.s3, [touch]: space.s2 },
+		overflowX: { default: "hidden", [touch]: "auto" },
+		overflowY: { default: "auto", [touch]: "hidden" },
+		overscrollBehavior: "contain",
+		scrollbarWidth: { default: "thin", [touch]: "none" },
+		backgroundColor: colors.sidebarSurface,
+		boxShadow: {
+			default: `inset -1px 0 0 ${colors.line}`,
+			[touch]: `inset 0 -1px 0 ${colors.line}`,
+		},
+	},
+	sidebarTitle: {
+		display: { default: "flex", [touch]: "none" },
+		alignItems: "baseline",
+		justifyContent: "space-between",
+		gap: space.s2,
+		margin: 0,
+		paddingBlock: space.s1,
+		paddingInline: space.s3,
+		marginBlockEnd: space.s1,
+		fontSize: text.sectionTitle,
+		lineHeight: text.sectionTitleLeading,
+		fontWeight: 500,
+	},
+	nav: {
+		display: { default: "flex", [touch]: "contents" },
+		flexDirection: "column",
+		gap: space.s0_5,
+	},
+	navHeading: {
+		display: { default: "block", [touch]: "none" },
+		margin: 0,
+		marginBlockStart: space.s3,
+		paddingBlock: space.s1,
+		paddingInline: space.s3,
+		boxShadow: `inset 0 1px 0 ${colors.line}`,
+		paddingBlockStart: space.s3,
+		color: colors.muted,
+		fontSize: text.meta,
+		lineHeight: text.metaLeading,
+		fontWeight: 500,
+	},
+	navItem: {
+		display: "flex",
+		alignItems: "center",
+		gap: space.s2,
+		flexShrink: 0,
+		minHeight: size.control,
+		paddingBlock: space.s1,
+		paddingInline: space.s3,
+		borderWidth: 0,
+		borderRadius: geometry.corner,
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-visible": colors.hoverOverlay,
+		},
+		color: colors.text,
+		fontFamily: geometry.fontSans,
+		fontSize: text.body,
+		lineHeight: text.bodyLeading,
+		textAlign: "start",
+		whiteSpace: "nowrap",
+		cursor: "pointer",
+		outline: "none",
+	},
+	navSelected: {
+		backgroundColor: {
+			default: colors.navSelected,
+			":hover": colors.navSelected,
+			":focus-visible": colors.navSelected,
+		},
+		color: colors.action,
+		fontWeight: 500,
+	},
+	navIcon: { flexShrink: 0 },
+	navLabel: {
+		flexGrow: 1,
+		minWidth: 0,
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+	},
+	navCount: {
+		flexShrink: 0,
+		color: colors.muted,
+		fontSize: text.meta,
+		lineHeight: text.metaLeading,
+		fontWeight: 400,
+		fontVariantNumeric: "tabular-nums",
+	},
+	// Pinned to the bottom of the column; the last chip on phones.
+	custom: {
+		marginBlockStart: { default: "auto", [touch]: 0 },
+		color: {
+			default: colors.muted,
+			":hover": colors.text,
+			":focus-visible": colors.text,
+		},
+	},
+	main: {
+		display: "flex",
+		flexDirection: "column",
+		minWidth: 0,
+		minHeight: 0,
+	},
+	header: {
+		display: "flex",
+		alignItems: "center",
+		gap: space.s2,
+		paddingBlock: space.s3,
+		paddingInlineStart: { default: space.s4, [touch]: space.s3 },
+		paddingInlineEnd: space.s3,
+		boxShadow: `inset 0 -1px 0 ${colors.line}`,
+	},
+	search: {
+		position: "relative",
+		display: "flex",
+		alignItems: "center",
+		flexGrow: 1,
+		minWidth: 0,
+		color: colors.muted,
+	},
+	searchIcon: {
+		position: "absolute",
+		insetInlineStart: space.s3,
+		pointerEvents: "none",
+	},
+	searchInput: {
+		width: "100%",
+		minWidth: 0,
+		height: { default: 40, [coarse]: 44 },
+		minHeight: { default: 40, [coarse]: 44 },
+		paddingInlineStart: space.s10,
+		"::-webkit-search-cancel-button": { display: "none" },
+	},
+	results: {
+		flexGrow: 1,
+		minHeight: 0,
+		overflowY: "auto",
+		overscrollBehavior: "contain",
+		paddingBlock: space.s3,
+		paddingInline: { default: space.s4, [touch]: space.s3 },
+	},
+	loading: { padding: space.s2 },
+	resultsTitle: {
+		display: "flex",
+		alignItems: "baseline",
+		gap: 6,
+		margin: 0,
+		marginBlockEnd: space.s2,
+		paddingInline: space.s1,
+		color: colors.muted,
+		fontSize: text.meta,
+		lineHeight: text.metaLeading,
+		fontWeight: 500,
+		overflowWrap: "anywhere",
+	},
+	resultsCount: { opacity: 0.75 },
+	grid: {
+		display: "grid",
+		gridTemplateColumns: {
+			default: "repeat(auto-fill, minmax(132px, 1fr))",
+			[touch]: "repeat(auto-fill, minmax(104px, 1fr))",
+		},
+		gap: space.s1,
+	},
+	// A logo above the server's name; the whole tile is the button.
+	tile: {
+		display: "flex",
+		flexDirection: "column",
+		alignItems: "center",
+		gap: space.s2,
+		minWidth: 0,
+		paddingBlock: space.s3,
+		paddingInline: space.s2,
+		borderWidth: 0,
+		borderRadius: geometry.corner,
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-visible": colors.hoverOverlay,
+		},
+		color: colors.text,
+		fontFamily: geometry.fontSans,
+		fontSize: text.body,
+		lineHeight: "18px",
+		textAlign: "center",
+		cursor: "pointer",
+		outline: "none",
+	},
+	// Two lines at most; the description is in the tile's title.
+	tileName: {
+		maxWidth: "100%",
+		overflowWrap: "anywhere",
+		display: "-webkit-box",
+		WebkitBoxOrient: "vertical",
+		WebkitLineClamp: 2,
+		overflow: "hidden",
+	},
+	// Matches StatusBadge: a semantic dot beside plain text.
+	tileStatus: {
+		display: "inline-flex",
+		alignItems: "center",
+		gap: 6,
+		maxWidth: "100%",
+		marginBlockStart: -4,
+		color: colors.muted,
+		fontSize: text.meta,
+		lineHeight: text.metaLeading,
+		whiteSpace: "nowrap",
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+	},
+	statusDot: {
+		flexShrink: 0,
+		width: 6,
+		height: 6,
+		borderRadius: 999,
+		backgroundColor: colors.good,
+	},
+	statusDotPending: { backgroundColor: colors.action },
+	emptyActions: {
+		display: "flex",
+		flexWrap: "wrap",
+		justifyContent: "center",
+		gap: space.s2,
+	},
+	// Keyboard hints; pointer-only screens have no keyboard to hint at.
+	keys: {
+		display: { default: "flex", [coarse]: "none", [touch]: "none" },
+		justifyContent: "center",
+		gap: space.s4,
+		margin: 0,
+		paddingBlock: space.s2,
+		boxShadow: `inset 0 1px 0 ${colors.line}`,
+		color: colors.muted,
+		fontSize: text.meta,
+		lineHeight: text.metaLeading,
+	},
+	kbd: {
+		marginInlineEnd: space.s1,
+		paddingInline: space.s1,
+		borderRadius: geometry.cornerSmall,
+		backgroundColor: colors.insetTint,
+		fontFamily: geometry.fontMono,
+		fontSize: text.meta,
+	},
 	stack: {
 		display: "flex",
 		flexDirection: "column",
@@ -1137,257 +1166,12 @@ const s = stylex.create({
 		gap: space.s3,
 		minWidth: 0,
 	},
-	identityText: {
-		display: "flex",
-		flexDirection: "column",
-		minWidth: 0,
-	},
-	grid: {
-		display: "grid",
-		gridTemplateColumns: {
-			default: "repeat(3,minmax(0,1fr))",
-			"@media (max-width: 1150px)": "repeat(2,minmax(0,1fr))",
-			[mobile]: "minmax(0,1fr)",
-		},
-		// One elevated container frames the tiles; hairlines between them come from each tile's
-		// right and bottom edge, and the container clips the ones on its outer edges.
-		backgroundColor: colors.surface,
-		borderRadius: geometry.corner,
-		boxShadow: elevation.low,
-		overflow: "hidden",
-	},
-	// A flat selectable tile: no frame, a soft fill on hover.
-	card: {
-		position: "relative",
-		display: "flex",
-		flexDirection: "column",
-		alignItems: "stretch",
-		gap: 6,
-		paddingBlock: 14,
-		paddingInline: space.s4,
-		minWidth: 0,
-		boxShadow: `1px 0 0 ${colors.line}, 0 1px 0 ${colors.line}`,
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.hoverOverlay,
-			":focus-within": colors.hoverOverlay,
-		},
-		transitionProperty: "background-color",
-		transitionDuration: "150ms",
-	},
-	cardHeader: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s3,
-		minWidth: 0,
-	},
-	cardIdentity: { flexGrow: 1 },
-	// Above the stretched name link so the button keeps its own click. One edge for both states.
-	cardAction: {
-		position: "relative",
-		zIndex: 1,
-		alignSelf: "flex-start",
-		flexShrink: 0,
-		paddingInline: 12,
-	},
-	// A quiet ghost button: neutral at rest so 26 of them don't shout; cobalt with an edge
-	// while its tile is hovered or focused.
-	cardConnect: {
-		color: {
-			default: colors.muted,
-			[stylex.when.ancestor(":hover")]: colors.action,
-			[stylex.when.ancestor(":focus-within")]: colors.action,
-			":hover": colors.action,
-			":focus-visible": colors.action,
-		},
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.controlFillHover,
-			":focus-visible": colors.controlFillHover,
-		},
-		backgroundImage: "none",
-		boxShadow: "none",
-		borderColor: {
-			default: "transparent",
-			[stylex.when.ancestor(":hover")]: colors.controlBorder,
-			[stylex.when.ancestor(":focus-within")]: colors.controlBorder,
-			":hover": colors.controlBorderHover,
-			":focus-visible": colors.controlBorderHover,
-		},
-		fontSize: 13,
-		fontWeight: 500,
-	},
-	// Status and the hover-only "add another" share the Connect slot.
-	cardStatus: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s1,
-		flexShrink: 0,
-		alignSelf: "flex-start",
-		minHeight: 28,
-		// Lines the label's end up with the Connect label (the button's 12px inset).
-		paddingInlineEnd: 12,
-	},
-	cardAddAnother: {
-		paddingInline: 0,
-		color: {
-			default: colors.muted,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		opacity: {
-			default: 0,
-			[stylex.when.ancestor(":hover")]: 1,
-			[stylex.when.ancestor(":focus-within")]: 1,
-			"@media (pointer: coarse)": 1,
-		},
-		transitionProperty: "opacity",
-		transitionDuration: "120ms",
-	},
-	publisherText: { minWidth: 0 },
-	// Matches StatusBadge: a semantic dot beside plain 13px text.
-	connected: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: 6,
-		color: colors.text,
-		fontSize: 13,
-		lineHeight: "20px",
-		fontWeight: 400,
-		whiteSpace: "nowrap",
-	},
-	connectedDot: {
-		width: 6,
-		height: 6,
-		borderRadius: 999,
-		backgroundColor: colors.good,
-	},
-	needsSignIn: { color: colors.text },
-	needsSignInDot: { backgroundColor: colors.action },
-	cardTitle: {
-		margin: 0,
-		fontSize: text.sectionTitle,
-		lineHeight: text.sectionTitleLeading,
-		fontWeight: 500,
-		overflowWrap: "anywhere",
-	},
-	// The visible link stays one text line; on touch screens a taller hit area reaches 44px.
-	nameLink: {
-		color: colors.text,
-		textDecoration: "none",
-		outline: "none",
-		"::before": {
-			content: '""',
-			position: "absolute",
-			inset: 0,
-			borderRadius: geometry.corner,
-		},
-	},
-	publisher: {
-		display: "flex",
-		flexWrap: "wrap",
-		alignItems: "center",
-		columnGap: 6,
-		margin: 0,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		overflowWrap: "anywhere",
-	},
-	cardDescription: {
-		margin: 0,
-		color: colors.muted,
-		fontSize: 13,
-		lineHeight: "20px",
-		// Exactly two lines tall (clamped, full text in the title), so every tile in the grid has
-		// the same height whether its description wraps or not.
-		minHeight: 40,
-		display: "-webkit-box",
-		WebkitBoxOrient: "vertical",
-		WebkitLineClamp: 2,
-		overflow: "hidden",
-	},
-	// Pinned under the page bar, whose measured height PageHeader publishes; the bar scrolls
-	// away on phones.
-	toolbar: {
-		position: "sticky",
-		top: { default: "var(--page-header-height, 86px)", [pageBarFlow]: 0 },
-		zIndex: 4,
-		// Phones regroup into search, then sign-in beside Custom URL, then the chips.
-		display: { default: "flex", [mobile]: "grid" },
-		gridTemplateColumns: "minmax(0, 1fr) auto",
-		gridTemplateAreas: '"search search" "method custom" "chips chips"',
-		flexDirection: "column",
-		gap: space.s3,
-		marginBlock: `calc(-1 * ${space.s3})`,
-		paddingBlock: space.s3,
-		// Reaches past the tile container's 1px ring so scrolled tiles never peek beside it.
-		marginInline: -4,
-		paddingInline: 4,
-		backgroundColor: colors.page,
-	},
-	categoryRow: {
-		display: { default: "flex", [mobile]: "contents" },
-		alignItems: "center",
-		gap: space.s2,
-		minWidth: 0,
-	},
-	clearSearch: {
-		position: "absolute",
-		insetInlineEnd: space.s1,
-		color: colors.muted,
-	},
-	shortcut: {
-		position: "absolute",
-		insetInlineEnd: space.s2,
-		minWidth: 18,
-		paddingInline: space.s1,
-		borderRadius: geometry.cornerSmall,
-		backgroundColor: colors.insetTint,
-		color: colors.muted,
-		fontFamily: geometry.fontSans,
-		fontSize: text.meta,
-		lineHeight: "18px",
-		textAlign: "center",
-		pointerEvents: "none",
-		display: {
-			default: "block",
-			"@media (pointer: coarse)": "none",
-			[mobile]: "none",
-		},
-	},
-	group: {
-		display: "flex",
-		flexDirection: "column",
-		gap: space.s2,
-		minWidth: 0,
-	},
-	// A real section heading over each group of tiles.
-	groupTitle: {
-		margin: 0,
-		marginTop: space.s4,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 500,
-	},
-	groupCount: {
-		marginInlineStart: 6,
-		color: colors.muted,
-		fontSize: text.meta,
-		fontWeight: 400,
-		opacity: 0.75,
-		fontVariantNumeric: "tabular-nums",
-	},
 	textButton: {
-		marginInlineStart: space.s2,
 		padding: 0,
 		borderWidth: 0,
 		backgroundColor: "transparent",
 		color: colors.action,
-		fontSize: "inherit",
 		fontFamily: "inherit",
-		lineHeight: "inherit",
 		fontWeight: 500,
 		cursor: "pointer",
 		textDecoration: {
@@ -1396,238 +1180,7 @@ const s = stylex.create({
 			":focus-visible": "underline",
 		},
 	},
-	filters: {
-		display: { default: "flex", [mobile]: "contents" },
-		flexWrap: "wrap",
-		alignItems: "center",
-		gap: space.s2,
-	},
-	search: {
-		position: "relative",
-		display: "flex",
-		alignItems: "center",
-		flex: "1 1 320px",
-		gridArea: "search",
-		minWidth: 0,
-		color: colors.muted,
-	},
-	searchLabel: { display: "contents" },
-	searchIcon: {
-		position: "absolute",
-		insetInlineStart: space.s3,
-		pointerEvents: "none",
-	},
-	searchInput: {
-		height: 32,
-		minHeight: 32,
-		paddingBlock: 5,
-		width: "100%",
-		minWidth: 0,
-		paddingInlineStart: space.s8,
-		paddingInlineEnd: space.s8,
-		"::-webkit-search-cancel-button": { display: "none" },
-	},
-	method: {
-		flex: "0 0 160px",
-		gridArea: "method",
-		minWidth: 0,
-	},
-	custom: { gridArea: "custom" },
-	categories: {
-		borderWidth: 0,
-		margin: 0,
-		gridArea: "chips",
-		minWidth: 0,
-		// On phones the chips scroll sideways; the fade shows there are more.
-		maskImage: {
-			default: "none",
-			[mobile]: "linear-gradient(to right, #000 85%, transparent)",
-		},
-		// The same compact segmented control as the Approvals and Activity filters: left-aligned
-		// and hugging its segments; phones scroll it sideways.
-		display: "flex",
-		flexWrap: "nowrap",
-		flex: "0 1 auto",
-		width: "fit-content",
-		maxWidth: "100%",
-		overflowX: "auto",
-		scrollbarWidth: "none",
-		gap: 2,
-		padding: 2,
-		borderRadius: geometry.corner,
-		backgroundColor: colors.insetTint,
-	},
-	category: {
-		display: "inline-flex",
-		alignItems: "center",
-		justifyContent: "center",
-		gap: 6,
-		flex: "0 0 auto",
-		minHeight: { default: 28, "@media (pointer: coarse)": 44 },
-		paddingInline: 10,
-		borderWidth: 0,
-		borderRadius: geometry.cornerSmall,
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.hoverOverlay,
-			":focus-visible": colors.hoverOverlay,
-		},
-		color: {
-			default: colors.muted,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		fontFamily: geometry.fontSans,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-		fontWeight: 400,
-		whiteSpace: "nowrap",
-		cursor: "pointer",
-		outline: "none",
-	},
-	categoryCount: {
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 400,
-		fontVariantNumeric: "tabular-nums",
-		opacity: 0.8,
-	},
-	categoryCountSelected: { opacity: 1 },
-	emptyCategory: { opacity: 0.5 },
-	emptyActions: {
-		display: "flex",
-		flexWrap: "wrap",
-		justifyContent: "center",
-		gap: space.s2,
-	},
-	selectedCategory: {
-		backgroundColor: {
-			default: colors.surface,
-			":hover": colors.surface,
-			":focus-visible": colors.surface,
-		},
-		color: {
-			default: colors.text,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		fontWeight: 500,
-		boxShadow: elevation.low,
-	},
-	count: {
-		margin: 0,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-	},
-	tags: { display: "flex", flexWrap: "wrap", gap: space.s1 },
-	tag: {
-		backgroundColor: colors.insetTint,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		paddingBlock: space.s0_5,
-		paddingInline: 6,
-		borderRadius: geometry.cornerSmall,
-		whiteSpace: "nowrap",
-	},
-	// Plain page content under the page header; no frame of its own.
-	detail: {
-		display: "flex",
-		flexDirection: "column",
-		alignItems: "flex-start",
-		gap: space.s4,
-		minWidth: 0,
-	},
-	description: {
-		margin: 0,
-		maxWidth: "65ch",
-		fontSize: text.prose,
-		lineHeight: text.proseLeading,
-	},
-	detailsGrid: {
-		display: "grid",
-		alignSelf: "stretch",
-		gridTemplateColumns: {
-			default: "repeat(2,minmax(0,1fr))",
-			[mobile]: "minmax(0,1fr)",
-		},
-		gap: space.s6,
-		maxWidth: size.contentMax,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-	},
-	detailSection: {
-		display: "flex",
-		flexDirection: "column",
-		gap: space.s2,
-		minWidth: 0,
-	},
-	smallTitle: {
-		margin: 0,
-		fontSize: text.sectionTitle,
-		lineHeight: text.sectionTitleLeading,
-		fontWeight: 600,
-	},
-	list: { margin: 0, paddingInlineStart: space.s5 },
-	inventory: {
-		display: "flex",
-		flexDirection: "column",
-		gap: space.s4,
-		alignSelf: "stretch",
-		maxWidth: size.contentMax,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-	},
-	inventoryList: {
-		listStyle: "none",
-		margin: 0,
-		padding: 0,
-		display: "flex",
-		flexDirection: "column",
-	},
-	inventoryItem: {
-		display: "flex",
-		flexDirection: "column",
-		gap: space.s0_5,
-		paddingBlock: space.s2,
-		borderTopWidth: { default: 1, ":first-child": 0 },
-		borderTopStyle: "solid",
-		borderTopColor: colors.lineTint,
-		minWidth: 0,
-	},
-	inventoryName: {
-		display: "flex",
-		flexWrap: "wrap",
-		alignItems: "baseline",
-		gap: space.s2,
-		minWidth: 0,
-	},
-	inventoryTitle: { fontWeight: 500, overflowWrap: "anywhere" },
-	inventoryCode: {
-		fontFamily: geometry.fontMono,
-		fontSize: text.meta,
-		color: colors.muted,
-		overflowWrap: "anywhere",
-	},
-	inventoryDescription: {
-		margin: 0,
-		color: colors.muted,
-		overflowWrap: "anywhere",
-		// Long upstream text stays readable without dominating the list.
-		display: "-webkit-box",
-		WebkitBoxOrient: "vertical",
-		WebkitLineClamp: 3,
-		overflow: "hidden",
-	},
 	paragraph: { margin: 0, overflowWrap: "anywhere" },
-	detailActions: {
-		display: "flex",
-		alignItems: "center",
-		flexWrap: "wrap",
-		gap: space.s2,
-	},
 	muted: {
 		fontWeight: 400,
 		margin: 0,
@@ -1635,31 +1188,6 @@ const s = stylex.create({
 		fontSize: text.body,
 		lineHeight: text.bodyLeading,
 		overflowWrap: "anywhere",
-	},
-	link: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: space.s1,
-		minHeight: size.control,
-		color: colors.action,
-		fontSize: text.body,
-		fontWeight: 500,
-		textDecoration: "none",
-		":hover": { textDecoration: "underline" },
-		":focus-visible": { textDecoration: "underline" },
-	},
-	back: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: space.s2,
-		minHeight: size.control,
-		color: {
-			default: colors.muted,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		fontSize: text.body,
-		textDecoration: "none",
 	},
 	address: {
 		fontFamily: geometry.fontMono,
@@ -1676,7 +1204,6 @@ const s = stylex.create({
 		rowGap: space.s1,
 	},
 	switchMethod: {
-		marginInlineStart: 0,
 		fontSize: text.body,
 		lineHeight: text.bodyLeading,
 	},

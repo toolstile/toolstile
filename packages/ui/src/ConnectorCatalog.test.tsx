@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
-import type { ConnectorCatalogEntry } from "@toolstile/api/connectors";
+import {
+	type ConnectorCatalogEntry,
+	connectorCategories,
+} from "@toolstile/api/connectors";
 import type {
 	ConnectConnectorInput,
 	ConnectionPreview,
@@ -99,6 +102,13 @@ const button = (body: HTMLElement, text: string) => {
 		(element) => element.textContent?.trim() === text,
 	);
 	if (!match) throw new Error(`No button “${text}”`);
+	return match;
+};
+const tile = (body: HTMLElement, name: string) => {
+	const match = body.querySelector<HTMLButtonElement>(
+		`button[aria-label="Connect ${name}"]`,
+	);
+	if (!match) throw new Error(`No tile “${name}”`);
 	return match;
 };
 const hasButton = (body: HTMLElement, text: string) =>
@@ -433,23 +443,16 @@ describe("UpstreamSignIn", () => {
 	});
 });
 
-describe("ConnectorCatalog cards", () => {
+describe("ConnectorCatalog dialog", () => {
 	it("says Needs sign-in until a browser sign-in connection is signed in", async () => {
 		const tracker = entry({ featured: true });
 		const props = {
 			api: {
 				connectorCatalog: vi.fn(async () => [tracker]),
-				connectorInventory: vi.fn(async () => null),
 				previewConnection: vi.fn(),
 			} as never,
 			scopeKey: "user",
-			search: {},
-			basePath: "/app/connections",
-			onSearch: () => undefined,
-			navigate: () => undefined,
-			renderLink: ({ children }: { children: React.ReactNode }) => (
-				<a href="/">{children}</a>
-			),
+			onClose: () => undefined,
 			onCustom: () => undefined,
 			onCreated: async () => undefined,
 			connect: vi.fn(),
@@ -475,6 +478,62 @@ describe("ConnectorCatalog cards", () => {
 		expect(body.textContent).not.toContain("Needs sign-in");
 	});
 
+	it("starts on featured servers, searches every server and filters by category", async () => {
+		const tracker = entry({ featured: true });
+		const wiki = entry({
+			slug: "wiki",
+			name: "Wiki",
+			featured: false,
+			categories: ["productivity"],
+			keywords: ["notes"],
+			endpoint: "https://mcp.wiki.example.test/mcp",
+		});
+		const onCustom = vi.fn();
+		const body = await render(
+			<ConnectorCatalog
+				api={
+					{
+						connectorCatalog: vi.fn(async () => [tracker, wiki]),
+						previewConnection: vi.fn(),
+					} as never
+				}
+				scopeKey="user"
+				onClose={() => undefined}
+				onCustom={onCustom}
+				onCreated={async () => undefined}
+				connect={vi.fn()}
+				renderConnectionForm={() => null}
+				connections={[]}
+			/>,
+		);
+		const tiles = () =>
+			Array.from(body.querySelectorAll("[data-catalog-tile]")).map(
+				(element) => element.textContent,
+			);
+		const section = (label: string) => {
+			const match = Array.from(
+				body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+			).find((element) => element.textContent?.startsWith(label));
+			if (!match) throw new Error(`No section “${label}”`);
+			return match;
+		};
+		expect(body.querySelector('[role="dialog"]')).not.toBeNull();
+		expect(tiles()).toEqual(["Tracker"]);
+		expect(section("Featured").getAttribute("aria-pressed")).toBe("true");
+		// A search looks past the featured servers.
+		const search = body.querySelector<HTMLInputElement>('input[type="search"]');
+		if (!search) throw new Error("No search");
+		type(search, "notes");
+		expect(tiles()).toEqual(["Wiki"]);
+		expect(section("All").getAttribute("aria-pressed")).toBe("true");
+		type(search, "");
+		expect(tiles()).toEqual(["Tracker"]);
+		await act(async () => section(connectorCategories.productivity).click());
+		expect(tiles()).toEqual(["Wiki"]);
+		await act(async () => button(body, "Custom URL").click());
+		expect(onCustom).toHaveBeenCalledTimes(1);
+	});
+
 	it("hands a saved connection to the host and closes, with no notice of its own", async () => {
 		const tracker = entry({ featured: true, authMethods: ["none"] });
 		const created = {
@@ -485,6 +544,7 @@ describe("ConnectorCatalog cards", () => {
 			status: "reachable",
 		};
 		const onCreated = vi.fn(async () => undefined);
+		const onClose = vi.fn();
 		const body = await render(
 			<ConnectorCatalog
 				api={
@@ -496,11 +556,7 @@ describe("ConnectorCatalog cards", () => {
 					} as never
 				}
 				scopeKey="user"
-				search={{}}
-				basePath="/app/connections"
-				onSearch={() => undefined}
-				navigate={() => undefined}
-				renderLink={({ children }) => <a href="/">{children}</a>}
+				onClose={onClose}
 				onCustom={() => undefined}
 				onCreated={onCreated}
 				connect={vi.fn(async () => created)}
@@ -510,22 +566,18 @@ describe("ConnectorCatalog cards", () => {
 				connections={[]}
 			/>,
 		);
-		await act(async () => button(body, "Connect").click());
+		await act(async () => tile(body, "Tracker").click());
 		await submit(body);
 		expect(onCreated).toHaveBeenCalledWith(created, expect.any(Function));
 		expect(body.querySelector("form")).toBeNull();
+		// The host has the connection, so the catalog closes too.
+		expect(onClose).toHaveBeenCalledTimes(1);
 		expect(body.textContent).not.toContain("was added");
 		expect(body.textContent).not.toContain("Configure agent access");
 	});
 
 	const catalogProps = (tracker: ConnectorCatalogEntry) => ({
-		search: {},
-		basePath: "/app/connections",
-		onSearch: () => undefined,
-		navigate: () => undefined,
-		renderLink: ({ children }: { children: React.ReactNode }) => (
-			<a href="/">{children}</a>
-		),
+		onClose: () => undefined,
 		onCustom: () => undefined,
 		connections: [],
 		api: {
@@ -556,7 +608,7 @@ describe("ConnectorCatalog cards", () => {
 			connect: vi.fn(),
 		};
 		const body = await render(<ConnectorCatalog {...props} scopeKey="one" />);
-		await act(async () => button(body, "Connect").click());
+		await act(async () => tile(body, "Tracker").click());
 		await submit(body);
 		expect(button(body, "Checking…").disabled).toBe(true);
 		await act(async () =>
@@ -581,7 +633,7 @@ describe("ConnectorCatalog cards", () => {
 			connect: vi.fn(async () => created),
 		};
 		const body = await render(<ConnectorCatalog {...props} scopeKey="one" />);
-		await act(async () => button(body, "Connect").click());
+		await act(async () => tile(body, "Tracker").click());
 		await submit(body);
 		expect(button(body, "Opening provider…").disabled).toBe(true);
 		await act(async () => {
@@ -621,7 +673,7 @@ describe("ConnectorCatalog cards", () => {
 			),
 		};
 		const body = await render(<ConnectorCatalog {...props} scopeKey="one" />);
-		await act(async () => button(body, "Connect").click());
+		await act(async () => tile(body, "Tracker").click());
 		const key = body.querySelector<HTMLInputElement>('input[name="apiKey"]');
 		if (key) key.value = "first-key";
 		await submit(body);
@@ -674,14 +726,10 @@ describe("ConnectorCatalog cards", () => {
 			},
 		};
 		const body = await render(<ConnectorCatalog {...props} scopeKey="one" />);
-		await act(async () => button(body, "Connect").click());
+		await act(async () => tile(body, "Tracker").click());
 		await submit(body);
-		// Same workspace, another page of the catalog.
-		await act(async () =>
-			root?.render(
-				<ConnectorCatalog {...props} scopeKey="one" connectorId="other" />,
-			),
-		);
+		// The catalog closes, as it does when the person leaves the page.
+		await act(async () => root?.render(null));
 		await act(async () =>
 			started({ url: "https://provider.example.test/authorize" }),
 		);

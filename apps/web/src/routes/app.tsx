@@ -5,7 +5,6 @@ import {
 	useLocation,
 } from "@tanstack/react-router";
 import { approvalListFilter } from "@toolstile/api/approval-contract";
-import { connectorSearch } from "@toolstile/api/connectors";
 import {
 	accessSearch,
 	activitySearch,
@@ -18,7 +17,6 @@ export const Route = createFileRoute("/app")({
 	validateSearch: (search) =>
 		dashboardSearch
 			.extend(accessSearch.shape)
-			.extend(connectorSearch.shape)
 			.extend(activitySearch.shape)
 			.extend({
 				authMode: z.enum(["signin", "signup"]).optional().catch(undefined),

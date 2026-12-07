@@ -29,7 +29,6 @@
 		"./account-gate": "./src/AccountSessionBoundary.tsx",
 		"./layout": "./src/Layout.styles.ts",
 		"./connectors": "./src/ConnectorCatalog.tsx",
-		"./connections-navigation": "./src/CatalogNavigation.tsx",
 		"./connector-logo": "./src/ConnectorLogo.tsx",
 		"./toast": "./src/Toast.tsx",
 		"./markdown": "./src/markdown.ts",

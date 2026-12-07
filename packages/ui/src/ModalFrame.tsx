@@ -127,8 +127,11 @@ export function ModalFrame({
 	/** Blocks Escape, backdrop presses and the close button, and marks the dialog busy. */
 	busy?: boolean;
 	closeLabel?: string;
-	/** Card width: sm for short confirmations, md for single forms; titled cards default to lg. */
-	width?: "sm" | "md" | "lg";
+	/**
+	 * Card width: sm for short confirmations, md for single forms, xl for browsing with its own
+	 * navigation; titled cards default to lg.
+	 */
+	width?: "sm" | "md" | "lg" | "xl";
 	onClose(): void;
 }) {
 	const overlayRef = useRef<HTMLDivElement>(null);
@@ -321,6 +324,7 @@ const widths = stylex.create({
 	sm: { width: `min(${size.dialogSm}, 100%)` },
 	md: { width: `min(${size.dialogMd}, 100%)` },
 	lg: { width: `min(${size.dialogLg}, 100%)` },
+	xl: { width: `min(${size.dialogXl}, 100%)` },
 });
 
 const local = stylex.create({

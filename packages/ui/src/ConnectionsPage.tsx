@@ -10,7 +10,7 @@ import {
 	XIcon,
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
-import { type ReactNode, useEffect } from "react";
+import { useEffect } from "react";
 import type { CatalogState } from "./AccessManager";
 import { AgentMark } from "./AgentMark";
 import { ConnectionMark } from "./ConnectionMark";
@@ -32,11 +32,11 @@ import { colors, text } from "./tokens.stylex";
 import { UrlText } from "./UrlText";
 
 /**
- * The connections page: the connection list with its added-connection notice. `navigation` is
- * the app's Connected / Browse catalog switch above it. The notice offers one next step: connect
- * an agent while there is none, otherwise choose which agents can use the new connection.
+ * The connections page: the connection list with its added-connection notice. The notice offers
+ * one next step: connect an agent while there is none, otherwise choose which agents can use the
+ * new connection.
  */
-export function ConnectionsPage({ navigation }: { navigation?: ReactNode }) {
+export function ConnectionsPage() {
 	const {
 		data,
 		api,
@@ -73,7 +73,6 @@ export function ConnectionsPage({ navigation }: { navigation?: ReactNode }) {
 	}, [added, showAdded]);
 	return (
 		<>
-			{navigation}
 			{showAdded && addedConnection && addedUnreachable ? (
 				<div role="status" {...stylex.props(styles.pageNotice)}>
 					<Notice tone="warning">

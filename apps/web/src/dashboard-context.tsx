@@ -1,11 +1,8 @@
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
-import { Link } from "@tanstack/react-router";
 import type { ConnectorClient } from "@toolstile/api/connector-client";
 import type { DashboardDialog, Snapshot } from "@toolstile/api/contract";
-import { ConnectionsCatalogNavigation } from "@toolstile/ui/connections-navigation";
-import type { ConnectorCatalogProps } from "@toolstile/ui/connectors";
 import type { DashboardDialogSelection } from "@toolstile/ui/shell";
 import { createContext, useContext } from "react";
 import type { instanceRouter } from "./server/runtime";
@@ -43,21 +40,3 @@ export function useDashboardApp() {
 }
 
 export const connectionsBasePath = "/app/connections";
-
-export const renderCatalogLink = ({
-	to,
-	...props
-}: Parameters<ConnectorCatalogProps["renderLink"]>[0]) => (
-	<Link to={to} search={{}} {...props} />
-);
-
-/** The Connected / Browse catalog switch above the connections pages. */
-export function ConnectionsTabs({ browsing }: { browsing: boolean }) {
-	return (
-		<ConnectionsCatalogNavigation
-			basePath={connectionsBasePath}
-			browsing={browsing}
-			renderLink={renderCatalogLink}
-		/>
-	);
-}
