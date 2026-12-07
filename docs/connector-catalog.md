@@ -1,6 +1,6 @@
 # Connector catalog
 
-The connections screen has **Connected** and **Browse catalog** views. Search by app or task, filter by category or sign-in method, and open a connector's details before connecting. **Custom URL** adds any server by its address. Browsing does not contact upstream servers.
+**Add an MCP connection** opens the catalog dialog: featured servers, every server and the categories on the left, a search by app or task above the server grid. Choosing a server opens its connection form. **Custom URL** adds any server by its address. The search and section are dialog state, not URL parameters. Browsing does not contact upstream servers.
 
 The catalog is a list of suggestions published by www.toolstile.com (`GET /catalog/v1.json`) and read through the catalog source below, with a snapshot bundled in each release. It holds public provider metadata only: name, description, suggested endpoint, sign-in hints, settings, starters, a logo reference and the last observed tool snapshot. A connection is the MCP URL the person confirmed. Catalog changes never alter an existing connection, and a catalog account does not grant any agent access.
 

@@ -40,11 +40,8 @@ import { useToastFeedback } from "@toolstile/ui/toast";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AccountRedirect } from "./AccountRedirect";
 import { useAccountSession } from "./account-session";
-import {
-	connectionsBasePath,
-	createInstanceClient,
-	DashboardAppContext,
-} from "./dashboard-context";
+import { CatalogDialog } from "./CatalogDialog";
+import { createInstanceClient, DashboardAppContext } from "./dashboard-context";
 
 const destinations = {
 	connections: "/app/connections",
@@ -86,6 +83,8 @@ type LocalDialogs = {
 	modal?: DashboardDialog;
 	selection?: DashboardDialogSelection;
 	accountAction?: "recovery" | "delete";
+	/** The connector catalog; any other dialog replaces it. */
+	catalog?: boolean;
 };
 const extraNavigation = [
 	{
@@ -313,9 +312,6 @@ export function DashboardApp({
 		page !== undefined &&
 		operatorSettingsPages.includes(page) &&
 		!data.user.operator;
-	const browsing =
-		pathname === `${connectionsBasePath}/catalog` ||
-		pathname.startsWith(`${connectionsBasePath}/catalog/`);
 	const userId = session.userId ?? "";
 	return (
 		<DashboardAppContext.Provider
@@ -333,10 +329,7 @@ export function DashboardApp({
 			}}
 		>
 			<DashboardShell
-				onBrowseConnectors={() =>
-					navigate({ to: `${connectionsBasePath}/catalog`, search: {} })
-				}
-				browsingCatalog={browsing}
+				onBrowseConnectors={() => setDialogs({ catalog: true })}
 				accessNavigation={{
 					onDirtyChange: setAccessDirty,
 					blocked:
@@ -483,6 +476,14 @@ export function DashboardApp({
 				) : (
 					children
 				)}
+				{dialogs.catalog ? (
+					<CatalogDialog
+						// A dialog the catalog opened in its place stays open.
+						onClose={() =>
+							setDialogs((current) => (current.catalog ? {} : current))
+						}
+					/>
+				) : null}
 			</DashboardShell>
 		</DashboardAppContext.Provider>
 	);

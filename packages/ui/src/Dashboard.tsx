@@ -128,7 +128,6 @@ export function Dashboard({
 	renderAccountMenu,
 	extraNavigation = [],
 	pageError,
-	browsingCatalog = false,
 	onBrowseConnectors,
 	navigationGroups = defaultNavigationGroups,
 	sidebarFooter,
@@ -201,8 +200,7 @@ export function Dashboard({
 		onViewChange(view: ActivityView, replace?: boolean): void;
 		debug?: { selectedPayloadId?: string; onSelectPayload(id?: string): void };
 	};
-	/** The connections section shows the connector catalog; its header has no add button. */
-	browsingCatalog?: boolean;
+	/** Opens the connector catalog; without one, adding a connection opens the URL dialog. */
 	onBrowseConnectors?(): void;
 	/** Sidebar groups by navigation id; Settings always sits in the bottom row. */
 	navigationGroups?: DashboardNavigationGroup[];
@@ -258,7 +256,7 @@ export function Dashboard({
 		[token, setToken] = useScopedState(localScope, ""),
 		[tokenAgentId, setTokenAgentId] = useScopedState(localScope, "");
 	const setNotice = useToastFeedback(localScope);
-	/** Feedback that must outlive a change of page, such as leaving the catalog after a save. */
+	/** Feedback that must outlive a change of page, such as a save that lands on another page. */
 	const setAccountNotice = useToastFeedback(data.user.email);
 	const [navigationOverflows, setNavigationOverflows] = useState(false);
 	const navigationRef = useRef<HTMLElement>(null);
@@ -537,7 +535,7 @@ export function Dashboard({
 			}
 			await reload();
 			if (activeScope.current !== generation) return;
-			// Show the new row in the list instead of leaving the user on the catalog.
+			// Show the new row in the connection list, whichever page the dialog opened on.
 			setAdded(result.id);
 			setAddedAddress(confirmed.url);
 			setAddedSignedIn(false);
@@ -999,7 +997,7 @@ export function Dashboard({
 							title={heading}
 							description={description}
 							actions={
-								section === "connections" && !browsingCatalog ? (
+								section === "connections" ? (
 									<button
 										type="button"
 										{...stylex.props(controls.button, controls.primary)}

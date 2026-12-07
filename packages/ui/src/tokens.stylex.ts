@@ -171,6 +171,8 @@ export const size = stylex.defineVars({
 	dialogSm: "420px",
 	dialogMd: "560px",
 	dialogLg: "680px",
+	/** Browsing dialogs with their own navigation, such as the connector catalog. */
+	dialogXl: "960px",
 });
 
 /** Semantic type roles; `typeScale` keeps its literal sizes for compatibility. */

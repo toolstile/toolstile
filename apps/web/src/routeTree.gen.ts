@@ -48,14 +48,12 @@ import { Route as SettingsUsersRouteImport } from './routes/settings.users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiCliSplatRouteImport } from './routes/api.cli.$'
 import { Route as ApiRpcSplatRouteImport } from './routes/api.rpc.$'
-import { Route as AppConnectionsCatalogRouteImport } from './routes/app.connections_.catalog'
 import { Route as AppSettingsIndexRouteImport } from './routes/app.settings.index'
 import { Route as AppSettingsEndpointRouteImport } from './routes/app.settings.endpoint'
 import { Route as AppSettingsInstanceRouteImport } from './routes/app.settings.instance'
 import { Route as AppSettingsSecurityRouteImport } from './routes/app.settings.security'
 import { Route as AppSettingsUsersRouteImport } from './routes/app.settings.users'
 import { Route as OauthUpstreamCallbackRouteImport } from './routes/oauth.upstream.callback'
-import { Route as AppConnectionsCatalogConnectorSlugRouteImport } from './routes/app.connections_.catalog.$connectorSlug'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -253,11 +251,6 @@ const ApiRpcSplatRoute = ApiRpcSplatRouteImport.update({
   path: '/api/rpc/$',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppConnectionsCatalogRoute = AppConnectionsCatalogRouteImport.update({
-  id: '/connections_/catalog',
-  path: '/connections/catalog',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   id: '/settings/',
   path: '/settings/',
@@ -288,12 +281,6 @@ const OauthUpstreamCallbackRoute = OauthUpstreamCallbackRouteImport.update({
   path: '/oauth/upstream/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppConnectionsCatalogConnectorSlugRoute =
-  AppConnectionsCatalogConnectorSlugRouteImport.update({
-    id: '/$connectorSlug',
-    path: '/$connectorSlug',
-    getParentRoute: () => AppConnectionsCatalogRoute,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -335,14 +322,12 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
-  '/app/connections/catalog': typeof AppConnectionsCatalogRouteWithChildren
   '/app/settings/endpoint': typeof AppSettingsEndpointRoute
   '/app/settings/instance': typeof AppSettingsInstanceRoute
   '/app/settings/security': typeof AppSettingsSecurityRoute
   '/app/settings/users': typeof AppSettingsUsersRoute
   '/oauth/upstream/callback': typeof OauthUpstreamCallbackRoute
   '/app/settings/': typeof AppSettingsIndexRoute
-  '/app/connections/catalog/$connectorSlug': typeof AppConnectionsCatalogConnectorSlugRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -382,14 +367,12 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
-  '/app/connections/catalog': typeof AppConnectionsCatalogRouteWithChildren
   '/app/settings/endpoint': typeof AppSettingsEndpointRoute
   '/app/settings/instance': typeof AppSettingsInstanceRoute
   '/app/settings/security': typeof AppSettingsSecurityRoute
   '/app/settings/users': typeof AppSettingsUsersRoute
   '/oauth/upstream/callback': typeof OauthUpstreamCallbackRoute
   '/app/settings': typeof AppSettingsIndexRoute
-  '/app/connections/catalog/$connectorSlug': typeof AppConnectionsCatalogConnectorSlugRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -432,14 +415,12 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
-  '/app/connections_/catalog': typeof AppConnectionsCatalogRouteWithChildren
   '/app/settings/endpoint': typeof AppSettingsEndpointRoute
   '/app/settings/instance': typeof AppSettingsInstanceRoute
   '/app/settings/security': typeof AppSettingsSecurityRoute
   '/app/settings/users': typeof AppSettingsUsersRoute
   '/oauth/upstream/callback': typeof OauthUpstreamCallbackRoute
   '/app/settings/': typeof AppSettingsIndexRoute
-  '/app/connections_/catalog/$connectorSlug': typeof AppConnectionsCatalogConnectorSlugRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -483,14 +464,12 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/cli/$'
     | '/api/rpc/$'
-    | '/app/connections/catalog'
     | '/app/settings/endpoint'
     | '/app/settings/instance'
     | '/app/settings/security'
     | '/app/settings/users'
     | '/oauth/upstream/callback'
     | '/app/settings/'
-    | '/app/connections/catalog/$connectorSlug'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -530,14 +509,12 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/cli/$'
     | '/api/rpc/$'
-    | '/app/connections/catalog'
     | '/app/settings/endpoint'
     | '/app/settings/instance'
     | '/app/settings/security'
     | '/app/settings/users'
     | '/oauth/upstream/callback'
     | '/app/settings'
-    | '/app/connections/catalog/$connectorSlug'
   id:
     | '__root__'
     | '/'
@@ -579,14 +556,12 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/cli/$'
     | '/api/rpc/$'
-    | '/app/connections_/catalog'
     | '/app/settings/endpoint'
     | '/app/settings/instance'
     | '/app/settings/security'
     | '/app/settings/users'
     | '/oauth/upstream/callback'
     | '/app/settings/'
-    | '/app/connections_/catalog/$connectorSlug'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -894,13 +869,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRpcSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/app/connections_/catalog': {
-      id: '/app/connections_/catalog'
-      path: '/connections/catalog'
-      fullPath: '/app/connections/catalog'
-      preLoaderRoute: typeof AppConnectionsCatalogRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/app/settings/': {
       id: '/app/settings/'
       path: '/settings'
@@ -943,29 +911,8 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OauthUpstreamCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/app/connections_/catalog/$connectorSlug': {
-      id: '/app/connections_/catalog/$connectorSlug'
-      path: '/$connectorSlug'
-      fullPath: '/app/connections/catalog/$connectorSlug'
-      preLoaderRoute: typeof AppConnectionsCatalogConnectorSlugRouteImport
-      parentRoute: typeof AppConnectionsCatalogRoute
-    }
   }
 }
-
-interface AppConnectionsCatalogRouteChildren {
-  AppConnectionsCatalogConnectorSlugRoute: typeof AppConnectionsCatalogConnectorSlugRoute
-}
-
-const AppConnectionsCatalogRouteChildren: AppConnectionsCatalogRouteChildren = {
-  AppConnectionsCatalogConnectorSlugRoute:
-    AppConnectionsCatalogConnectorSlugRoute,
-}
-
-const AppConnectionsCatalogRouteWithChildren =
-  AppConnectionsCatalogRoute._addFileChildren(
-    AppConnectionsCatalogRouteChildren,
-  )
 
 interface AppRouteChildren {
   AppAccessRoute: typeof AppAccessRoute
@@ -976,7 +923,6 @@ interface AppRouteChildren {
   AppInstanceRoute: typeof AppInstanceRoute
   AppToolReviewsRoute: typeof AppToolReviewsRoute
   AppIndexRoute: typeof AppIndexRoute
-  AppConnectionsCatalogRoute: typeof AppConnectionsCatalogRouteWithChildren
   AppSettingsEndpointRoute: typeof AppSettingsEndpointRoute
   AppSettingsInstanceRoute: typeof AppSettingsInstanceRoute
   AppSettingsSecurityRoute: typeof AppSettingsSecurityRoute
@@ -993,7 +939,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppInstanceRoute: AppInstanceRoute,
   AppToolReviewsRoute: AppToolReviewsRoute,
   AppIndexRoute: AppIndexRoute,
-  AppConnectionsCatalogRoute: AppConnectionsCatalogRouteWithChildren,
   AppSettingsEndpointRoute: AppSettingsEndpointRoute,
   AppSettingsInstanceRoute: AppSettingsInstanceRoute,
   AppSettingsSecurityRoute: AppSettingsSecurityRoute,

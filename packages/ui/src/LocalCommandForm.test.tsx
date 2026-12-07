@@ -58,7 +58,7 @@ function render(
 	document.body.append(container);
 	root = createRoot(container);
 	const onDialogChange = vi.fn();
-	// Saving from the catalog leaves it: the page, and with it the view's scope, changes.
+	// Saving from another page lands on connections: the page, and with it the view's scope, changes.
 	const view = (scopeKey: string, open: boolean) =>
 		root?.render(
 			<>
@@ -87,7 +87,7 @@ function render(
 				/>
 			</>,
 		);
-	act(() => view("/app/connections/catalog", true));
+	act(() => view("/app/access", true));
 	return { onDialogChange };
 }
 const button = (label: string) =>
@@ -163,7 +163,7 @@ it("closes the dialog once the command is saved, while the page still refreshes"
 	expect(onDialogChange).toHaveBeenCalledWith(null);
 });
 
-it("confirms the save and reports a failed refresh after leaving the catalog", async () => {
+it("confirms the save and reports a failed refresh after landing on connections", async () => {
 	toasts.success.mockClear();
 	toasts.error.mockClear();
 	const add = vi.fn(async () => ({ id: "c-local" }));
