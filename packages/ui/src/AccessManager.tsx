@@ -535,6 +535,19 @@ export function AccessManager({
 	);
 }
 
+/** Whether the phone layout (760px and narrower) is active; false until mounted. */
+function usePhone() {
+	const [phone, setPhone] = useState(false);
+	useEffect(() => {
+		const query = matchMedia("(max-width: 760px)");
+		const update = () => setPhone(query.matches);
+		update();
+		query.addEventListener("change", update);
+		return () => query.removeEventListener("change", update);
+	}, []);
+	return phone;
+}
+
 function ServerAccess({
 	server,
 	data,
@@ -1210,6 +1223,43 @@ function ServerAccess({
 			</label>
 		</div>
 	);
+	const phone = usePhone();
+	// Phones float the bar at the viewport bottom. It renders into the body there, outside the
+	// dashboard's container-query ancestors, which older Safari treats as fixed-position frames.
+	const saveBar = (
+		<section
+			aria-label="Unsaved access changes"
+			{...stylex.props(styles.saveBar)}
+		>
+			<p aria-live="polite" {...stylex.props(styles.saveText)}>
+				{changes
+					? `${plural(changes, "change")} not saved`
+					: `${plural(unsavedCount, "added row")} not saved`}
+			</p>
+			<span {...stylex.props(styles.saveActions)}>
+				<button
+					type="button"
+					{...stylex.props(controls.button, controls.small, controls.quiet)}
+					disabled={busy}
+					onClick={discard}
+				>
+					Discard
+				</button>
+				<button
+					type="button"
+					{...stylex.props(controls.button, controls.small, controls.primary)}
+					// An added row is kept by choosing its access; there is nothing else to save.
+					disabled={busy || !changes}
+					title={
+						changes ? undefined : "Choose access for the added row to save it."
+					}
+					onClick={() => void saveDraft()}
+				>
+					{busy ? "Saving…" : "Save changes"}
+				</button>
+			</span>
+		</section>
+	);
 	return (
 		<div {...stylex.props(styles.access, selected && styles.accessSplit)}>
 			<section aria-labelledby={`${id}-title`} {...stylex.props(styles.panel)}>
@@ -1465,50 +1515,11 @@ function ServerAccess({
 					</p>
 				)}
 				{/* Pinned to the panel's bottom edge, so it arrives without moving anything above it. */}
-				{dirty ? (
-					<section
-						aria-label="Unsaved access changes"
-						{...stylex.props(styles.saveBar)}
-					>
-						<p aria-live="polite" {...stylex.props(styles.saveText)}>
-							{changes
-								? `${plural(changes, "change")} not saved`
-								: `${plural(unsavedCount, "added row")} not saved`}
-						</p>
-						<span {...stylex.props(styles.saveActions)}>
-							<button
-								type="button"
-								{...stylex.props(
-									controls.button,
-									controls.small,
-									controls.quiet,
-								)}
-								disabled={busy}
-								onClick={discard}
-							>
-								Discard
-							</button>
-							<button
-								type="button"
-								{...stylex.props(
-									controls.button,
-									controls.small,
-									controls.primary,
-								)}
-								// An added row is kept by choosing its access; there is nothing else to save.
-								disabled={busy || !changes}
-								title={
-									changes
-										? undefined
-										: "Choose access for the added row to save it."
-								}
-								onClick={() => void saveDraft()}
-							>
-								{busy ? "Saving…" : "Save changes"}
-							</button>
-						</span>
-					</section>
-				) : null}
+				{dirty
+					? phone
+						? createPortal(saveBar, document.body)
+						: saveBar
+					: null}
 				<Menu.Root handle={modeMenu}>
 					{({ payload: target }) => {
 						if (!target) return null;
