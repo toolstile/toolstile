@@ -581,7 +581,10 @@ export function ActivityPanel({
 																		? `${e.method} · ${e.target}`
 																		: e.method
 																}
-																{...stylex.props(local.truncate)}
+																{...stylex.props(
+																	local.truncate,
+																	local.truncateRequest,
+																)}
 															>
 																<code {...stylex.props(local.code)}>
 																	<span {...stylex.props(local.muted)}>
@@ -741,8 +744,8 @@ function withEntry(
 
 const mobile = "@media (max-width: 640px)";
 const narrow = "@media (max-width: 760px)";
-// Below 640px of card width each request stacks into two lines instead of five columns.
-const stacked = "@container (max-width: 639px)";
+// Below 760px of card width each request stacks into two lines instead of five columns.
+const stacked = "@container (max-width: 759px)";
 const local = stylex.create({
 	root: { display: "grid", gap: space.s4, minWidth: 0 },
 	// One framed list: filters, rows and pager share the frame. The 4px inner padding insets
@@ -887,12 +890,21 @@ const local = stylex.create({
 			},
 		},
 	},
-	head: { display: { default: "table-header-group", [stacked]: "none" } },
+	// Stacked rows hide the column headers visually; they stay in the accessibility tree.
+	head: {
+		position: { default: null, [stacked]: "absolute" },
+		width: { default: null, [stacked]: 1 },
+		height: { default: null, [stacked]: 1 },
+		overflow: { default: null, [stacked]: "hidden" },
+		clipPath: { default: null, [stacked]: "inset(50%)" },
+		whiteSpace: { default: null, [stacked]: "nowrap" },
+	},
 	body: { display: { default: "table-row-group", [stacked]: "block" } },
 	// Column headers pin under the page bar while the requests scroll past.
 	header: {
 		position: "sticky",
-		top: "var(--page-header-height, 0px)",
+		// Phones keep the page bar in the flow, so the headers pin to the viewport top there.
+		top: { default: "var(--page-header-height, 0px)", [narrow]: 0 },
 		zIndex: 1,
 		backgroundColor: colors.surface,
 	},
@@ -1030,12 +1042,23 @@ const local = stylex.create({
 		fontWeight: 600,
 		fontVariantNumeric: "tabular-nums",
 	},
+	// Agent and Request split what the fixed columns (about 440px with padding) leave, 40/60, so
+	// long values ellipsize instead of widening the table past its card.
 	truncate: {
 		display: "block",
-		maxWidth: { default: 360, [stacked]: "none" },
+		maxWidth: {
+			default: "min(360px, calc((100cqi - 440px) * 0.4))",
+			[stacked]: "none",
+		},
 		overflow: "hidden",
 		textOverflow: "ellipsis",
 		whiteSpace: "nowrap",
+	},
+	truncateRequest: {
+		maxWidth: {
+			default: "min(360px, calc((100cqi - 440px) * 0.6))",
+			[stacked]: "none",
+		},
 	},
 	muted: { color: colors.muted },
 	detail: { color: colors.muted },

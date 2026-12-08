@@ -191,7 +191,7 @@ export const layout = stylex.create({
 			animationFillMode: "both",
 			animationTimingFunction: {
 				default: "linear",
-				[reducedMotion]: "steps(1, start)",
+				[reducedMotion]: "steps(1, end)",
 			},
 			animationTimeline: "scroll(root block)",
 			animationRange: { default: "0 24px", [reducedMotion]: "0 1px" },

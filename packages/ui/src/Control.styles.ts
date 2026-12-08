@@ -181,7 +181,8 @@ export const controls = stylex.create({
 		},
 		transitionDuration: motion.base,
 		transitionTimingFunction: motion.easeOut,
-		padding: "5px 14px",
+		// 4px + 22px leading + borders = the 32px control height.
+		padding: "4px 14px",
 		borderRadius: geometry.cornerControl,
 		minHeight: size.control,
 		fontFamily: geometry.fontSans,

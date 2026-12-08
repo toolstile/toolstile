@@ -2817,6 +2817,8 @@ const styles = stylex.create({
 		gap: space.s4,
 		minWidth: 0,
 		minHeight: 0,
+		// Room under the last card on phones for the floating save bar.
+		paddingBottom: { default: 0, [mobile]: 64 },
 	},
 	accessSplit: {
 		gridTemplateColumns: {
@@ -3686,10 +3688,14 @@ const styles = stylex.create({
 	addError: { color: colors.bad },
 	// Pinned to the panel's bottom while there are unsaved edits: in a bounded panel it closes
 	// the column, and where the page scrolls (phones) it sticks to the viewport's bottom edge.
+	// Sticky to the editor card's bottom edge. Phones stack the reach card below that card, so
+	// the bar floats at the viewport's bottom there and stays reachable from either card.
 	saveBar: {
-		position: "sticky",
-		bottom: 0,
-		zIndex: 1,
+		position: { default: "sticky", [mobile]: "fixed" },
+		bottom: { default: 0, [mobile]: "max(12px, env(safe-area-inset-bottom))" },
+		insetInline: { default: null, [mobile]: space.s4 },
+		zIndex: { default: 1, [mobile]: 10 },
+		boxShadow: { default: null, [mobile]: elevation.medium },
 		display: "flex",
 		alignItems: "center",
 		justifyContent: "space-between",
@@ -3701,11 +3707,10 @@ const styles = stylex.create({
 		paddingBlock: 6,
 		paddingInline: panelInset,
 		backgroundColor: colors.surface,
-		borderTopWidth: 1,
+		borderTopWidth: { default: 1, [mobile]: 0 },
 		borderTopStyle: "solid",
 		borderTopColor: colors.line,
-		borderEndStartRadius: { default: 0, [mobile]: geometry.cornerCard },
-		borderEndEndRadius: { default: 0, [mobile]: geometry.cornerCard },
+		borderRadius: { default: 0, [mobile]: geometry.cornerCard },
 		animationName: { default: saveBarIn, [reducedMotion]: fadeIn },
 		animationDuration: motion.enter,
 		animationTimingFunction: motion.settle,
