@@ -25,7 +25,7 @@ export const colors = stylex.defineVars({
 	navSelected: "var(--nav-selected)",
 	/** Group header bands inside a list (device groups, review sections, day groups). */
 	band: "var(--band)",
-	/** Navigation rail: one soft step below the page in light, a hair lighter than the page in dark. */
+	/** Navigation rail: the page tone in both themes, with no edge; kept as its own token for surfaces drawn on it. */
 	sidebarSurface: "var(--sidebar-surface)",
 	// Tints derive from the approved hues so both themes stay in sync.
 	goodTint: "color-mix(in srgb, var(--good) 12%, transparent)",
@@ -72,10 +72,26 @@ export const badgeTints = stylex.defineVars({
 	dotFilter: "var(--badge-dot-filter)",
 });
 
+/**
+ * Corner radius scale. Single-line controls are fully round, like the segmented toggles; larger
+ * and floating surfaces round in steps. A rounded surface inside another uses the outer radius
+ * minus the padding between them, so the curves stay parallel.
+ */
 export const geometry = stylex.defineVars({
-	corner: "6px",
-	/** Badges, tags and navigation counts. */
+	/** Buttons, single-line inputs, select triggers, icon buttons and toggle chips. */
+	cornerControl: "999px",
+	/** Textareas, code wells, skeletons, avatars and other small surfaces that wrap or nest. */
+	corner: "8px",
+	/** Checkboxes, tooltips and keyboard hints. */
 	cornerSmall: "4px",
+	/** Logo and agent tiles, selected navigation, menu items and rows inset in a card. */
+	cornerInset: "8px",
+	/** Cards, lists, tables, record containers, side panels, menus, popovers and toasts. */
+	cornerCard: "12px",
+	/** Dialogs. */
+	cornerDialog: "14px",
+	/** Tags, filled badges, counts, segmented tracks and thumbs, and progress bars. */
+	cornerRound: "999px",
 	spacing: "var(--space)",
 	fontSans: '"IBM Plex Sans", sans-serif',
 	fontMono: '"IBM Plex Mono", monospace',

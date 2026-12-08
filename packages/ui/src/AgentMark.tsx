@@ -59,7 +59,12 @@ const styles = stylex.create({
 		borderColor: colors.line,
 		borderRadius: 6,
 	},
-	size: (value: number) => ({ width: value, height: value }),
+	// Logo tiles round to 8px from 28px up; smaller marks keep 6px so they stay square-ish.
+	size: (value: number) => ({
+		width: value,
+		height: value,
+		borderRadius: value >= 28 ? 8 : 6,
+	}),
 	image: { display: "block", objectFit: "contain" },
 	// Black marks invert on the dark tile.
 	mono: { filter: "invert(calc(var(--theme-dark) * 0.92))" },

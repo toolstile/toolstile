@@ -143,10 +143,10 @@ const styles = stylex.create({
 	// In the account menu the segment follows the menu's 6px/4px corners, and its ring stays
 	// below the menu's subtle dividers so the inset fill carries the boundary.
 	trackMenu: {
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerRound,
 		boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${colors.ring} 60%, transparent)`,
 	},
-	segmentMenu: { borderRadius: geometry.cornerSmall },
+	segmentMenu: { borderRadius: geometry.cornerRound },
 	segmentHover: {
 		color: {
 			default: colors.muted,

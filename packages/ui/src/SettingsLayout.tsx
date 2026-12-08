@@ -182,7 +182,7 @@ const styles = stylex.create({
 		minHeight: { default: size.control, [narrow]: 44 },
 		paddingBlock: space.s1,
 		paddingInline: { default: space.s2, [narrow]: space.s3 },
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		color: colors.muted,
 		backgroundColor: {
 			default: "transparent",

@@ -1452,7 +1452,7 @@ const s = stylex.create({
 	card: {
 		backgroundColor: colors.surface,
 		boxShadow: elevation.low,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerCard,
 		padding: 0,
 		marginTop: 0,
 		marginBottom: 16,
@@ -1486,7 +1486,7 @@ const s = stylex.create({
 		paddingInline: space.s3,
 		// A flat fill on the sidebar plane: no ring or shadow, so it reads as part of the rail.
 		backgroundColor: colors.surface,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		minWidth: 0,
 		fontSize: typeScale.size13,
 		lineHeight: typeScale.leading13,
@@ -1540,7 +1540,7 @@ const s = stylex.create({
 		marginInlineEnd: -4,
 		padding: 0,
 		borderWidth: 0,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerControl,
 		backgroundColor: {
 			default: "transparent",
 			":hover": colors.hoverOverlay,
@@ -1561,7 +1561,7 @@ const s = stylex.create({
 	},
 	segment: {
 		height: 3,
-		borderRadius: 2,
+		borderRadius: geometry.cornerRound,
 		backgroundColor: colors.lineStrong,
 		transitionProperty: {
 			default: "background-color",

@@ -43,10 +43,9 @@ export const dashboardStyles = stylex.create({
 		minHeight: 0,
 		alignSelf: "start",
 		overflow: { default: "hidden", [mobile]: "visible" },
+		// The sidebar shares the page tone, so no rule divides it from the page; the phone
+		// header keeps its bottom hairline above the content.
 		backgroundColor: colors.sidebarSurface,
-		borderRightWidth: { default: 1, [mobile]: 0 },
-		borderRightStyle: "solid",
-		borderRightColor: colors.line,
 		borderBottomWidth: { default: 0, [mobile]: 1 },
 		borderBottomStyle: "solid",
 		borderBottomColor: colors.line,
@@ -189,7 +188,7 @@ export const dashboardStyles = stylex.create({
 		textAlign: "left",
 		textDecoration: "none",
 		whiteSpace: "nowrap",
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		// The phone tab strip keeps 44px targets for every pointer.
 		minHeight: { default: size.control, [mobile]: 44 },
 		flexShrink: 0,
@@ -379,7 +378,7 @@ export const dashboardStyles = stylex.create({
 		height: { default: size.control, [mobile]: 44 },
 		padding: 0,
 		borderWidth: 0,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerControl,
 		backgroundColor: {
 			default: "transparent",
 			":hover": colors.hoverOverlay,
@@ -437,21 +436,32 @@ export const dashboardStyles = stylex.create({
 		boxSizing: "border-box",
 		height: { default: "max(100dvh, 560px)", [mobile]: "auto" },
 	},
+	// The 4px inner padding insets the rows' rounded hover wash from the card's edge.
 	connectionList: {
 		backgroundColor: colors.surface,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerCard,
 		boxShadow: elevation.low,
+		padding: space.s1,
 		containerType: "inline-size",
 	},
-	// A flex row with a mark and two text lines; loading skeletons reuse it.
+	// A flex row with a mark and two text lines; loading skeletons reuse it. Rows are separated
+	// by spacing alone; with the list's 4px padding the content keeps its 16px inset.
 	connectionRow: {
 		display: "flex",
 		alignItems: "center",
 		gap: { default: space.s4, [mobile]: space.s3 },
-		padding: `8px ${space.s4}`,
-		borderBottomWidth: { default: 1, ":last-child": 0 },
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
+		padding: `8px ${space.s3}`,
+		borderRadius: geometry.cornerInset,
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-within": colors.hoverOverlay,
+		},
+		transitionProperty: {
+			default: "background-color",
+			[reducedMotion]: "none",
+		},
+		transitionDuration: motion.fast,
 		flexWrap: { default: "nowrap", [mobile]: "wrap" },
 	},
 	// One grid for every row: the name column takes the remaining width, the facts and
@@ -481,7 +491,7 @@ export const dashboardStyles = stylex.create({
 		rowGap: space.s1,
 		minHeight: 56,
 	},
-	// A quiet label row over the hairline; hidden once rows stack.
+	// A quiet label row with no rule; hidden once rows stack.
 	connectionHeaderRow: {
 		display: { default: "grid", [connectionStacked]: "none" },
 		minHeight: 0,
@@ -490,10 +500,7 @@ export const dashboardStyles = stylex.create({
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
 		fontWeight: 500,
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
-		paddingInline: space.s4,
+		paddingInline: space.s3,
 	},
 	connectionMain: {
 		display: "flex",
@@ -645,25 +652,21 @@ export const dashboardStyles = stylex.create({
 	tableScroll: {
 		overflow: "auto",
 		maxWidth: "100%",
-		borderRadius: geometry.corner,
+		padding: space.s1,
+		borderRadius: geometry.cornerCard,
 		boxShadow: elevation.low,
 		backgroundColor: colors.surface,
 	},
 	table: { borderCollapse: "collapse", width: "100%", textAlign: "left" },
-	// A quiet label row over a hairline; no tinted band.
+	// A quiet label row with no rule and no tinted band.
 	tableHead: { backgroundColor: "transparent" },
+	// Rows are separated by spacing alone, no dividers.
 	tableCell: {
 		padding: "var(--table-padding)",
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
 		verticalAlign: "middle",
 	},
 	tableHeader: {
 		padding: "var(--table-padding)",
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
 		verticalAlign: "middle",
 		color: colors.muted,
 		fontSize: text.meta,

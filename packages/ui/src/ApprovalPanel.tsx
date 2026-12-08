@@ -773,7 +773,8 @@ const styles = stylex.create({
 		containerType: "inline-size",
 		backgroundColor: colors.surface,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerCard,
+		padding: space.s1,
 		boxShadow: elevation.low,
 	},
 	toolbar: {
@@ -784,10 +785,7 @@ const styles = stylex.create({
 		gap: space.s3,
 		minHeight: 48,
 		paddingBlock: space.s2,
-		paddingInline: { default: space.s4, [mobile]: space.s3 },
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
+		paddingInline: { default: space.s3, [mobile]: space.s2 },
 	},
 	// The compact segmented control Activity uses for its outcome filter.
 	filters: {
@@ -797,7 +795,7 @@ const styles = stylex.create({
 		width: "fit-content",
 		maxWidth: "100%",
 		overflowX: "auto",
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerRound,
 		backgroundColor: colors.insetTint,
 		scrollbarWidth: "none",
 	},
@@ -809,7 +807,7 @@ const styles = stylex.create({
 		minHeight: { default: 28, "@media (pointer: coarse)": 44 },
 		paddingInline: 10,
 		borderWidth: 0,
-		borderRadius: geometry.cornerSmall,
+		borderRadius: geometry.cornerRound,
 		backgroundColor: "transparent",
 		color: {
 			default: colors.muted,
@@ -853,7 +851,7 @@ const styles = stylex.create({
 	},
 	searchIcon: {
 		position: "absolute",
-		insetInlineStart: 10,
+		insetInlineStart: 12,
 		top: "50%",
 		transform: "translateY(-50%)",
 		color: colors.muted,
@@ -866,12 +864,11 @@ const styles = stylex.create({
 		minHeight: size.control,
 		paddingBlock: 0,
 	},
-	// Rows run edge to edge with a hairline between them, like the other record lists.
+	// Rows are separated by spacing alone, inset from the panel edge, like the other record lists.
 	list: { listStyle: "none", margin: 0, padding: 0 },
 	item: {
-		borderBottomWidth: { default: 1, ":last-child": 0 },
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
+		borderRadius: geometry.cornerInset,
+		overflow: "hidden",
 	},
 	row: {
 		display: "flex",
@@ -880,8 +877,8 @@ const styles = stylex.create({
 		minHeight: 56,
 		boxSizing: "border-box",
 		padding: {
-			default: `8px ${space.s4}`,
-			[mobile]: `8px ${space.s3}`,
+			default: `8px ${space.s3}`,
+			[mobile]: `8px ${space.s2}`,
 		},
 		color: colors.text,
 		textDecoration: "none",
@@ -1040,7 +1037,7 @@ const styles = stylex.create({
 		gap: space.s2,
 		margin: 0,
 		padding: `${space.s2} ${space.s3}`,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		backgroundColor: colors.warningTint,
 		color: colors.text,
 		fontSize: text.body,

@@ -27,6 +27,11 @@ export type SelectFieldProps = {
 	placeholder?: string;
 	/** `large` is 40px (44 on coarse pointers) with 14px text, matching `controls.large` inputs. */
 	size?: "large";
+	/**
+	 * `filter` matches a segmented control's track (inset tint, no edge or shadow) for a select
+	 * that filters a list beside one.
+	 */
+	tone?: "filter";
 };
 
 /** A themed, single-value select. Set defaultValue explicitly for uncontrolled forms. */
@@ -42,6 +47,7 @@ export function SelectField({
 	"aria-label": ariaLabel,
 	placeholder,
 	size,
+	tone,
 }: SelectFieldProps) {
 	return (
 		<Select.Root<string>
@@ -56,7 +62,11 @@ export function SelectField({
 			<Select.Trigger
 				id={id}
 				aria-label={ariaLabel}
-				{...stylex.props(styles.trigger, size === "large" && styles.large)}
+				{...stylex.props(
+					styles.trigger,
+					size === "large" && styles.large,
+					tone === "filter" && styles.filter,
+				)}
 			>
 				<Select.Value
 					placeholder={
@@ -113,6 +123,19 @@ export function SelectField({
 const reducedMotion = "@media (prefers-reduced-motion: reduce)";
 
 const styles = stylex.create({
+	filter: {
+		borderColor: {
+			default: "transparent",
+			":hover": "transparent",
+			":focus-visible": colors.action,
+		},
+		backgroundColor: colors.insetTint,
+		backgroundImage: {
+			default: "none",
+			":hover": `linear-gradient(${colors.hoverOverlay}, ${colors.hoverOverlay})`,
+		},
+		boxShadow: "none",
+	},
 	large: {
 		minHeight: size.controlLg,
 		fontSize: `max(${typeScale.size14}, ${text.input})`,
@@ -126,7 +149,7 @@ const styles = stylex.create({
 		width: "100%",
 		minWidth: 0,
 		minHeight: size.control,
-		padding: "6px 10px",
+		padding: "5px 14px",
 		borderWidth: 1,
 		borderStyle: "solid",
 		borderColor: {
@@ -134,7 +157,7 @@ const styles = stylex.create({
 			":hover": colors.inputBorderHover,
 			":focus-visible": colors.action,
 		},
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerControl,
 		// Shares the secondary button's fill, sheen and inner highlight; flat when disabled.
 		backgroundColor: {
 			default: colors.controlFill,
@@ -177,7 +200,7 @@ const styles = stylex.create({
 		flexDirection: "column",
 		backgroundColor: colors.popover,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerCard,
 		fontFamily: geometry.fontSans,
 		fontSize: text.body,
 		lineHeight: typeScale.leading13,
@@ -200,7 +223,7 @@ const styles = stylex.create({
 		gap: space.s2,
 		minHeight: size.control,
 		padding: "6px 10px",
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		cursor: "pointer",
 		userSelect: "none",
 		outline: "none",

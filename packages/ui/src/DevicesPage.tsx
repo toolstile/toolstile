@@ -485,8 +485,7 @@ const local = stylex.create({
 		minHeight: 32,
 		paddingBlock: 0,
 		backgroundColor: colors.band,
-		borderTopLeftRadius: { default: 0, ":first-child": geometry.corner },
-		borderTopRightRadius: { default: 0, ":first-child": geometry.corner },
+		marginTop: { default: space.s1, ":first-child": 0 },
 	},
 	deviceIcon: { flexShrink: 0, color: colors.muted },
 	deviceTitle: {

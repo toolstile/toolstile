@@ -39,7 +39,8 @@ type ModalFrameHeading =
 const layers: HTMLElement[] = [];
 /** Body children this module made inert, so closing never clears someone else's `inert`. */
 const inerted = new Set<Element>();
-let pageOverflow = "";
+/** The root's inline scroll-lock styles from before the first dialog opened. */
+let pageStyle = { overflow: "", scrollbarGutter: "", paddingInlineEnd: "" };
 
 const focusableSelector = [
 	"a[href]",
@@ -89,7 +90,7 @@ function syncLayers() {
 	inerted.clear();
 	const top = layers.at(-1);
 	if (!top) {
-		document.documentElement.style.overflow = pageOverflow;
+		Object.assign(document.documentElement.style, pageStyle);
 		return;
 	}
 	for (const element of Array.from(document.body.children)) {
@@ -151,8 +152,18 @@ export function ModalFrame({
 		const dialog = dialogRef.current;
 		if (!overlay || !dialog) return;
 		if (!layers.length) {
-			pageOverflow = document.documentElement.style.overflow;
-			document.documentElement.style.overflow = "hidden";
+			const root = document.documentElement;
+			const { overflow, scrollbarGutter, paddingInlineEnd } = root.style;
+			pageStyle = { overflow, scrollbarGutter, paddingInlineEnd };
+			// The overlay spans the viewport, which ends at the root's reserved scrollbar gutter
+			// (`scrollbar-gutter: stable`). While scroll is locked, padding replaces the gutter so
+			// the page stays put and the backdrop reaches the window's edge.
+			const gutter = window.innerWidth - overlay.getBoundingClientRect().width;
+			root.style.overflow = "hidden";
+			if (gutter > 0) {
+				root.style.scrollbarGutter = "auto";
+				root.style.paddingInlineEnd = `${gutter}px`;
+			}
 		}
 		layers.push(overlay);
 		syncLayers();
@@ -359,7 +370,7 @@ const local = stylex.create({
 		padding: { default: space.s5, [touch]: space.s4 },
 		backgroundColor: colors.popover,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerDialog,
 		boxShadow: elevation.high,
 		fontFamily: geometry.fontSans,
 	},

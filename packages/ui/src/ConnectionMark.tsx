@@ -38,6 +38,8 @@ export function ConnectionMark({
 					...props.style,
 					width: size,
 					height: size,
+					// Logo tiles round to 8px from 28px up; smaller marks keep 6px so they stay square-ish.
+					borderRadius: size >= 28 ? 8 : 6,
 					fontSize: Math.round(size * 0.42),
 					"--mark-bg": light.background,
 					"--mark-fg": light.text,

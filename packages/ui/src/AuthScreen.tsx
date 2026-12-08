@@ -793,7 +793,7 @@ const authStyles = stylex.create({
 		padding: 2,
 		backgroundClip: "content-box",
 		borderWidth: 0,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerControl,
 		backgroundColor: {
 			default: "transparent",
 			":hover": colors.hover,
@@ -872,7 +872,7 @@ const authStyles = stylex.create({
 		},
 		textUnderlineOffset: 3,
 		cursor: "pointer",
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerControl,
 		outlineWidth: 2,
 		outlineStyle: { default: "none", ":focus-visible": "solid" },
 		outlineColor: colors.action,

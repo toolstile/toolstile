@@ -6,7 +6,7 @@ Use TypeScript, React, TanStack Start, oRPC, Better Auth, PostgreSQL and Drizzle
 
 Use TanStack Router paths and validated search params for navigation, tabs, filters, pagination and non-modal record views. Do not store that state only in useState. Keep transient drafts, loading/feedback and secrets in local state. Never put credentials or captured payloads into navigation parameters.
 
-Use StyleX for component styling and shared typed tokens. Preserve the approved light/dark palette, IBM Plex typography, 6px corners and compact spacing. Migrate existing component CSS as it is worked on; global resets/font loading may remain CSS. Compile StyleX in the application build, including reusable UI source.
+Use StyleX for component styling and shared typed tokens. Preserve the approved light/dark palette, IBM Plex typography, corner radius scale and compact spacing. Migrate existing component CSS as it is worked on; global resets/font loading may remain CSS. Compile StyleX in the application build, including reusable UI source.
 
 Read `docs/design.md` before UI changes, including its keyboard-focus, direct row-action, stable inline-editor and non-native-dialog rules.
 

@@ -11,6 +11,13 @@ import {
 
 const mobile = "@media (max-width: 760px)";
 const reducedMotion = "@media (prefers-reduced-motion: reduce)";
+const scrollTimeline = "@supports (animation-timeline: scroll())";
+
+// The pinned page bar's hairline fades in over the first 24px of page scroll.
+const headerRule = stylex.keyframes({
+	from: { opacity: 0 },
+	to: { opacity: 1 },
+});
 
 const shimmer = stylex.keyframes({
 	from: { backgroundPosition: "100% 0" },
@@ -36,13 +43,14 @@ export const layout = stylex.create({
 		fontFamily: geometry.fontSans,
 	},
 	/**
-	 * Elevated container for selectable tiles and framed record collections only. Never nest it
-	 * inside another card, dialog or list; group content within it by spacing and hairlines.
+	 * Elevated container for selectable tiles, framed record collections and side panels only.
+	 * Never nest it inside another card, dialog or list; group content within it by spacing and
+	 * bands.
 	 */
 	card: {
 		backgroundColor: colors.surface,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerCard,
 		boxShadow: elevation.low,
 		padding: { default: space.s4, "@media (max-width: 600px)": space.s3 },
 		minWidth: 0,
@@ -137,8 +145,10 @@ export const layout = stylex.create({
 		lineHeight: typeScale.leading13,
 		overflowWrap: "anywhere",
 	},
-	// The page bar: pinned to the top of the page, its fill and hairline reach both edges of
-	// the page column (the column clips them), so it reads as the window's title bar.
+	// The page bar: pinned to the top of the page, its fill reaches both edges of the page column
+	// (the column clips it), so it reads as the window's title bar. It has no rule at rest; a
+	// hairline appears under it only once the page scrolls beneath it (a scroll-driven
+	// animation; browsers without one keep the bar ruleless).
 	pageHeader: {
 		// Phones keep the bar in the flow; pinned, it would take a fifth of the screen.
 		position: { default: "sticky", [mobile]: "relative" },
@@ -166,25 +176,40 @@ export const layout = stylex.create({
 			zIndex: -1,
 			backgroundColor: colors.page,
 		},
+		"::after": {
+			content: { default: '""', [mobile]: "none" },
+			position: "absolute",
+			insetInline: "-100vw",
+			bottom: 0,
+			height: 1,
+			backgroundColor: colors.line,
+			opacity: 0,
+			pointerEvents: "none",
+			// Only where scroll timelines exist; elsewhere a time-based run would show it at rest.
+			animationName: { default: "none", [scrollTimeline]: headerRule },
+			animationDuration: "1ms",
+			animationFillMode: "both",
+			animationTimingFunction: {
+				default: "linear",
+				[reducedMotion]: "steps(1, end)",
+			},
+			animationTimeline: "scroll(root block)",
+			animationRange: { default: "0 24px", [reducedMotion]: "0 1px" },
+		},
 	},
+	/** Key figures flat on the page: no container, shadow or dividers; they wrap when narrow. */
 	stats: {
-		display: "grid",
-		gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+		display: "flex",
+		flexWrap: "wrap",
+		columnGap: 44,
+		rowGap: space.s3,
 		margin: 0,
 		marginBottom: space.s4,
-		borderRadius: geometry.corner,
-		backgroundColor: colors.surface,
-		boxShadow: elevation.low,
-		overflow: "hidden",
 	},
 	stat: {
 		display: "grid",
 		gap: 2,
-		paddingBlock: 10,
-		paddingInline: space.s3,
 		minWidth: 0,
-		// Hairlines between tiles; wrapped rows lose the leading one through the clip.
-		boxShadow: `-1px 0 0 ${colors.line}`,
 	},
 	statLabel: {
 		color: colors.muted,
@@ -266,7 +291,7 @@ export const layout = stylex.create({
 		height: size.mark,
 		display: "grid",
 		placeItems: "center",
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		backgroundColor: colors.actionSoft,
 		color: colors.action,
 	},
@@ -282,18 +307,25 @@ export const layout = stylex.create({
 		color: colors.muted,
 		overflowWrap: "anywhere",
 	},
-	/** The one elevated container for a record collection; rows carry their own padding. */
+	/**
+	 * The one elevated container for a record collection. Its 4px inner padding insets the rows'
+	 * rounded hover wash and the group bands from the card's edge.
+	 */
 	list: {
 		backgroundColor: colors.surface,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerCard,
 		boxShadow: elevation.low,
-		padding: 0,
+		padding: space.s1,
 		margin: 0,
 		listStyle: "none",
 		minWidth: 0,
 	},
-	/** Single-line row with a hairline between rows; add `listRowInteractive` for hover. */
+	/**
+	 * Single-line row inside a `list`; rows are separated by spacing alone, no dividers. With the
+	 * list's 4px padding the content keeps its 16px (12px on phones) inset. Add
+	 * `listRowInteractive` for the rounded hover wash.
+	 */
 	listRow: {
 		display: "flex",
 		alignItems: "center",
@@ -301,18 +333,12 @@ export const layout = stylex.create({
 		minHeight: size.row,
 		minWidth: 0,
 		padding: {
-			default: `${space.s2} ${space.s4}`,
-			[mobile]: `${space.s2} ${space.s3}`,
+			default: `${space.s2} ${space.s3}`,
+			[mobile]: `${space.s2} ${space.s2}`,
 		},
-		borderBottomWidth: { default: 1, ":last-child": 0 },
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
 		fontSize: text.body,
 		lineHeight: text.bodyLeading,
-		borderTopLeftRadius: { default: 0, ":first-child": geometry.corner },
-		borderTopRightRadius: { default: 0, ":first-child": geometry.corner },
-		borderBottomLeftRadius: { default: 0, ":last-child": geometry.corner },
-		borderBottomRightRadius: { default: 0, ":last-child": geometry.corner },
+		borderRadius: geometry.cornerInset,
 	},
 	listRowInteractive: {
 		backgroundColor: {
@@ -372,17 +398,15 @@ export const layout = stylex.create({
 			backgroundImage: "none",
 		},
 	},
-	/** Group label inside a list, such as a device above its agents. */
+	/** Group label inside a list, such as a device above its agents: an inset band, no border. */
 	listGroupHeader: {
 		display: "flex",
 		alignItems: "center",
 		gap: space.s2,
 		minHeight: 36,
 		minWidth: 0,
-		paddingInline: { default: space.s4, [mobile]: space.s3 },
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
+		paddingInline: { default: space.s3, [mobile]: space.s2 },
+		borderRadius: geometry.cornerInset,
 		color: colors.muted,
 		fontSize: typeScale.size13,
 		lineHeight: typeScale.leading13,
