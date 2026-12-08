@@ -903,7 +903,7 @@ const s = stylex.create({
 		overflow: "hidden",
 		backgroundColor: colors.popover,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerDialog,
 		boxShadow: elevation.high,
 		fontFamily: geometry.fontSans,
 	},
@@ -966,7 +966,7 @@ const s = stylex.create({
 		paddingBlock: space.s1,
 		paddingInline: space.s3,
 		borderWidth: 0,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		backgroundColor: {
 			default: "transparent",
 			":hover": colors.hoverOverlay,
@@ -1091,7 +1091,7 @@ const s = stylex.create({
 		paddingBlock: space.s3,
 		paddingInline: space.s2,
 		borderWidth: 0,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerInset,
 		backgroundColor: {
 			default: "transparent",
 			":hover": colors.hoverOverlay,

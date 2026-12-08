@@ -140,7 +140,7 @@ export const standalone = stylex.create({
 	card: {
 		backgroundColor: colors.surface,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerDialog,
 		boxShadow: elevation.high,
 		padding: { default: 32, "@media (max-width: 760px)": 24 },
 		minWidth: 0,

@@ -445,13 +445,14 @@ export function ActivityPanel({
 						{rows.length ? (
 							<div {...stylex.props(local.scroll)}>
 								<table {...stylex.props(styles.table, local.table)}>
-									<thead {...stylex.props(styles.tableHead)}>
+									<thead {...stylex.props(styles.tableHead, local.head)}>
 										<tr>
 											<th
 												scope="col"
 												{...stylex.props(
 													styles.tableHeader,
 													local.cell,
+													local.header,
 													local.colTime,
 												)}
 											>
@@ -459,13 +460,23 @@ export function ActivityPanel({
 											</th>
 											<th
 												scope="col"
-												{...stylex.props(styles.tableHeader, local.cell)}
+												{...stylex.props(
+													styles.tableHeader,
+													local.cell,
+													local.header,
+													local.colFit,
+												)}
 											>
 												Agent / MCP connection
 											</th>
 											<th
 												scope="col"
-												{...stylex.props(styles.tableHeader, local.cell)}
+												{...stylex.props(
+													styles.tableHeader,
+													local.cell,
+													local.header,
+													local.colFit,
+												)}
 											>
 												Request
 											</th>
@@ -474,6 +485,7 @@ export function ActivityPanel({
 												{...stylex.props(
 													styles.tableHeader,
 													local.cell,
+													local.header,
 													local.colOutcome,
 												)}
 											>
@@ -484,15 +496,16 @@ export function ActivityPanel({
 												{...stylex.props(
 													styles.tableHeader,
 													local.cell,
-													styles.alignEnd,
-													local.colDuration,
+													local.header,
 												)}
 											>
-												Duration
+												<span {...stylex.props(local.durationBox)}>
+													Duration
+												</span>
 											</th>
 										</tr>
 									</thead>
-									<tbody>
+									<tbody {...stylex.props(local.body)}>
 										{rows.map((e, index) => {
 											const group = dayLabel(e.createdAt);
 											const newGroup =
@@ -502,7 +515,7 @@ export function ActivityPanel({
 											return (
 												<Fragment key={e.id}>
 													{newGroup ? (
-														<tr>
+														<tr {...stylex.props(local.groupLine)}>
 															<th
 																colSpan={5}
 																scope="colgroup"
@@ -515,19 +528,32 @@ export function ActivityPanel({
 													<tr
 														ref={current ? requestedRow : undefined}
 														aria-current={current ? "true" : undefined}
-														{...stylex.props(current && local.rowCurrent)}
+														{...stylex.props(
+															stylex.defaultMarker(),
+															local.row,
+															current && local.rowCurrent,
+														)}
 													>
 														<td
 															{...stylex.props(
 																styles.tableCell,
 																local.cell,
+																current && local.cellCurrent,
 																styles.numeric,
 																local.nowrap,
+																local.cellTime,
 															)}
 														>
 															<Timestamp value={e.createdAt} />
 														</td>
-														<td {...stylex.props(styles.tableCell, local.cell)}>
+														<td
+															{...stylex.props(
+																styles.tableCell,
+																local.cell,
+																current && local.cellCurrent,
+																local.cellAgent,
+															)}
+														>
 															<span
 																title={`${e.agent} · ${e.connection}`}
 																{...stylex.props(local.truncate)}
@@ -541,7 +567,14 @@ export function ActivityPanel({
 																</span>
 															</span>
 														</td>
-														<td {...stylex.props(styles.tableCell, local.cell)}>
+														<td
+															{...stylex.props(
+																styles.tableCell,
+																local.cell,
+																current && local.cellCurrent,
+																local.cellRequest,
+															)}
+														>
 															<span
 																title={
 																	e.target
@@ -569,7 +602,9 @@ export function ActivityPanel({
 															{...stylex.props(
 																styles.tableCell,
 																local.cell,
+																current && local.cellCurrent,
 																local.nowrap,
+																local.cellOutcome,
 															)}
 														>
 															<OutcomeBadge outcome={e.outcome} />
@@ -578,13 +613,15 @@ export function ActivityPanel({
 															{...stylex.props(
 																styles.tableCell,
 																local.cell,
+																current && local.cellCurrent,
 																styles.numeric,
-																styles.alignEnd,
 																local.nowrap,
+																local.cellDuration,
 															)}
 														>
 															<span
 																{...stylex.props(
+																	local.durationBox,
 																	local.duration,
 																	e.durationMs >= SLOW_MS && local.durationSlow,
 																)}
@@ -704,28 +741,30 @@ function withEntry(
 
 const mobile = "@media (max-width: 640px)";
 const narrow = "@media (max-width: 760px)";
+// Below 640px of card width each request stacks into two lines instead of five columns.
+const stacked = "@container (max-width: 639px)";
 const local = stylex.create({
 	root: { display: "grid", gap: space.s4, minWidth: 0 },
-	// One framed list: filters, rows and pager share the frame.
+	// One framed list: filters, rows and pager share the frame. The 4px inner padding insets
+	// the rows' rounded hover wash and the day bands from the frame's edge.
 	panel: {
 		minWidth: 0,
-		borderRadius: geometry.corner,
+		padding: space.s1,
+		borderRadius: geometry.cornerCard,
 		boxShadow: elevation.low,
 		backgroundColor: colors.surface,
-		// Clips the last row's divider so the table ends at the frame's rounded edge.
-		overflow: "hidden",
+		// Clip, not hidden: a scroll container would stop the column headers pinning to the page.
+		overflow: "clip",
+		containerType: "inline-size",
 	},
 	toolbar: {
 		display: "flex",
 		alignItems: "center",
 		flexWrap: "wrap",
 		gap: space.s3,
-		paddingInline: { default: space.s4, [mobile]: space.s3 },
+		paddingInline: { default: space.s3, [mobile]: space.s2 },
 		paddingBlock: space.s2,
 		minHeight: 48,
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
 	},
 	// A compact segmented control: these filter the rows, so they sit below the page tabs.
 	filters: {
@@ -735,7 +774,7 @@ const local = stylex.create({
 		width: "fit-content",
 		maxWidth: "100%",
 		overflowX: "auto",
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerRound,
 		backgroundColor: colors.insetTint,
 		scrollbarWidth: "none",
 	},
@@ -747,7 +786,7 @@ const local = stylex.create({
 		minHeight: { default: 28, "@media (pointer: coarse)": 44 },
 		paddingInline: 10,
 		borderWidth: 0,
-		borderRadius: geometry.cornerSmall,
+		borderRadius: geometry.cornerRound,
 		backgroundColor: "transparent",
 		color: {
 			default: colors.muted,
@@ -791,7 +830,7 @@ const local = stylex.create({
 	},
 	searchIcon: {
 		position: "absolute",
-		insetInlineStart: 10,
+		insetInlineStart: 12,
 		top: "50%",
 		transform: "translateY(-50%)",
 		color: colors.muted,
@@ -804,20 +843,27 @@ const local = stylex.create({
 		minHeight: 0,
 		paddingBlock: 0,
 	},
-	scroll: { overflowX: "auto", maxWidth: "100%", marginBottom: -1 },
-	// Narrow screens scroll the table sideways instead of wrapping every cell.
-	table: { minWidth: 640, fontSize: text.body, lineHeight: text.bodyLeading },
+	scroll: { maxWidth: "100%" },
+	// Separate borders let the cells round the row's hover wash and the day bands. Narrow cards
+	// stack each row (`stacked`) rather than scrolling the table sideways.
+	table: {
+		display: { default: "table", [stacked]: "block" },
+		fontSize: text.body,
+		lineHeight: text.bodyLeading,
+		borderCollapse: "separate",
+		borderSpacing: 0,
+	},
 	nowrap: { whiteSpace: "nowrap" },
 	time: { fontVariantNumeric: "tabular-nums", color: colors.muted },
-	// A day's heading inside the table: the shared band style, 32px.
+	// A day's heading inside the table: the shared band style, 32px, inset and rounded.
 	groupRow: {
+		display: { default: "table-cell", [stacked]: "flex" },
+		alignItems: "center",
 		height: 32,
 		paddingBlock: 0,
-		paddingInline: { default: space.s4, [mobile]: space.s3 },
+		paddingInline: { default: space.s3, [mobile]: space.s2 },
+		borderRadius: geometry.cornerInset,
 		backgroundColor: colors.band,
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
@@ -829,8 +875,65 @@ const local = stylex.create({
 	durationSlow: { color: colors.warning },
 	agent: { fontWeight: 500 },
 	// A request opened from a link: the selected navigation fill, which keeps a clear navy
-	// step on the dark surface where the 12% action tint nearly vanished.
-	rowCurrent: { backgroundColor: colors.navSelected },
+	// step on the dark surface where the 12% action tint nearly vanished. The cells carry it so
+	// the row keeps its rounded ends.
+	cellCurrent: {
+		backgroundColor: {
+			default: colors.navSelected,
+			[stacked]: "transparent",
+			[stylex.when.ancestor(":hover")]: {
+				default: colors.navSelected,
+				[stacked]: "transparent",
+			},
+		},
+	},
+	head: { display: { default: "table-header-group", [stacked]: "none" } },
+	body: { display: { default: "table-row-group", [stacked]: "block" } },
+	// Column headers pin under the page bar while the requests scroll past.
+	header: {
+		position: "sticky",
+		top: "var(--page-header-height, 0px)",
+		zIndex: 1,
+		backgroundColor: colors.surface,
+	},
+	// Agent and Request fit their content, so Outcome and Duration follow the request and any
+	// spare width collects after Duration instead of opening a gap mid-row.
+	colFit: { width: "1px" },
+	// Durations right-align within a fixed box at the start of the last column.
+	durationBox: { display: "inline-block", minWidth: 72, textAlign: "end" },
+	groupLine: { display: { default: "table-row", [stacked]: "block" } },
+	// Stacked: agent, time and duration on the first line; the request and its outcome on the
+	// second, so the request keeps the widest column.
+	row: {
+		display: { default: "table-row", [stacked]: "grid" },
+		gridTemplateColumns: "minmax(0, 1fr) auto auto",
+		gridTemplateAreas: '"agent time duration" "request outcome outcome"',
+		columnGap: space.s3,
+		rowGap: 2,
+		alignItems: "center",
+		padding: { default: 0, [stacked]: `${space.s2} ${space.s2}` },
+		borderRadius: { default: 0, [stacked]: geometry.cornerInset },
+		backgroundColor: {
+			default: "transparent",
+			[stacked]: { default: "transparent", ":hover": colors.hoverOverlay },
+		},
+	},
+	rowCurrent: {
+		backgroundColor: { default: "transparent", [stacked]: colors.navSelected },
+	},
+	cellTime: {
+		gridArea: "time",
+		color: { default: null, [stacked]: colors.muted },
+		fontSize: { default: null, [stacked]: text.meta },
+	},
+	cellAgent: { gridArea: "agent" },
+	cellRequest: { gridArea: "request" },
+	cellOutcome: { gridArea: "outcome", justifySelf: "end" },
+	cellDuration: {
+		gridArea: "duration",
+		justifySelf: "end",
+		fontSize: { default: null, [stacked]: text.meta },
+	},
 	// The hidden-rows note sits at the footer's end, apart from the count.
 	linkRetry: { display: "inline-flex", alignItems: "center", gap: space.s2 },
 	hidden: {
@@ -860,7 +963,6 @@ const local = stylex.create({
 	},
 	colTime: { width: 104 },
 	colOutcome: { width: 168 },
-	colDuration: { width: 104 },
 	// A 40px footer row inside the card, under the last request.
 	footnote: {
 		display: "flex",
@@ -869,49 +971,47 @@ const local = stylex.create({
 		columnGap: space.s3,
 		margin: 0,
 		minHeight: 40,
-		paddingInline: { default: space.s4, [mobile]: space.s3 },
-		borderTopWidth: 1,
-		borderTopStyle: "solid",
-		borderTopColor: colors.line,
+		paddingInline: { default: space.s3, [mobile]: space.s2 },
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
 		fontVariantNumeric: "tabular-nums",
 	},
-	// Single-line rows: 40px tall, outer columns 16px from the frame.
+	// Single-line rows: 40px tall, outer columns 16px from the frame (12px plus the frame's 4px
+	// padding). No dividers: a rounded hover wash across the row marks it.
 	cell: {
-		height: 40,
+		display: { default: "table-cell", [stacked]: "block" },
+		height: { default: 40, [stacked]: "auto" },
 		paddingBlock: 0,
-		paddingInline: space.s3,
-		":first-child": { paddingInlineStart: space.s4 },
-		":last-child": { paddingInlineEnd: space.s4 },
-	},
-	stats: {
-		display: "grid",
-		gridTemplateColumns: {
-			default: "repeat(4, minmax(0, 1fr))",
-			[mobile]: "repeat(2, minmax(0, 1fr))",
+		paddingInline: { default: space.s3, [stacked]: 0 },
+		minWidth: 0,
+		backgroundColor: {
+			default: "transparent",
+			[stylex.when.ancestor(":hover")]: {
+				default: colors.hoverOverlay,
+				[stacked]: "transparent",
+			},
 		},
+		borderStartStartRadius: {
+			default: 0,
+			":first-child": geometry.cornerInset,
+		},
+		borderEndStartRadius: { default: 0, ":first-child": geometry.cornerInset },
+		borderStartEndRadius: { default: 0, ":last-child": geometry.cornerInset },
+		borderEndEndRadius: { default: 0, ":last-child": geometry.cornerInset },
+	},
+	// Key figures flat on the page: no card, shadow or dividers; they wrap when narrow.
+	stats: {
+		display: "flex",
+		flexWrap: "wrap",
+		columnGap: 44,
 		rowGap: space.s3,
 		margin: 0,
-		// Its own card, the table's width and inset, so the first stat lines up with the
-		// table's first column.
-		paddingBlock: 14,
-		backgroundColor: colors.surface,
-		borderRadius: geometry.corner,
-		boxShadow: elevation.low,
 	},
 	stat: {
 		display: "grid",
 		gap: space.s1,
 		minWidth: 0,
-		paddingInline: space.s4,
-		borderInlineStartWidth: 1,
-		borderInlineStartStyle: "solid",
-		borderInlineStartColor: {
-			default: colors.line,
-			":first-child": "transparent",
-		},
 	},
 	statLabel: {
 		color: colors.muted,
@@ -932,7 +1032,7 @@ const local = stylex.create({
 	},
 	truncate: {
 		display: "block",
-		maxWidth: 360,
+		maxWidth: { default: 360, [stacked]: "none" },
 		overflow: "hidden",
 		textOverflow: "ellipsis",
 		whiteSpace: "nowrap",
@@ -962,7 +1062,7 @@ const local = stylex.create({
 		textAlign: "center",
 	},
 	pagination: {
-		paddingInline: { default: space.s4, [mobile]: space.s3 },
+		paddingInline: { default: space.s3, [mobile]: space.s2 },
 		paddingBottom: space.s2,
 	},
 });

@@ -646,12 +646,15 @@ const local = stylex.create({
 	recoverButton: { minWidth: 76, justifyContent: "center" },
 	// Routine row actions stay out of sight until the row is hovered or holds focus, so a calm
 	// list shows only the actions that need attention; touch screens always show them.
+	// Hover-revealed on wide rows. Stacked rows (narrow lists, matching `connectionStacked`)
+	// always show them, so a recovery button never sits beside an empty gap.
 	rowIcons: {
 		opacity: {
 			default: 0,
 			[stylex.when.ancestor(":hover")]: 1,
 			[stylex.when.ancestor(":focus-within")]: 1,
 			"@media (pointer: coarse)": 1,
+			"@container (max-width: 879px)": 1,
 		},
 		transitionProperty: "opacity",
 		transitionDuration: "120ms",

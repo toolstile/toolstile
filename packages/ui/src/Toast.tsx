@@ -177,7 +177,7 @@ const s = stylex.create({
 		paddingInlineEnd: `calc(${size.control} + ${space.s2})`,
 		backgroundColor: colors.popover,
 		color: colors.text,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerCard,
 		boxShadow: elevation.medium,
 		fontFamily: geometry.fontSans,
 		fontSize: text.body,
@@ -206,6 +206,6 @@ const s = stylex.create({
 			":focus-visible": colors.hover,
 		},
 		borderWidth: 0,
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerControl,
 	},
 });

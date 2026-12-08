@@ -14,19 +14,18 @@
 		line-height: 22px;
 		color-scheme: light dark;
 		scrollbar-gutter: stable;
-		/* Light palette: an elegant, high-contrast look. The page is white and
-		   carries flat sections directly; the few remaining cards (record
-		   collections, selectable tiles) are white too, separated by soft
-		   two-layer shadows and a 7% ink ring, and the sidebar sits one soft step
-		   below the page. Lines are hairlines only (in-card row dividers, the
-		   sidebar edge); form controls use --line-strong at rest (about 3:1).
+		/* Light palette: an elegant, high-contrast look. The page and the
+		   sidebar share one faint cool grey and cards are white, so surfaces
+		   separate by tone rather than lines: cards (record collections,
+		   selectable tiles, side panels) add a soft two-layer shadow and a 7% ink
+		   ring, and no rule divides the sidebar, page header or list rows.
+		   Form controls stay white with --line-strong at rest (about 3:1).
 		   Hover is a translucent ink overlay, quieter than the blue-tinted
-		   selected state. Surface and page are both white, so cards separate by
-		   ring and shadow alone. actionSoft is the action hue mixed into white
+		   selected state. actionSoft is the action hue mixed into white
 		   (selected navigation, primary hover halo, "Needs sign-in").
 		   packages/ui/scripts/contrast.ts measures every text, control, hairline
 		   and logo pairing against its target; run it after changing a value. */
-		--page: #fff;
+		--page: #f4f6f9;
 		--surface: #fff;
 		--text: #0b1220;
 		--muted: #566073;
@@ -34,13 +33,13 @@
 		--line-strong: #8a93a3;
 		--action: #1c3fd6;
 		--on-action: #fff;
-		--good: #0a7549;
+		--good: #0a7348;
 		--bad: #b01b30;
 		--hover: #eef1f6;
 		--warning: #a04a07;
 		--warning-tint: #fdf2d0;
 		--action-soft: #e3e9fd;
-		--sidebar-surface: #f3f5f9;
+		--sidebar-surface: #f4f6f9;
 		--nav-selected: #e2e8fd;
 		--band: #f8f9fb;
 		/* Control treatments. The light values keep the original light look
@@ -140,7 +139,7 @@
 			--warning: #f7c266;
 			--warning-tint: rgb(255 172 48 / 0.14);
 			--action-soft: #16234c;
-			--sidebar-surface: #121419;
+			--sidebar-surface: #0c0d11;
 			--nav-selected: #16234c;
 			--band: rgb(255 255 255 / 0.03);
 			--theme-dark: 1;
@@ -204,9 +203,8 @@
 		}
 	}
 	:root[data-theme="dark"] {
-		/* Dark palette: a near-black page, a sidebar a hair lighter than the
-		   page and cards one clear step lighter again, lifted by deep shadows and
-		   a white ring instead of a line. Menus and dialogs sit one tone above
+		/* Dark palette: a near-black page that the sidebar shares, and cards
+		   one clear step lighter, lifted by deep shadows and a white ring instead of a line. Menus and dialogs sit one tone above
 		   cards on --popover; inputs sit one tone below behind a white ring of
 		   about 3:1. Lines are hairlines only. Selected navigation, menu rows and
 		   settings tabs use the navy actionSoft; hover is a neutral white overlay.
@@ -236,7 +234,7 @@
 		--warning: #f7c266;
 		--warning-tint: rgb(255 172 48 / 0.14);
 		--action-soft: #16234c;
-		--sidebar-surface: #121419;
+		--sidebar-surface: #0c0d11;
 		--nav-selected: #16234c;
 		--band: rgb(255 255 255 / 0.03);
 		--theme-dark: 1;

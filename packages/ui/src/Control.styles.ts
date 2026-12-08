@@ -29,7 +29,7 @@ export const controls = stylex.create({
 			":focus-visible": colors.controlBorderHover,
 			":disabled": colors.controlBorder,
 		},
-		borderRadius: geometry.corner,
+		borderRadius: geometry.cornerControl,
 		backgroundColor: {
 			default: colors.controlFill,
 			":hover": colors.controlFillHover,
@@ -38,7 +38,8 @@ export const controls = stylex.create({
 		backgroundImage: { default: elevation.controlSheen, ":disabled": "none" },
 		boxShadow: { default: elevation.controlShadow, ":disabled": "none" },
 		color: colors.text,
-		padding: `6px ${space.s3}`,
+		// 5px + 20px leading + borders = the 32px control height; 14px sides clear the round ends.
+		padding: "5px 14px",
 		cursor: { default: "pointer", ":disabled": "not-allowed" },
 		opacity: { default: 1, ":disabled": 0.55 },
 		display: "inline-flex",
@@ -140,7 +141,7 @@ export const controls = stylex.create({
 	small: {
 		minHeight: size.controlSm,
 		minWidth: size.controlSm,
-		padding: `${space.s1} ${space.s2}`,
+		padding: "3px 10px",
 		gap: space.s1,
 		fontSize: text.body,
 		lineHeight: typeScale.leading13,
@@ -180,8 +181,8 @@ export const controls = stylex.create({
 		},
 		transitionDuration: motion.base,
 		transitionTimingFunction: motion.easeOut,
-		padding: "6px 10px",
-		borderRadius: geometry.corner,
+		padding: "5px 14px",
+		borderRadius: geometry.cornerControl,
 		minHeight: size.control,
 		fontFamily: geometry.fontSans,
 		fontSize: text.input,
