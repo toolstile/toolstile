@@ -14,8 +14,8 @@ vi.mock("@stylexjs/stylex", () => ({
 	props: () => ({}),
 }));
 
-import { AccessManager, type CatalogState } from "./AccessManager";
-import { emptyRules } from "./access-rules";
+import { AccessManager, agentGroups, type CatalogState } from "./AccessManager";
+import { accessDraftKey, emptyRules } from "./access-rules";
 
 (
 	globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -336,6 +336,68 @@ describe("Access scopes", () => {
 			data: { ...catalog.data, tools: ["send", "other_server_only"] },
 		},
 	};
+	it("keeps the draft on the displayed fallback connection only in single mode", () => {
+		const key = (view: AccessSearch) => accessDraftKey(view, group.connections);
+		expect(key({ server: "gone" })).toBe(
+			key({ server: "c1", agent: "a2", toolStatus: "off" }),
+		);
+		expect(key({ server: "gone" })).not.toBe(key({ server: "c2" }));
+		expect(key({ server: "gone", agent: "all" })).not.toBe(
+			key({ server: "c1", agent: "all" }),
+		);
+	});
+	it.each([
+		[
+			{ server: "gone", agent: "all" },
+			"Select an MCP connection",
+			"Tracker",
+			"c1",
+		],
+		[{ server: "all", agent: "gone" }, "Select an agent", "Writer", "a1"],
+	] as const)(
+		"allows reselecting the sole remaining target for %o",
+		async (view, prompt, label, id) => {
+			const { container, onViewChange } = await mount(data, view);
+			expect(container.textContent).toContain("select again");
+			await act(async () => button(container, prompt).click());
+			const option = Array.from(
+				document.querySelectorAll<HTMLElement>('[role="option"]'),
+			).find((item) => item.textContent?.includes(label));
+			expect(option).toBeTruthy();
+			await act(async () => option?.click());
+			expect(onViewChange).toHaveBeenCalledWith({
+				...view,
+				[view.server === "gone" ? "server" : "agent"]: id,
+			});
+		},
+	);
+	it("does not offer bulk scope without active agents", async () => {
+		const inactive = { ...data, agents: group.agents.slice(2) };
+		expect(agentGroups(inactive)).toHaveLength(0);
+		const { container } = await mount(inactive, { server: "c1" });
+		for (const name of ["MCP connection", "Agent and device"]) {
+			const trigger = container.querySelector<HTMLButtonElement>(
+				`[aria-label="${name}"]`,
+			);
+			await act(async () => trigger?.click());
+			const all = Array.from(document.querySelectorAll('[role="option"]')).find(
+				(item) => item.textContent?.startsWith("All "),
+			);
+			expect(all?.getAttribute("aria-disabled")).toBe("true");
+			await act(async () => trigger?.click());
+		}
+	});
+	it("keeps active agents without device details while excluding revoked devices", () => {
+		const groups = agentGroups({
+			...group,
+			devices: [{ ...data.devices[0], revoked: true }],
+			agents: [
+				...group.agents,
+				{ ...data.agents[0], id: "other", deviceId: "unknown" },
+			],
+		});
+		expect(groups.flatMap((g) => g.agents.map((a) => a.id))).toEqual(["other"]);
+	});
 	it("uses themed selectors and keeps the permission filter in the view", async () => {
 		const { container, onViewChange } = await mount(data, {
 			server: "c1",

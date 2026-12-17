@@ -61,6 +61,7 @@ import {
 	SidebarLinks,
 } from "./Navigation";
 import { Notice, PageHeader } from "./Primitives";
+import { accessDraftKey } from "./access-rules";
 import { leaveForSignIn } from "./provider-sign-in";
 import { useScopedState } from "./ScopedState";
 import { SelectField } from "./SelectField";
@@ -68,7 +69,6 @@ import {
 	authorizationRefused,
 	connectionStatus,
 	connectionUnreachable,
-	defaultAccessConnection,
 	readServerAddress,
 	sameServerAddress,
 	specificMessage,
@@ -241,7 +241,7 @@ export function Dashboard({
 		section,
 		scopeKey,
 		section === "access"
-			? (accessView.server ?? defaultAccessConnection(data.connections)?.id)
+			? accessDraftKey(accessView, data.connections)
 			: undefined,
 		data.user.email,
 		Boolean(pending),

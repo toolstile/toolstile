@@ -1,6 +1,6 @@
 import { PlusIcon, ShieldCheckIcon } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
-import { AccessManager } from "./AccessManager";
+import { AccessManager, agentGroups } from "./AccessManager";
 import { controls } from "./Control.styles";
 import { useDashboard } from "./DashboardContext";
 import { EmptyState } from "./Primitives";
@@ -27,7 +27,7 @@ export function AccessPage() {
 		onNavigate,
 	} = useDashboard();
 	return data.connections.length &&
-		(everyoneAccess || data.agents.some((agent) => !agent.revoked)) ? (
+		(everyoneAccess || agentGroups(data).length > 0) ? (
 		<AccessManager
 			data={data}
 			api={api}

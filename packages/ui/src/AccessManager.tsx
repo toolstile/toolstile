@@ -348,19 +348,29 @@ type FirstGrantState = {
 };
 
 /** Agents that can still connect, grouped under their device. */
-function agentGroups(data: Snapshot) {
-	return data.devices
-		.filter((device) => !device.revoked)
-		.map((device) => ({
-			device,
-			agents: data.agents.filter(
-				(agent) =>
-					agent.deviceId === device.id &&
-					!agent.revoked &&
-					(!agent.expiresAt || Date.parse(agent.expiresAt) > Date.now()),
-			),
-		}))
-		.filter((group) => group.agents.length);
+export function agentGroups(data: Snapshot) {
+	const devices = new Map(data.devices.map((device) => [device.id, device]));
+	const groups = new Map<string, { device: Device; agents: Agent[] }>();
+	for (const device of data.devices) {
+		if (!device.revoked) groups.set(device.id, { device, agents: [] });
+	}
+	for (const agent of data.agents) {
+		if (
+			agent.revoked ||
+			(agent.expiresAt && !(Date.parse(agent.expiresAt) > Date.now()))
+		)
+			continue;
+		const id = agent.deviceId;
+		if (devices.get(id)?.revoked) continue;
+		// Agent visibility can exceed the available device metadata.
+		if (!groups.has(id))
+			groups.set(id, {
+				device: { id, label: "Other device", revoked: false },
+				agents: [],
+			});
+		groups.get(id)?.agents.push(agent);
+	}
+	return [...groups.values()].filter((group) => group.agents.length);
 }
 
 /**
@@ -410,9 +420,10 @@ export function AccessManager({
 	onConnectAgent(): void;
 }) {
 	// Callers render the empty states; there is always at least one server here.
-	const server =
-		data.connections.find((connection) => connection.id === view.server) ??
-		defaultAccessConnection(data.connections);
+	const requestedServer = data.connections.find(
+		(connection) => connection.id === view.server,
+	);
+	const server = requestedServer ?? defaultAccessConnection(data.connections);
 	const groups = agentGroups(data);
 	const agents = groups.flatMap(({ agents }) => agents);
 	const multi = view.server === "all" || view.agent === "all";
@@ -421,14 +432,21 @@ export function AccessManager({
 			? undefined
 			: window.location.hash.match(/^#access-agent-(.+)$/)?.[1];
 	const wanted = view.agent ?? hashAgent;
-	const selectedAgent = agents.find((a) => a.id === wanted) ?? agents[0];
+	const selectedAgent =
+		agents.find((a) => a.id === wanted) ??
+		(multi && wanted ? undefined : agents[0]);
 	const agentId =
 		view.agent === "all"
 			? "all"
-			: everyone && (view.agent === "everyone" || !selectedAgent)
+			: everyone && !multi && (view.agent === "everyone" || !selectedAgent)
 				? "everyone"
 				: selectedAgent?.id;
-	const connectionId = view.server === "all" ? "all" : server.id;
+	const connectionId =
+		view.server === "all"
+			? "all"
+			: multi && view.server && !requestedServer
+				? undefined
+				: server.id;
 
 	// Load the selected server's catalog once; Refresh asks again. A member who may not check
 	// tools works from the saved names and whatever was already loaded in this browser.
@@ -489,12 +507,13 @@ export function AccessManager({
 					tone="filter"
 					size="large"
 					disabled={busy}
-					value={connectionId}
+					value={connectionId ?? null}
+					placeholder="Select an MCP connection"
 					items={[
 						{
 							value: "all",
 							label: "All MCP connections",
-							disabled: agentId === "everyone",
+							disabled: agentId === "everyone" || !agents.length,
 						},
 						...data.connections.map((c) => ({
 							value: c.id,
@@ -519,11 +538,19 @@ export function AccessManager({
 					size="large"
 					disabled={busy}
 					value={agentId ?? null}
+					placeholder="Select an agent"
 					items={[
 						{
 							value: "all",
 							label: "All agents",
-							icon: <UsersThreeIcon size={20} />,
+							disabled: !agents.length,
+							icon: (
+								<UsersThreeIcon
+									size={20}
+									aria-hidden="true"
+									{...stylex.props(styles.groupIcon)}
+								/>
+							),
 						},
 						...(everyone
 							? [
@@ -553,7 +580,7 @@ export function AccessManager({
 		<div {...stylex.props(styles.layout)}>
 			{multi ? (
 				<BulkAccess
-					key={accessDraftKey(view, server.id)}
+					key={accessDraftKey(view, data.connections)}
 					scope={scope}
 					data={data}
 					api={api}
@@ -566,18 +593,12 @@ export function AccessManager({
 					reload={reload}
 					onDirtyChange={onDirtyChange}
 					agents={
-						agentId === "all"
-							? agents
-							: agents.filter(
-									(a) => a.id === agentId && (!wanted || wanted === a.id),
-								)
+						agentId === "all" ? agents : agents.filter((a) => a.id === agentId)
 					}
 					connections={
 						connectionId === "all"
 							? data.connections
-							: data.connections.filter(
-									(c) => c.id === (view.server ?? server.id),
-								)
+							: data.connections.filter((c) => c.id === connectionId)
 					}
 				/>
 			) : (
@@ -801,18 +822,17 @@ function BulkAccess({
 			}
 		}
 		setDraft(next);
+		if (!next.size) setPartial(0);
 	}
 	async function persist() {
 		if (stale || !dirty) return;
-		await save(async () => {
+		const saved = await save(async () => {
 			const remaining = new Map(draft);
 			try {
 				for (const [id, { agentId, connectionId, rules }] of draft) {
 					await api.saveGrant({ agentId, connectionId, rules });
 					remaining.delete(id);
 				}
-				setDraft(remaining);
-				setPartial(0);
 			} catch (error) {
 				setDraft(remaining);
 				setPartial((previous) => previous + draft.size - remaining.size);
@@ -820,6 +840,10 @@ function BulkAccess({
 				throw error;
 			}
 		}, "Access saved for " + context);
+		if (saved) {
+			setDraft(new Map());
+			setPartial(0);
+		}
 	}
 	const blocked = busy || stale || !agents.length || !connections.length;
 	const bar = (
@@ -958,6 +982,9 @@ function BulkAccess({
 							{targets.map((t) => {
 								const { c, entries, inherited, catalog, rows, descriptions } =
 									t;
+								const loading =
+									catalog?.status === "loading" ||
+									(!catalog && c.canCheckTools !== false);
 								const changed = entries.filter((e) => draft.has(e.id));
 								const full = entries.filter(
 									(e) => e.rules.full || inherited?.full,
@@ -981,11 +1008,10 @@ function BulkAccess({
 										</div>
 										{catalog?.status !== "ready" ? (
 											<p {...stylex.props(styles.note)}>
-												{catalog?.status === "loading"
+												{loading
 													? "Loading…"
 													: "Catalog unavailable. Bulk changes to listed capabilities require every catalog."}{" "}
-												{c.canCheckTools !== false &&
-												catalog?.status !== "loading" ? (
+												{c.canCheckTools !== false && !loading ? (
 													<button
 														type="button"
 														{...stylex.props(styles.linkButton)}
@@ -3113,6 +3139,7 @@ const pulse = stylex.keyframes({
 });
 
 const styles = stylex.create({
+	groupIcon: { flexShrink: 0 },
 	filters: {
 		display: "flex",
 		gap: 2,

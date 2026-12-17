@@ -1,14 +1,21 @@
 import type { Rules, Snapshot } from "@toolstile/api/contract";
-export { defaultAccessConnection } from "./status";
+import { defaultAccessConnection } from "./status";
 
 /** One connection keeps drafts across agent switches. Bulk edits belong to a specific pair of selectors. */
-export function accessDraftKey(search: object, fallback?: string) {
-	const server = ("server" in search ? search.server : undefined) ?? fallback;
+export function accessDraftKey(
+	search: object,
+	connections: Snapshot["connections"],
+) {
+	const requested = "server" in search ? search.server : undefined;
 	const agent = "agent" in search ? search.agent : undefined;
-	return JSON.stringify([
-		server,
-		server === "all" || agent === "all" ? agent : undefined,
-	]);
+	const bulk = requested === "all" || agent === "all";
+	// Single mode opens the default connection for obsolete links. Bulk mode
+	// keeps an explicit missing target unresolved until the user selects one.
+	const server =
+		requested && (bulk || connections.some((c) => c.id === requested))
+			? requested
+			: defaultAccessConnection(connections)?.id;
+	return JSON.stringify([server, bulk ? agent : undefined]);
 }
 
 /**
