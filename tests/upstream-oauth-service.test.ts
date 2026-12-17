@@ -13,8 +13,12 @@ import { createUpstreamOAuthService } from "../packages/auth/src/upstream";
 import type { openDatabase } from "../packages/database/src/index";
 import { DestinationError } from "../packages/gateway/src/index";
 import { createAccountTestDatabase } from "./account-database";
-import { defined } from "./assertions";
+import { capturedLogs, defined } from "./assertions";
 import { oauthFixture } from "./oauth-fixture";
+
+// The MCP SDK logs a revoked grant once before the service asks for reconnection.
+const INVALID_GRANT =
+	'[mcp-sdk] OAuth "invalid_grant" — invalidating the stored tokens and retrying authorization. Cause: "invalid_grant"';
 
 describe.skipIf(!process.env.TEST_BASE_URL)(
 	"persisted upstream OAuth authorization",
@@ -328,6 +332,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			);
 		});
 		it("returns safe setup guidance and erases pending credentials when discovery fails", async () => {
+			const warnings = capturedLogs("warn");
 			failureMode = "discovery";
 			await expect(
 				service.begin(owner, connectionId, undefined),
@@ -344,6 +349,8 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			expect(box.decrypt(pending.rows[0].encryptedData)).toEqual({
 				version: 1,
 			});
+			// Only the failure class is logged, never provider details.
+			expect(warnings()).toEqual([["MCP sign-in could not start", "Error"]]);
 		});
 		it("encrypts pending PKCE, binds the callback to its session and consumes state once", async () => {
 			const state = await begin();
@@ -408,6 +415,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			expect(fixture.tokenRequests()).toBe(0);
 		});
 		it("rejects an issuer mix-up and requires explicit approval before replacing authentication", async () => {
+			const warnings = capturedLogs("warn");
 			const state = await begin();
 			await expect(
 				service.finish(
@@ -422,8 +430,12 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			await expect(
 				service.begin(owner, connectionId, undefined),
 			).rejects.toThrow("Confirm replacement");
+			expect(warnings()).toEqual([
+				["MCP sign-in could not complete", "IssuerMismatchError"],
+			]);
 		});
 		it("requires reconnection after an uncertain refresh exchange", async () => {
+			const warnings = capturedLogs("warn");
 			await connect();
 			const provider = service.runtimeProvider(connectionId, fixture.server);
 			await provider.token();
@@ -440,8 +452,15 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			failureMode = "";
 			await expect(provider.token()).rejects.toThrow("Reconnect");
 			expect(failedRequests).toBe(attempts);
+			// The SDK reports the failed exchange once; no retry follows.
+			expect(warnings()).toEqual([
+				[
+					'[mcp-sdk] Could not refresh OAuth tokens; falling back to a new authorization request. Cause: "fixture connection refused"',
+				],
+			]);
 		});
 		it("stops a revoked grant until explicit reconnection without repeated refresh attempts", async () => {
+			const warnings = capturedLogs("warn");
 			await connect();
 			const provider = service.runtimeProvider(connectionId, fixture.server);
 			await provider.token();
@@ -457,8 +476,10 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			expect(failedRequests).toBe(1);
 			await expect(provider.token()).rejects.toThrow("Reconnect");
 			expect(failedRequests).toBe(1);
+			expect(warnings()).toEqual([[INVALID_GRANT]]);
 		});
 		it("keeps a newer sign-in when the previous grant's refresh fails late", async () => {
+			const warnings = capturedLogs("warn");
 			await connect();
 			const provider = service.runtimeProvider(connectionId, fixture.server);
 			await provider.token();
@@ -483,6 +504,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 					])
 				).rows[0].status,
 			).toBe("authenticated");
+			expect(warnings()).toEqual([[INVALID_GRANT]]);
 		});
 		it("leaves a connection that was never signed in asking for sign-in", async () => {
 			const provider = service.runtimeProvider(connectionId, fixture.server);

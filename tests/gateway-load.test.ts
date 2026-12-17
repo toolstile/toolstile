@@ -22,7 +22,6 @@ it("keeps concurrent agent results, blocks and operation identities isolated", a
 	let active = 0,
 		peak = 0,
 		calls = 0;
-	const started = performance.now();
 	await Promise.all(
 		Array.from({ length: count }, async (_, index) => {
 			const owner = `synthetic-${index}`;
@@ -118,12 +117,4 @@ it("keeps concurrent agent results, blocks and operation identities isolated", a
 	expect(calls).toBe(count * rounds);
 	expect(peak).toBeGreaterThan(1);
 	expect(active).toBe(0);
-	console.info(
-		JSON.stringify({
-			syntheticAgents: count,
-			toolCalls: calls,
-			peakUpstreamCalls: peak,
-			elapsedMs: Math.round(performance.now() - started),
-		}),
-	);
 }, 30_000);

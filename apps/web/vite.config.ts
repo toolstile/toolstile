@@ -17,13 +17,35 @@ const stylexOptions = {
 	unstable_moduleResolution: { type: "commonJS" as const },
 };
 export default defineConfig({
+	// CI shows only warnings and errors; local builds keep the per-file size report.
+	logLevel: process.env.CI ? "warn" : "info",
 	plugins: [
-		stylex.vite(stylexOptions),
+		{
+			...stylex.vite(stylexOptions),
+			// The client and SSR builds compile StyleX. Nitro only rebundles that SSR
+			// output, so a second Babel pass there changes nothing and is slow.
+			applyToEnvironment: (environment) => environment.name !== "nitro",
+		},
 		tanstackStart(),
 		nitro({
 			preset: "node-server",
 			plugins: ["./server/plugins/host.ts", "./server/plugins/lifecycle.ts"],
 			traceDeps: ["@electric-sql/pglite*", "react*", "react-dom*"],
+			rolldownConfig: {
+				// Nitro names its dependency chunk group with a function and no
+				// debugName, which the timing check reports on every build.
+				checks: { bundlerTimings: false },
+				// Bundled server code has no client boundary, so the "use client"
+				// directives in dependencies are irrelevant here. Other logs pass through.
+				onLog(level, log, handler) {
+					if (
+						log.code === "MODULE_LEVEL_DIRECTIVE" &&
+						log.id?.includes("/node_modules/")
+					)
+						return;
+					handler(level, log);
+				},
+			},
 			// The single executable has no public folder beside it, so its build embeds
 			// the static assets in the server bundle.
 			...(process.env.TOOLSTILE_INLINE_ASSETS === "1" && {

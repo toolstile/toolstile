@@ -161,7 +161,8 @@ export function createAuth(options: {
 			verified: boolean;
 		},
 	) => Promise<boolean>;
-	canSignIn?: (userId: string) => Promise<void>;
+	/** Resolves false to refuse a session for an account that may not sign in. */
+	canSignIn?: (userId: string) => Promise<boolean | void>;
 	/** Orders session issuance with the host's session-revoking account changes. */
 	sessionIssuance?: SessionIssuanceOptions;
 	sendVerificationEmail?: (data: {
@@ -259,7 +260,10 @@ export function createAuth(options: {
 				session: {
 					create: {
 						before: async (data) => {
-							await options.canSignIn?.(data.userId);
+							if ((await options.canSignIn?.(data.userId)) === false)
+								throw new APIError("FORBIDDEN", {
+									message: "This account is unavailable.",
+								});
 							return { data };
 						},
 						after: async (session, context) => {

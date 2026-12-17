@@ -30,6 +30,9 @@ const environment = {
 };
 const container = `toolstile-core-test-${process.pid}`;
 let server;
+// The failures the suite provokes are logged by the server; show its log only if the run fails.
+const serverLog = [];
+let passed = false;
 let databaseContainer;
 // Interrupts stop the running step; the finally block still removes the fixture.
 const children = new Set();
@@ -90,21 +93,23 @@ try {
 		}
 	}
 	// Competing migrators and repeat application exercise the actual file locking/journal.
-	const migrations = await Promise.allSettled([
-		run("vp", ["run", "db:migrate"]),
-		run("vp", ["run", "db:migrate"]),
-	]);
+	// The fixture passes DATABASE_URL itself, so it runs the script without
+	// db:migrate's optional .env, which Node reports as missing on every run.
+	const migrate = () =>
+		run("vp", ["exec", "tsx", "scripts/migrate.ts"], "apps/web");
+	const migrations = await Promise.allSettled([migrate(), migrate()]);
 	for (const result of migrations)
 		if (result.status === "rejected") throw result.reason;
-	await run("vp", ["run", "db:migrate"]);
+	await migrate();
 	if (!process.argv.includes("--migrations-only")) {
 		const entry = resolve("apps/web/.output/server/index.mjs");
 		if (!existsSync(entry))
 			throw new Error("Run vp run build before the Postgres HTTP suite");
 		server = spawn(process.execPath, [entry], {
 			env: environment,
-			stdio: ["ignore", "ignore", "inherit"],
+			stdio: ["ignore", "ignore", "pipe"],
 		});
+		server.stderr.on("data", (chunk) => serverLog.push(chunk));
 		const deadline = Date.now() + 15_000;
 		for (;;) {
 			checkInterrupted();
@@ -143,7 +148,12 @@ try {
 				"Postgres acceptance requires a nonempty suite without failures, skips or todos",
 			);
 	}
+	passed = true;
 } finally {
+	if (!passed && serverLog.length) {
+		process.stderr.write("HTTP fixture server log:\n");
+		process.stderr.write(Buffer.concat(serverLog));
+	}
 	if (server && server.exitCode === null) {
 		const exited = new Promise((done) => server.once("exit", done));
 		server.kill("SIGTERM");
@@ -155,10 +165,14 @@ try {
 		execFileSync("docker", ["rm", "--force", container], { stdio: "pipe" });
 	rmSync(directory, { recursive: true, force: true });
 }
-function run(command, args) {
+function run(command, args, cwd) {
 	return new Promise((done, reject) => {
 		checkInterrupted();
-		const child = spawn(command, args, { env: environment, stdio: "inherit" });
+		const child = spawn(command, args, {
+			cwd,
+			env: environment,
+			stdio: "inherit",
+		});
 		children.add(child);
 		child.once("error", reject);
 		child.once("exit", (code, signal) => {

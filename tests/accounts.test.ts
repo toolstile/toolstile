@@ -455,7 +455,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 					request("sign-in/email", { email: owner.identifier, password }),
 				)
 			).status,
-		).not.toBe(200);
+		).toBe(403);
 		await runtime.accounts.recover(owner.identifier, codes[0], password);
 		expect(
 			(await runtime.services.snapshot(owner.actor)).agents.some(
@@ -639,51 +639,59 @@ describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 			service.recover(owner.identifier, sent[0].text, password),
 		).rejects.toThrow();
 	});
-	it("enforces recovery origins and does not reveal whether email recovery exists", {
-		timeout: 20_000,
-	}, async () => {
-		const req = request("recover-account", {
-			identifier: "unknown",
-			code: "wrong",
-			password,
-		});
-		expect((await runtime.handleAuth(req)).status).toBe(400);
-		const foreign = new Request(`${base}/api/auth/recover-account`, {
-			method: "POST",
-			headers: {
-				Origin: "https://other.invalid",
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({ identifier: "unknown", code: "wrong", password }),
-		});
-		expect((await runtime.handleAuth(foreign)).status).toBe(403);
-		expect(
-			await (
-				await runtime.handleAuth(
-					request("request-account-recovery", { identifier: "unknown" }),
-				)
-			).json(),
-		).toEqual({ ok: true });
-		// Body limits answer before the confidential response or code validation.
-		const paths = ["request-account-recovery", "recover-account"];
-		const oversized = { identifier: "x".repeat(20 * 1024) };
-		for (const path of paths)
-			expect((await runtime.handleAuth(request(path, oversized))).status).toBe(
-				413,
-			);
-		// Stalled bodies end at the auth read deadline with 408, not the generic reply.
-		const stalled = await Promise.all(
-			paths.map((path) =>
-				runtime.handleAuth(
-					new Request(`${base}/api/auth/${path}`, {
-						method: "POST",
-						headers: { Origin: base, "Content-Type": "application/json" },
-						body: new ReadableStream<Uint8Array>(),
-						duplex: "half",
-					} as RequestInit),
+	it(
+		"enforces recovery origins and does not reveal whether email recovery exists",
+		{
+			timeout: 20_000,
+		},
+		async () => {
+			const req = request("recover-account", {
+				identifier: "unknown",
+				code: "wrong",
+				password,
+			});
+			expect((await runtime.handleAuth(req)).status).toBe(400);
+			const foreign = new Request(`${base}/api/auth/recover-account`, {
+				method: "POST",
+				headers: {
+					Origin: "https://other.invalid",
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					identifier: "unknown",
+					code: "wrong",
+					password,
+				}),
+			});
+			expect((await runtime.handleAuth(foreign)).status).toBe(403);
+			expect(
+				await (
+					await runtime.handleAuth(
+						request("request-account-recovery", { identifier: "unknown" }),
+					)
+				).json(),
+			).toEqual({ ok: true });
+			// Body limits answer before the confidential response or code validation.
+			const paths = ["request-account-recovery", "recover-account"];
+			const oversized = { identifier: "x".repeat(20 * 1024) };
+			for (const path of paths)
+				expect(
+					(await runtime.handleAuth(request(path, oversized))).status,
+				).toBe(413);
+			// Stalled bodies end at the auth read deadline with 408, not the generic reply.
+			const stalled = await Promise.all(
+				paths.map((path) =>
+					runtime.handleAuth(
+						new Request(`${base}/api/auth/${path}`, {
+							method: "POST",
+							headers: { Origin: base, "Content-Type": "application/json" },
+							body: new ReadableStream<Uint8Array>(),
+							duplex: "half",
+						} as RequestInit),
+					),
 				),
-			),
-		);
-		expect(stalled.map((response) => response.status)).toEqual([408, 408]);
-	});
+			);
+			expect(stalled.map((response) => response.status)).toEqual([408, 408]);
+		},
+	);
 });

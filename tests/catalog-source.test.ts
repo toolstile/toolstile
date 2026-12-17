@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeCatalogSnapshot } from "../apps/web/scripts/catalog-v1";
-import bundledCatalog from "../packages/api/catalog/v1.json" with {
-	type: "json",
-};
+import bundledCatalog from "../packages/api/catalog/v1.json" with { type: "json" };
 import { bundledCatalogSnapshot } from "../packages/api/src/catalog-snapshot";
 import {
 	type CatalogFetchPolicy,
@@ -21,9 +19,7 @@ import {
 import { connectorLogoResponse } from "../packages/api/src/connector-logos";
 import { connectionLogos } from "../packages/api/src/connector-server";
 import { DestinationError } from "../packages/gateway/src/network";
-import publishedCatalog from "./fixtures/published-catalog-v1.json" with {
-	type: "json",
-};
+import publishedCatalog from "./fixtures/published-catalog-v1.json" with { type: "json" };
 
 const catalogUrl = "https://catalog.example.test/catalog/v1.json";
 const svg =
@@ -273,7 +269,7 @@ describe("catalog source", () => {
 		expect(calls.length).toBe(stopped);
 	});
 	it("waits at most the budget on a cold start, then serves the snapshot", async () => {
-		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const { policy } = stubPolicy(
 			(_url, init) =>
 				new Promise<Response>((_resolve, reject) =>
@@ -292,6 +288,11 @@ describe("catalog source", () => {
 		const again = performance.now();
 		await catalog.read();
 		expect(performance.now() - again).toBeLessThan(50);
+		// The stalled refresh ends at its own deadline, inside this test.
+		await catalog.refresh();
+		expect(warn).toHaveBeenCalledWith(
+			"Connector catalog refresh failed: Catalog request timed out",
+		);
 		const failing = source({
 			fetchPolicy: stubPolicy(() => {
 				throw new TypeError("fetch failed");
@@ -399,7 +400,7 @@ describe("catalog source", () => {
 		expect(calls).toEqual([]);
 	});
 	it("treats redirects, oversized bodies and slow bodies as failures", async () => {
-		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const failures: Handler[] = [
 			() => new Response(null, { status: 302, headers: { Location: "/" } }),
 			() =>
@@ -426,7 +427,7 @@ describe("catalog source", () => {
 				),
 			() => json({ version: 1, generatedAt: "x", entries: [] }),
 		];
-		for (const handler of failures) {
+		for (const [index, handler] of failures.entries()) {
 			const catalog = source({
 				fetchPolicy: stubPolicy(handler).policy,
 				budgetMs: 150,
@@ -434,7 +435,18 @@ describe("catalog source", () => {
 			const started = performance.now();
 			expect((await catalog.read()).origin).toBe("snapshot");
 			expect(performance.now() - started).toBeLessThan(2_000);
+			// A slow body can outlast the cold-start wait; its refresh still fails here.
+			await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(index + 1));
 		}
+		expect(warn.mock.calls).toEqual(
+			[
+				"Catalog request returned HTTP 302",
+				"Catalog response is too large",
+				"Catalog response is too large",
+				"Catalog request timed out",
+				"The catalog is not a valid v1 document",
+			].map((reason) => [`Connector catalog refresh failed: ${reason}`]),
+		);
 	});
 	it("refuses private addresses and DNS answers that change to private at connection time", async () => {
 		const privatePolicy = createCatalogFetchPolicy({

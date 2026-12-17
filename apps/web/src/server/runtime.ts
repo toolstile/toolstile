@@ -292,9 +292,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				!local,
 			);
 		},
-		canSignIn: async (userId) => {
-			await active(userId);
-		},
+		canSignIn: async (userId) => isActive(await profileOf(userId)),
 		sendVerificationEmail,
 		oauth: {
 			resource: `${env.BETTER_AUTH_URL}/mcp`,
@@ -320,14 +318,20 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 	});
 	const denied = () =>
 		new ORPCError("FORBIDDEN", { message: "Unavailable or access denied" });
-	async function active(userId: string, executor: DebugSql = pool) {
+	async function profileOf(userId: string, executor: DebugSql = pool) {
 		const {
 			rows: [profile],
 		} = await executor.query<typeof profiles.$inferSelect>(
 			'select * from profiles where "userId"=$1',
 			[userId],
 		);
-		if (profile?.suspended || profile?.deletedAt) throw denied();
+		return profile;
+	}
+	const isActive = (profile: typeof profiles.$inferSelect | undefined) =>
+		!profile?.suspended && !profile?.deletedAt;
+	async function active(userId: string, executor: DebugSql = pool) {
+		const profile = await profileOf(userId, executor);
+		if (!isActive(profile)) throw denied();
 		return profile;
 	}
 	async function ownConnection(
