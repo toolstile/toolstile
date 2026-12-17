@@ -2,11 +2,14 @@ import type { Icon } from "@phosphor-icons/react";
 import {
 	ArrowsClockwiseIcon,
 	CaretRightIcon,
+	ChatTextIcon,
+	FileTextIcon,
 	FlaskIcon,
 	LinkBreakIcon,
 	PlugsConnectedIcon,
 	PlusIcon,
 	SignInIcon,
+	WrenchIcon,
 	XIcon,
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
@@ -28,7 +31,7 @@ import {
 	specificMessage,
 } from "./status";
 import { Tooltip } from "./Tooltip";
-import { colors, text } from "./tokens.stylex";
+import { colors, elevation, geometry, space, text } from "./tokens.stylex";
 import { UrlText } from "./UrlText";
 
 /**
@@ -160,111 +163,87 @@ export function ConnectionsPage() {
 				</div>
 			) : null}
 			{data.connections.length ? (
-				<div {...stylex.props(styles.connectionList)}>
-					<div {...stylex.props(styles.connectionGrid)}>
-						{/* Labels the columns; stacked rows carry their own context. */}
-						<div
-							aria-hidden="true"
-							{...stylex.props(
-								styles.connectionGridRow,
-								styles.connectionHeaderRow,
-							)}
-						>
-							<span>MCP connection</span>
-							<span>Status</span>
-							<span>Capabilities</span>
-							<span>Agent access</span>
-							<span />
-						</div>
-						{data.connections.map((c) => {
-							// A tool check made in this browser outranks the stored status.
-							const shown = connectionStatus(c.status, checks[c.id]);
-							const status = shown.trim().toLowerCase();
-							const catalog = catalogs[c.id];
-							const hint =
-								catalog?.status === "error" && status === "needs attention"
-									? (specificMessage(catalog.message) ??
-										connectionStatusHint(status))
-									: connectionStatusHint(status);
-							const canSignIn =
-								c.authentication === "oauth" && c.canManageAuthentication;
-							// Recovery stays a visible button; routine refresh lives in the menu.
-							const signInFirst =
-								canSignIn &&
-								(status === "authentication required" ||
-									status === "needs reconnection" ||
-									status === "needs attention");
-							// Checking tools needs permission to manage the catalog where the host enforces it.
-							const canCheck = c.canCheckTools !== false;
-							// Unreachable or unchecked rows show a visible check, not only the menu item.
-							const checkFirst =
-								canCheck &&
-								!signInFirst &&
-								(status === "needs attention" || status === "configured");
-							const accessSummary = connectionAccessSummary(c.id, true);
-							const everyone = data.allAgentGrants.some(
-								(grant) => grant.connectionId === c.id,
-							);
-							const granted = new Set(
-								data.grants
-									.filter((grant) => grant.connectionId === c.id)
-									.map((grant) => grant.agentId),
-							);
-							const agentsWithAccess = data.agents.filter(
-								(agent) =>
-									!agent.revoked && (everyone || granted.has(agent.id)),
-							);
-							// The badge names the problem; the line under it says what to check, or when it was checked.
-							const badgeLabel = signInFirst
-								? "Needs sign-in"
-								: status === "needs attention"
-									? "Unreachable"
-									: undefined;
-							const note = signInFirst
-								? connectionStatusHint("authentication required")
-								: hint;
-							const checkedAt =
-								catalog?.status === "ready" ? catalog.checkedAt : undefined;
-							const signIn = () =>
-								onDialogChange("upstream-oauth", {
-									connectionId: c.id,
-								});
-							return (
-								<article
-									{...stylex.props(
-										stylex.defaultMarker(),
-										styles.connectionRow,
-										styles.connectionGridRow,
-										(signInFirst || checkFirst) &&
-											styles.connectionGridRowRecover,
-										c.id === added && local.addedRow,
-									)}
-									key={c.id}
-									data-connection-row={c.id}
-								>
-									<div {...stylex.props(styles.connectionMain)}>
+				<div {...stylex.props(local.grid)}>
+					{data.connections.map((c) => {
+						// A tool check made in this browser outranks the stored status.
+						const shown = connectionStatus(c.status, checks[c.id]);
+						const status = shown.trim().toLowerCase();
+						const catalog = catalogs[c.id];
+						const hint =
+							catalog?.status === "error" && status === "needs attention"
+								? (specificMessage(catalog.message) ??
+									connectionStatusHint(status))
+								: connectionStatusHint(status);
+						const canSignIn =
+							c.authentication === "oauth" && c.canManageAuthentication;
+						// Recovery stays a visible button; routine refresh is a hover action.
+						const signInFirst =
+							canSignIn &&
+							(status === "authentication required" ||
+								status === "needs reconnection" ||
+								status === "needs attention");
+						// Checking tools needs permission to manage the catalog where the host enforces it.
+						const canCheck = c.canCheckTools !== false;
+						// Unreachable or unchecked cards show a visible check, not only the hover action.
+						const checkFirst =
+							canCheck &&
+							!signInFirst &&
+							(status === "needs attention" || status === "configured");
+						const accessSummary = connectionAccessSummary(c.id, true);
+						const noAccess = accessSummary.startsWith("No ");
+						const everyone = data.allAgentGrants.some(
+							(grant) => grant.connectionId === c.id,
+						);
+						const granted = new Set(
+							data.grants
+								.filter((grant) => grant.connectionId === c.id)
+								.map((grant) => grant.agentId),
+						);
+						const agentsWithAccess = data.agents.filter(
+							(agent) => !agent.revoked && (everyone || granted.has(agent.id)),
+						);
+						// The badge names the problem; the line under it says what to check, or when it was checked.
+						const badgeLabel = signInFirst
+							? "Needs sign-in"
+							: status === "needs attention"
+								? "Unreachable"
+								: undefined;
+						const note = signInFirst
+							? connectionStatusHint("authentication required")
+							: hint;
+						const checkedAt =
+							catalog?.status === "ready" ? catalog.checkedAt : undefined;
+						const signIn = () =>
+							onDialogChange("upstream-oauth", {
+								connectionId: c.id,
+							});
+						return (
+							<article
+								{...stylex.props(
+									stylex.defaultMarker(),
+									local.card,
+									c.id === added && local.addedCard,
+								)}
+								key={c.id}
+								data-connection-row={c.id}
+							>
+								<div {...stylex.props(local.top)}>
+									<div {...stylex.props(local.identity)}>
 										<ConnectionMark
 											label={c.label}
 											url={c.url}
 											logoUrl={c.logoUrl}
+											size={40}
 										/>
-										<div {...stylex.props(styles.connectionInfo)}>
-											<div {...stylex.props(styles.connectionTitleLine)}>
-												<h2
-													title={c.label}
-													{...stylex.props(styles.connectionTitle)}
-												>
-													{c.label}
-												</h2>
-											</div>
-											<div {...stylex.props(styles.connectionUrl)}>
+										<div {...stylex.props(local.info)}>
+											<h2 title={c.label} {...stylex.props(local.title)}>
+												{c.label}
+											</h2>
+											<div {...stylex.props(local.address)}>
 												{/* A local command shows its command line and only the names of its variables. */}
 												<UrlText url={c.command ?? c.url} muted />
 												{c.environment?.length ? (
-													<span
-														title={c.environment.join(", ")}
-														{...stylex.props(local.connectionHint)}
-													>
+													<span title={c.environment.join(", ")}>
 														{" "}
 														with {c.environment.join(", ")}
 													</span>
@@ -272,7 +251,7 @@ export function ConnectionsPage() {
 											</div>
 										</div>
 									</div>
-									<div {...stylex.props(styles.connectionState)}>
+									<div {...stylex.props(local.state)}>
 										<StatusBadge
 											status={shown}
 											tone={badgeLabel === "Unreachable" ? "bad" : undefined}
@@ -283,63 +262,27 @@ export function ConnectionsPage() {
 											<span
 												title={note}
 												{...stylex.props(
-													local.connectionHint,
-													badgeLabel === "Unreachable" &&
-														local.connectionHintBad,
+													local.hint,
+													badgeLabel === "Unreachable" && local.hintBad,
 												)}
 											>
 												{note}
 											</span>
 										) : checkedAt ? (
-											<span {...stylex.props(local.connectionHint)}>
+											<span {...stylex.props(local.hint)}>
 												Checked <RelativeTime value={checkedAt} compact />
 											</span>
 										) : null}
 									</div>
+								</div>
+								<div {...stylex.props(local.footer)}>
 									<ConnectionFacts
 										catalog={catalog}
 										unavailable={signInFirst || checkFirst || !canCheck}
 										onLoad={() => loadCatalog(c.id, true)}
 									/>
-									<div {...stylex.props(styles.connectionAccess)}>
-										{renderAccessLink({
-											server: c.id,
-											search: { server: c.id },
-											className:
-												stylex.props(
-													stylex.defaultMarker(),
-													styles.connectionFactLink,
-													accessSummary.startsWith("No ") &&
-														styles.connectionFactLinkNone,
-												).className ?? "",
-											children: (
-												<>
-													{agentsWithAccess.length &&
-													!accessSummary.startsWith("No ") ? (
-														<AgentStack agents={agentsWithAccess} />
-													) : null}
-													<span
-														title={connectionAccessSummary(c.id)}
-														{...stylex.props(styles.connectionFactLinkText)}
-													>
-														<span {...stylex.props(layout.visuallyHidden)}>
-															{`Configure access for ${c.label}: `}
-														</span>
-														{accessSummary}
-													</span>
-													<CaretRightIcon
-														size={12}
-														aria-hidden="true"
-														{...stylex.props(local.accessCaret)}
-													/>
-												</>
-											),
-										})}
-									</div>
-									<div {...stylex.props(styles.connectionActions)}>
-										<div
-											{...stylex.props(styles.connectionMenu, local.rowIcons)}
-										>
+									<div {...stylex.props(local.footerEnd)}>
+										<div {...stylex.props(local.rowIcons)}>
 											{canCheck && !signInFirst && !checkFirst ? (
 												<RowIcon
 													label={`Refresh tools for ${c.label}`}
@@ -390,7 +333,6 @@ export function ConnectionsPage() {
 												{...stylex.props(
 													controls.button,
 													controls.small,
-													styles.connectionRecover,
 													local.recoverButton,
 												)}
 												disabled={busy}
@@ -407,7 +349,6 @@ export function ConnectionsPage() {
 												{...stylex.props(
 													controls.button,
 													controls.small,
-													styles.connectionRecover,
 													local.recoverButton,
 												)}
 												disabled={busy}
@@ -419,11 +360,46 @@ export function ConnectionsPage() {
 												</span>
 											</button>
 										) : null}
+										{renderAccessLink({
+											server: c.id,
+											search: { server: c.id },
+											className:
+												stylex.props(
+													stylex.defaultMarker(),
+													local.accessLink,
+													noAccess && local.accessLinkNone,
+												).className ?? "",
+											children: (
+												<>
+													<span
+														title={connectionAccessSummary(c.id)}
+														{...stylex.props(
+															noAccess
+																? local.accessText
+																: layout.visuallyHidden,
+														)}
+													>
+														<span {...stylex.props(layout.visuallyHidden)}>
+															{`Configure access for ${c.label}: `}
+														</span>
+														{accessSummary}
+													</span>
+													{agentsWithAccess.length && !noAccess ? (
+														<AgentStack agents={agentsWithAccess} />
+													) : null}
+													<CaretRightIcon
+														size={12}
+														aria-hidden="true"
+														{...stylex.props(local.accessCaret)}
+													/>
+												</>
+											),
+										})}
 									</div>
-								</article>
-							);
-						})}
-					</div>
+								</div>
+							</article>
+						);
+					})}
 				</div>
 			) : (
 				<EmptyState
@@ -484,9 +460,15 @@ function RowIcon({
 	);
 }
 
+const capabilityIcons = {
+	tools: WrenchIcon,
+	resources: FileTextIcon,
+	prompts: ChatTextIcon,
+} as const;
+
 /**
- * Discovered capability counts and when they were checked, as two grid cells; only checks
- * made during this session are known. Both cells always render so the columns stay put.
+ * Discovered capability counts in the card's footer, each with its icon; only checks made
+ * during this session are known.
  */
 function ConnectionFacts({
 	catalog,
@@ -494,49 +476,53 @@ function ConnectionFacts({
 	onLoad,
 }: {
 	catalog?: CatalogState;
-	/** Failing rows recover through their own button, so they offer no tool load. */
+	/** Failing cards recover through their own button, so they offer no tool load. */
 	unavailable?: boolean;
 	onLoad(): void;
 }) {
-	let summary: string;
 	if (catalog?.status === "ready") {
-		summary =
-			(["tools", "resources", "prompts"] as const)
-				.map((kind) => [kind, catalog.data[kind].length] as const)
-				.filter(([, count]) => count)
-				.map(
-					([kind, count]) =>
-						`${count} ${count === 1 ? kind.slice(0, -1) : kind}`,
-				)
-				.join(" · ") || "No tools";
-	} else
-		summary =
-			catalog?.status === "loading"
-				? "Loading tools…"
-				: catalog?.status === "error"
-					? "Tools could not load"
-					: "";
+		const counts = (["tools", "resources", "prompts"] as const)
+			.map((kind) => [kind, catalog.data[kind].length] as const)
+			.filter(([, count]) => count);
+		return (
+			<div {...stylex.props(local.facts)}>
+				{counts.length ? (
+					counts.map(([kind, count]) => {
+						const KindIcon = capabilityIcons[kind];
+						return (
+							<span key={kind} {...stylex.props(local.fact)}>
+								<KindIcon size={14} aria-hidden="true" />
+								{`${count} ${count === 1 ? kind.slice(0, -1) : kind}`}
+							</span>
+						);
+					})
+				) : (
+					<span {...stylex.props(local.fact)}>No tools</span>
+				)}
+			</div>
+		);
+	}
+	const summary =
+		catalog?.status === "loading"
+			? "Loading tools…"
+			: catalog?.status === "error"
+				? "Tools could not load"
+				: "";
 	return (
-		<div {...stylex.props(styles.connectionFacts)}>
-			{unavailable && !summary ? (
-				<span
-					{...stylex.props(styles.connectionFact, styles.connectionFactEmpty)}
-				>
-					—
-				</span>
-			) : summary ? (
+		<div {...stylex.props(local.facts)}>
+			{summary ? (
 				<span
 					title={catalog?.status === "error" ? catalog.message : summary}
 					{...stylex.props(
-						styles.connectionFact,
-						catalog?.status === "error" && styles.connectionFactError,
+						local.fact,
+						catalog?.status === "error" && local.factError,
 					)}
 				>
 					{summary}
 				</span>
-			) : (
+			) : unavailable ? null : (
 				// Nothing is stored in this browser yet; loading asks the server once.
-				<span {...stylex.props(styles.connectionFact)}>
+				<span {...stylex.props(local.fact)}>
 					<button
 						type="button"
 						onClick={onLoad}
@@ -552,7 +538,7 @@ function ConnectionFacts({
 
 /**
  * Who can use a connection: up to three distinct agents (two Claude Codes share one mark) as
- * overlapping 20px circles, then "+N" for the rest. Decorative; the count beside it is the text.
+ * overlapping 20px circles, then "+N" for the rest. Decorative; the link's hidden text names the access.
  */
 function AgentStack({ agents }: { agents: { id: string; label: string }[] }) {
 	const seen = new Set<string>();
@@ -583,6 +569,9 @@ function AgentStack({ agents }: { agents: { id: string; label: string }[] }) {
 }
 
 const coarse = "@media (pointer: coarse)";
+const mobile = "@media (max-width: 760px)";
+/** Cards narrower than this put the status under the name. */
+const narrowCard = "@container (max-width: 459px)";
 
 const addedArrive = stylex.keyframes({
 	from: {
@@ -593,9 +582,25 @@ const addedArrive = stylex.keyframes({
 
 const local = stylex.create({
 	noticeWrap: { flexWrap: "wrap", alignItems: "center" },
-	// The row just added or signed in keeps a soft tint until the notice is dismissed.
-	// The new row lights up as it arrives, then rests on the soft tint.
-	addedRow: {
+	// Two columns on a desktop page, one on narrow screens; each card is one connection.
+	grid: {
+		display: "grid",
+		gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 400px), 1fr))",
+		gap: { default: space.s4, [mobile]: space.s3 },
+	},
+	card: {
+		display: "flex",
+		flexDirection: "column",
+		minWidth: 0,
+		overflow: "hidden",
+		backgroundColor: colors.surface,
+		borderRadius: geometry.cornerCard,
+		boxShadow: elevation.low,
+		containerType: "inline-size",
+	},
+	// The card just added or signed in keeps a soft tint until the notice is dismissed.
+	// The new card lights up as it arrives, then rests on the soft tint.
+	addedCard: {
 		backgroundColor: colors.actionSoft,
 		animationName: {
 			default: addedArrive,
@@ -604,9 +609,58 @@ const local = stylex.create({
 		animationDuration: "1400ms",
 		animationTimingFunction: "ease-out",
 	},
-	// The line under the status badge; the full sentence stays in the title.
-	connectionHint: {
+	// Name and address on the left, status on the right; narrow cards put the status below.
+	top: {
+		display: "flex",
+		flexWrap: { default: "nowrap", [narrowCard]: "wrap" },
+		alignItems: "flex-start",
+		columnGap: space.s4,
+		rowGap: space.s2,
+		padding: { default: `${space.s4} ${space.s5}`, [narrowCard]: space.s4 },
+	},
+	identity: {
+		flex: "1 1 auto",
+		display: "flex",
+		alignItems: "center",
+		gap: space.s3,
+		minWidth: 0,
+	},
+	info: { flex: 1, minWidth: 0 },
+	title: {
+		margin: 0,
+		minWidth: 0,
+		fontSize: 16,
+		lineHeight: "22px",
+		fontWeight: 500,
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+		whiteSpace: "nowrap",
+	},
+	// The ellipsis takes the wrapper's font, so it matches the 12px monospace URL.
+	address: {
+		marginTop: 2,
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+		whiteSpace: "nowrap",
+		color: colors.muted,
+		fontFamily: geometry.fontMono,
+		fontSize: text.meta,
+		lineHeight: text.metaLeading,
+	},
+	// Status badge over a muted line: the problem's next step, or when tools were checked.
+	state: {
+		display: "flex",
+		flexDirection: "column",
+		alignItems: { default: "flex-end", [narrowCard]: "flex-start" },
+		flexShrink: { default: 0, [narrowCard]: 1 },
+		maxWidth: { default: "45%", [narrowCard]: "100%" },
+		minWidth: 0,
+		marginInlineStart: { default: 0, [narrowCard]: 52 },
+		paddingTop: { default: 2, [narrowCard]: 0 },
+	},
+	hint: {
 		display: "block",
+		maxWidth: "100%",
 		minWidth: 0,
 		marginTop: 2,
 		color: colors.muted,
@@ -616,26 +670,85 @@ const local = stylex.create({
 		textOverflow: "ellipsis",
 		whiteSpace: "nowrap",
 	},
-	connectionHintBad: { color: colors.bad },
-	textButtonQuiet: { fontWeight: 400 },
-	// The chevron appears with hover or keyboard focus on the access link.
-	accessCaret: {
-		flexShrink: 0,
-		marginInlineStart: 4,
-		color: "currentColor",
-		opacity: {
-			default: 0,
-			[stylex.when.ancestor(":hover")]: 1,
-			[stylex.when.ancestor(":focus-visible")]: 1,
-		},
-		transform: {
-			default: "translateX(-2px)",
-			[stylex.when.ancestor(":hover")]: "none",
-			[stylex.when.ancestor(":focus-visible")]: "none",
-		},
-		transitionProperty: "opacity, transform",
-		transitionDuration: "120ms",
+	hintBad: { color: colors.bad },
+	// A tinted band under the name: capabilities on the left, actions and agent access right.
+	footer: {
+		display: "flex",
+		flexWrap: "wrap",
+		alignItems: "center",
+		columnGap: space.s3,
+		rowGap: space.s1,
+		minHeight: 52,
+		marginTop: "auto",
+		paddingBlock: space.s2,
+		paddingInlineStart: { default: space.s5, [narrowCard]: space.s4 },
+		paddingInlineEnd: space.s3,
+		boxSizing: "border-box",
+		backgroundColor: `color-mix(in srgb, ${colors.text} 2.5%, transparent)`,
 	},
+	facts: {
+		flex: "1 1 auto",
+		display: "flex",
+		flexWrap: "wrap",
+		alignItems: "center",
+		columnGap: space.s4,
+		rowGap: 2,
+		minWidth: 0,
+	},
+	fact: {
+		display: "inline-flex",
+		alignItems: "center",
+		gap: 6,
+		minWidth: 0,
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+		whiteSpace: "nowrap",
+		color: colors.muted,
+		fontSize: 13,
+		lineHeight: "20px",
+		fontVariantNumeric: "tabular-nums",
+	},
+	factError: { color: colors.bad },
+	// Wraps under the capabilities when a narrow card cannot hold both.
+	footerEnd: {
+		flexShrink: 0,
+		display: "flex",
+		marginInlineStart: "auto",
+		alignItems: "center",
+		gap: space.s2,
+	},
+	// The agent avatars and a chevron, or "No agents", as one link to the access page.
+	accessLink: {
+		display: "inline-flex",
+		alignItems: "center",
+		minHeight: { default: 32, [coarse]: 44 },
+		paddingInline: 6,
+		borderRadius: geometry.cornerInset,
+		color: {
+			default: colors.text,
+			":hover": colors.action,
+			":focus-visible": colors.action,
+		},
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-visible": colors.hoverOverlay,
+		},
+		fontSize: 13,
+		lineHeight: "20px",
+		textDecoration: "none",
+		outline: "none",
+	},
+	accessLinkNone: {
+		color: {
+			default: colors.muted,
+			":hover": colors.action,
+			":focus-visible": colors.action,
+		},
+	},
+	accessText: { whiteSpace: "nowrap", marginInlineEnd: 4 },
+	accessCaret: { flexShrink: 0, color: colors.muted },
+	textButtonQuiet: { fontWeight: 400 },
 	rowIcon: {
 		color: {
 			default: colors.muted,
@@ -644,22 +757,22 @@ const local = stylex.create({
 		},
 	},
 	recoverButton: { minWidth: 76, justifyContent: "center" },
-	// Routine row actions stay out of sight until the row is hovered or holds focus, so a calm
-	// list shows only the actions that need attention; touch screens always show them.
-	// Hover-revealed on wide rows. Stacked rows (narrow lists, matching `connectionStacked`)
-	// always show them, so a recovery button never sits beside an empty gap.
+	// Routine card actions stay out of sight until the card is hovered or holds focus, so a
+	// calm page shows only the actions that need attention; touch screens always show them.
 	rowIcons: {
+		display: "flex",
+		alignItems: "center",
+		gap: 2,
 		opacity: {
 			default: 0,
 			[stylex.when.ancestor(":hover")]: 1,
 			[stylex.when.ancestor(":focus-within")]: 1,
-			"@media (pointer: coarse)": 1,
-			"@container (max-width: 879px)": 1,
+			[coarse]: 1,
 		},
 		transitionProperty: "opacity",
 		transitionDuration: "120ms",
 	},
-	// Overlapping 20px circles before the count; each carries a 2px ring in the card colour so
+	// Overlapping 20px circles before the chevron; each carries a 2px ring in the card colour so
 	// the overlap stays crisp. The 22px square mark is centred and cropped by the circle.
 	agentStack: {
 		display: "inline-flex",
