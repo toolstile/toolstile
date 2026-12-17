@@ -1,21 +1,15 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runtimeEnvironment } from "./local-environment.mjs";
+import { reservePort, waitForHealth, waitUntil } from "./test-helpers.mjs";
 
 process.chdir(dirname(dirname(fileURLToPath(import.meta.url))));
 const directory = mkdtempSync(join(tmpdir(), "toolstile-postgres-test-"));
-const reservation = createServer();
-await new Promise((done, reject) => {
-	reservation.once("error", reject);
-	reservation.listen(0, "127.0.0.1", done);
-});
-const port = reservation.address().port;
-await new Promise((done) => reservation.close(done));
+const port = await reservePort();
 const origin = `http://127.0.0.1:${port}`;
 const environment = {
 	...runtimeEnvironment(),
@@ -79,24 +73,35 @@ try {
 	const databaseUrl = `postgresql://postgres:fixture@127.0.0.1:${published.split(":").at(-1)}/postgres`;
 	environment.DATABASE_URL = databaseUrl;
 	environment.TEST_DATABASE_URL = databaseUrl;
-	const readyDeadline = Date.now() + 30000;
-	for (;;) {
-		try {
-			execFileSync(
-				"docker",
+	await waitUntil(
+		() => {
+			checkInterrupted();
+			try {
 				// Over TCP: the image's temporary initialization server listens only on
 				// the socket, so a socket check can pass just before it restarts.
-				["exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
-				{ stdio: "pipe" },
-			);
-			break;
-		} catch {
-			checkInterrupted();
-			if (Date.now() > readyDeadline)
-				throw new Error("Postgres fixture not ready");
-			await new Promise((done) => setTimeout(done, 100));
-		}
-	}
+				execFileSync(
+					"docker",
+					[
+						"exec",
+						container,
+						"pg_isready",
+						"-h",
+						"127.0.0.1",
+						"-U",
+						"postgres",
+					],
+					{
+						stdio: "pipe",
+					},
+				);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+		30_000,
+		"Postgres fixture not ready",
+	);
 	// Competing migrators and repeat application exercise the actual file locking/journal.
 	// The fixture passes DATABASE_URL itself, so it runs the script without
 	// db:migrate's optional .env, which Node reports as missing on every run.
@@ -122,22 +127,15 @@ try {
 			},
 		);
 		server.stderr.on("data", (chunk) => serverLog.push(chunk));
-		const deadline = Date.now() + 15_000;
-		for (;;) {
-			checkInterrupted();
-			if (server.exitCode !== null)
-				throw new Error("Postgres HTTP fixture exited before readiness");
-			if (
-				await fetch(`${origin}/health`).then(
-					(response) => response.ok,
-					() => false,
-				)
-			)
-				break;
-			if (Date.now() >= deadline)
-				throw new Error("Postgres HTTP fixture did not become ready");
-			await new Promise((done) => setTimeout(done, 100));
-		}
+		await waitForHealth(origin, {
+			timeoutMs: 15_000,
+			message: "Postgres HTTP fixture did not become ready",
+			beforePoll: () => {
+				checkInterrupted();
+				if (server.exitCode !== null)
+					throw new Error("Postgres HTTP fixture exited before readiness");
+			},
+		});
 		console.log(`Disposable Postgres HTTP fixture: ${origin}`);
 		const report = join(directory, "tests.json");
 		const vitest = [

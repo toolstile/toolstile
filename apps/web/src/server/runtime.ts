@@ -448,11 +448,19 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 			[agentIds],
 		);
 	}
-	/** An owner-scoped change: serializable, holding the account fence (fences.ts). */
+	/** An owner-scoped change: serializable, holding the account fence and checking the live account/session (fences.ts). */
 	const accountTransaction = <T>(
 		actor: Actor,
 		work: (tx: Transaction) => Promise<T>,
-	) => transaction(pool, work, { fences: [accountFence(actor.userId)] });
+	) =>
+		transaction(
+			pool,
+			async (tx) => {
+				await checkAccount(tx, actor);
+				return work(tx);
+			},
+			{ fences: [accountFence(actor.userId)] },
+		);
 	/** The account is live and, for a person's request, its session row (share-locked, so a
 	 * sign-out or revocation committed first is always seen) still exists. */
 	async function checkAccount(tx: Transaction, actor: Actor) {
@@ -607,7 +615,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		const label = input.label ?? connectionLabel(url);
 		const id = randomUUID();
 		await accountTransaction(actor, async (tx) => {
-			await checkAccount(tx, actor);
 			await run(
 				tx,
 				db.insert(connections).values({
@@ -633,7 +640,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		/** Under the account lock, which serializes this owner's requests: a matching earlier
 		 * response that is still valid, or undefined for a new request. */
 		async function prepared(tx: Transaction) {
-			await checkAccount(tx, actor);
 			const {
 				rows: [record],
 			} = await tx.query(
@@ -851,7 +857,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		async saveAllAgentGrant(actor, input) {
 			// Rules are approval-binding state: change them under the account lock.
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				await ownConnection(actor, input.connectionId, tx);
 				await run(
 					tx,
@@ -868,7 +873,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 		async removeAllAgentGrant(actor, connectionId) {
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				await ownConnection(actor, connectionId, tx);
 				await run(
 					tx,
@@ -1033,7 +1037,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		addConnection: (actor, input) => createConnection(actor, input),
 		async removeConnection(actor, id) {
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				if (
 					!(
 						await tx.query(
@@ -1053,21 +1056,18 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 		async addDevice(actor, label) {
 			const id = randomUUID();
-			// Every person-initiated change: the account fence and a live-session check.
-			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
-				await run(
+			await accountTransaction(actor, (tx) =>
+				run(
 					tx,
 					db.insert(devices).values({ id, label, ownerId: actor.userId }),
-				);
-			});
+				),
+			);
 			return { id };
 		},
 		async addAgent(actor, input) {
 			const id = randomUUID(),
 				token = issueToken();
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				const {
 					rows: [device],
 				} = await tx.query(
@@ -1101,7 +1101,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 		async renameDevice(actor, input) {
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				const updated = await run(
 					tx,
 					db
@@ -1121,7 +1120,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 		async renameAgent(actor, input) {
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				await ownAgent(actor, input.id, tx);
 				await run(
 					tx,
@@ -1134,7 +1132,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 		async revokeAgent(actor, id) {
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				if (
 					!(
 						await tx.query('SELECT id FROM agents WHERE id=? AND "ownerId"=?', [
@@ -1150,7 +1147,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 		async revokeDevice(actor, id) {
 			const affected = await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				if (
 					!(
 						await tx.query(
@@ -1177,7 +1173,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 		async saveGrant(actor, input) {
 			await accountTransaction(actor, async (tx) => {
-				await checkAccount(tx, actor);
 				await ownConnection(actor, input.connectionId, tx);
 				await ownAgent(actor, input.agentId, tx);
 				await run(
@@ -2220,6 +2215,19 @@ function lazy<T extends object>(load: () => T): T {
 		},
 	});
 }
+type InstanceRuntime = ReturnType<typeof createInstanceRuntime>;
+type FnKey = {
+	[K in keyof InstanceRuntime]: InstanceRuntime[K] extends (
+		...args: never[]
+	) => unknown
+		? K
+		: never;
+}[keyof InstanceRuntime];
+const lazyFn = <K extends FnKey>(key: K): InstanceRuntime[K] =>
+	((...args: Parameters<InstanceRuntime[K]>) =>
+		(instanceRuntime()[key] as (...a: unknown[]) => unknown)(
+			...args,
+		)) as InstanceRuntime[K];
 export const db = lazy(() => instanceRuntime().db);
 export const pool = lazy(() => instanceRuntime().pool);
 export const storage = lazy(() => instanceRuntime().storage);
@@ -2228,35 +2236,14 @@ export const registration = lazy(() => instanceRuntime().registration);
 export const auth = lazy(() => instanceRuntime().auth);
 export const debug = lazy(() => instanceRuntime().debug);
 export const services = lazy(() => instanceRuntime().services);
-export const handleAuth: ReturnType<
-	typeof createInstanceRuntime
->["handleAuth"] = (...args) => instanceRuntime().handleAuth(...args);
-export const actorFromRequest: ReturnType<
-	typeof createInstanceRuntime
->["actorFromRequest"] = (...args) =>
-	instanceRuntime().actorFromRequest(...args);
 export const operatorService = lazy(() => instanceRuntime().operatorService);
 export const instanceRouter = lazy(() => instanceRuntime().instanceRouter);
-export const handleRpc: ReturnType<
-	typeof createInstanceRuntime
->["handleRpc"] = (...args) => instanceRuntime().handleRpc(...args);
-export const gateway: ReturnType<typeof createInstanceRuntime>["gateway"] = (
-	...args
-) => instanceRuntime().gateway(...args);
-export const agentOAuth: ReturnType<
-	typeof createInstanceRuntime
->["agentOAuth"] = (...args) => instanceRuntime().agentOAuth(...args);
-export const handleCli: ReturnType<
-	typeof createInstanceRuntime
->["handleCli"] = (...args) => instanceRuntime().handleCli(...args);
-export const upstreamClientMetadata: ReturnType<
-	typeof createInstanceRuntime
->["upstreamClientMetadata"] = (...args) =>
-	instanceRuntime().upstreamClientMetadata(...args);
-export const upstreamOAuthCallback: ReturnType<
-	typeof createInstanceRuntime
->["upstreamOAuthCallback"] = (...args) =>
-	instanceRuntime().upstreamOAuthCallback(...args);
-export const runMaintenance: ReturnType<
-	typeof createInstanceRuntime
->["runMaintenance"] = (...args) => instanceRuntime().runMaintenance(...args);
+export const handleAuth = lazyFn("handleAuth");
+export const actorFromRequest = lazyFn("actorFromRequest");
+export const handleRpc = lazyFn("handleRpc");
+export const gateway = lazyFn("gateway");
+export const agentOAuth = lazyFn("agentOAuth");
+export const handleCli = lazyFn("handleCli");
+export const upstreamClientMetadata = lazyFn("upstreamClientMetadata");
+export const upstreamOAuthCallback = lazyFn("upstreamOAuthCallback");
+export const runMaintenance = lazyFn("runMaintenance");

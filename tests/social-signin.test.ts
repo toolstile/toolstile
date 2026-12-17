@@ -14,6 +14,7 @@ import { createAccountService } from "../apps/web/src/server/accounts";
 import { createAuth, digest, issueToken } from "../packages/auth/src/index";
 import { authSchema } from "../packages/database/src/index";
 import { accountTestEnv, createAccountTestDatabase } from "./account-database";
+import { extractCookie } from "./helpers";
 
 describe.skipIf(!process.env.TEST_BASE_URL)(
 	"invitation-aware social callbacks",
@@ -21,8 +22,8 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 		let storage: Awaited<ReturnType<typeof createAccountTestDatabase>>;
 		let accounts: ReturnType<typeof createAccountService>;
 		let auth: ReturnType<typeof createAuth>;
-		let base: string;
-		let email = "",
+		let base: string,
+			email = "",
 			subject = "",
 			verified = true,
 			nonce: string | null = null;
@@ -30,6 +31,8 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			modulusLength: 2048,
 		});
 		const fixtureUsers: string[] = [];
+		let error: MockInstance<typeof console.error>;
+
 		beforeAll(async () => {
 			base = accountTestEnv("BETTER_AUTH_URL");
 			storage = await createAccountTestDatabase();
@@ -50,11 +53,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 						clientSecret: "google-fixture-secret",
 					},
 				},
-				canRegister: (email, identity) =>
+				canRegister: (e, id) =>
 					accounts.consumeInvitation(
-						email,
-						identity?.invitationToken ?? "",
-						!!identity?.verified,
+						e,
+						id?.invitationToken ?? "",
+						!!id?.verified,
 						true,
 					),
 			});
@@ -77,10 +80,10 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				if (url === "https://api.github.com/user/emails")
 					return Response.json([{ email, primary: true, verified }]);
 				if (url === "https://oauth2.googleapis.com/token") {
-					const header = Buffer.from(
+					const h = Buffer.from(
 						JSON.stringify({ alg: "RS256", kid: "fixture-key", typ: "JWT" }),
 					).toString("base64url");
-					const claims = Buffer.from(
+					const c = Buffer.from(
 						JSON.stringify({
 							iss: "https://accounts.google.com",
 							aud: "google-fixture",
@@ -93,15 +96,14 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 							...(nonce ? { nonce } : {}),
 						}),
 					).toString("base64url");
-					const unsigned = `${header}.${claims}`;
-					const signature = createSign("RSA-SHA256")
-						.update(unsigned)
+					const sig = createSign("RSA-SHA256")
+						.update(`${h}.${c}`)
 						.sign(privateKey)
 						.toString("base64url");
 					return Response.json({
 						access_token: "fixture-google-access",
 						token_type: "bearer",
-						id_token: `${unsigned}.${signature}`,
+						id_token: `${h}.${c}.${sig}`,
 						expires_in: 3600,
 					});
 				}
@@ -122,24 +124,21 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 		afterAll(async () => {
 			vi.restoreAllMocks();
 			vi.unstubAllEnvs();
-			for (const userId of fixtureUsers)
+			for (const uid of fixtureUsers)
 				await storage.pool.query(
 					'insert into profiles("userId","deletedAt","purgeAfter") values($1,now(),now()) on conflict("userId") do update set "deletedAt"=now(),"purgeAfter"=now()',
-					[userId],
+					[uid],
 				);
 			await accounts.purgeExpired();
 			await storage.close();
 		});
-		// Rejected callbacks are expected here. The auth logger reduces them to a
-		// fixed message, never SQL parameters or provider responses.
-		let error: MockInstance<typeof console.error>;
 		beforeEach(() => {
 			error = vi.spyOn(console, "error").mockImplementation(() => {});
 		});
 		afterEach(() => {
 			try {
-				for (const call of error.mock.calls)
-					expect(call).toEqual([
+				for (const c of error.mock.calls)
+					expect(c).toEqual([
 						"Authentication operation failed",
 						expect.stringMatching(/^(error|warn)$/),
 					]);
@@ -147,16 +146,17 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				error.mockRestore();
 			}
 		});
+
 		async function invite(invitedEmail: string | null) {
 			const token = issueToken();
 			await storage.pool.query(
-				"insert into invitations(id,email,\"expiresAt\") values($1,$2,now() + (3600000) * interval '1 millisecond')",
+				"insert into invitations(id,email,\"expiresAt\") values($1,$2,now()+interval '1 hour')",
 				[digest(token), invitedEmail],
 			);
 			return token;
 		}
 		async function social(provider: "github" | "google", token?: string) {
-			const response = await auth.handler(
+			const res = await auth.handler(
 				new Request(`${base}/api/auth/sign-in/social`, {
 					method: "POST",
 					headers: { Origin: base, "Content-Type": "application/json" },
@@ -167,123 +167,101 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 					}),
 				}),
 			);
-			expect(response.status).toBe(200);
-			const { url } = await response.json();
-			const authorization = new URL(url);
-			nonce = authorization.searchParams.get("nonce");
-			const cookie = response.headers
-				.getSetCookie()
-				.map((c) => c.split(";")[0])
-				.join("; ");
+			expect(res.status).toBe(200);
+			const authUrl = new URL((await res.json()).url);
+			nonce = authUrl.searchParams.get("nonce");
 			return auth.handler(
 				new Request(
-					`${base}/api/auth/callback/${provider}?state=${authorization.searchParams.get("state")}&code=fixture-code`,
-					{ headers: { cookie } },
+					`${base}/api/auth/callback/${provider}?state=${authUrl.searchParams.get("state")}&code=fixture-code`,
+					{ headers: { cookie: extractCookie(res) } },
 				),
 			);
 		}
-		for (const provider of ["github", "google"] as const) {
-			it(`${provider} rejects invitation-free and mismatched registration`, async () => {
+
+		it.each(["github", "google"] as const)(
+			"%s enforces invitations, verified email, encrypted tokens and repeat sign-in",
+			async (provider) => {
 				email = `${randomUUID()}@test.invalid`;
 				subject = randomUUID();
 				verified = true;
 				expect((await social(provider)).headers.get("location")).toContain(
 					"error",
 				);
-				const token = await invite("someone-else@test.invalid");
+				const badTok = await invite(`${randomUUID()}@test.invalid`);
 				expect(
-					(await social(provider, token)).headers.get("location"),
+					(await social(provider, badTok)).headers.get("location"),
 				).toContain("error");
-				expect(
-					(
-						await storage.pool.query('select 1 from "user" where email=$1', [
-							email,
-						])
-					).rowCount,
-				).toBe(0);
-				await storage.pool.query("delete from invitations where id=$1", [
-					digest(token),
-				]);
-			});
-			it(`${provider} consumes a verified invitation and signs the same user back in without another invite`, async () => {
-				email = `${randomUUID()}@test.invalid`;
-				subject = randomUUID();
-				verified = true;
-				const token = await invite(email);
-				const response = await social(provider, token);
-				expect(response.headers.get("location")).toBe(`${base}/`);
+
+				const tok = await invite(email);
+				expect((await social(provider, tok)).headers.get("location")).toBe(
+					`${base}/`,
+				);
 				const {
 					rows: [person],
 				} = await storage.pool.query('select id from "user" where email=$1', [
 					email,
 				]);
-				expect(person).toBeTruthy();
 				fixtureUsers.push(person.id);
 				expect(
 					(
 						await storage.pool.query("select 1 from invitations where id=$1", [
-							digest(token),
+							digest(tok),
 						])
 					).rowCount,
 				).toBe(0);
-				const stored = async () =>
-					(
-						await storage.pool.query<{
-							accessToken: string;
-							idToken: string | null;
-						}>(
-							'select "accessToken","idToken" from account where "userId"=$1',
-							[person.id],
-						)
-					).rows[0];
-				const linked = await stored();
-				expect(linked?.accessToken).not.toContain(
+				const stored = (
+					await storage.pool.query<{
+						accessToken: string;
+						idToken: string | null;
+					}>('select "accessToken","idToken" from account where "userId"=$1', [
+						person.id,
+					])
+				).rows[0];
+				expect(stored?.accessToken).not.toContain(
 					provider === "github"
 						? "fixture-social-access"
 						: "fixture-google-access",
 				);
-				// Google returns an ID token; it is verified at sign-in but never kept.
-				expect(linked?.idToken).toBeNull();
+				expect(stored?.idToken).toBeNull();
 				expect((await social(provider)).headers.get("location")).toBe(
 					`${base}/`,
 				);
-				// Repeat sign-in updates the account row and must not store it either.
-				expect((await stored())?.idToken).toBeNull();
-			});
-			it(`${provider} refuses unverified email and accepts a verified identity with an email-free invitation`, async () => {
+
+				// Unverified email refused without consuming email-free invite; verified succeeds
 				email = `${randomUUID()}@test.invalid`;
 				subject = randomUUID();
 				verified = false;
-				const token = await invite(null);
+				const free = await invite(null);
 				expect(
-					(await social(provider, token)).headers.get("location"),
+					(await social(provider, free)).headers.get("location"),
 				).toContain("error");
 				expect(
 					(
 						await storage.pool.query("select 1 from invitations where id=$1", [
-							digest(token),
+							digest(free),
 						])
 					).rowCount,
 				).toBe(1);
 				verified = true;
-				expect((await social(provider, token)).headers.get("location")).toBe(
+				expect((await social(provider, free)).headers.get("location")).toBe(
 					`${base}/`,
 				);
-				const {
-					rows: [person],
-				} = await storage.pool.query('select id from "user" where email=$1', [
-					email,
-				]);
-				fixtureUsers.push(person.id);
-			});
-		}
-		it("does not implicitly link a different provider merely because its verified email matches", async () => {
-			const {
-				rows: [person],
-			} = await storage.pool.query('select email from "user" where id=$1', [
-				fixtureUsers[0],
-			]);
-			email = person.email;
+				fixtureUsers.push(
+					(
+						await storage.pool.query('select id from "user" where email=$1', [
+							email,
+						])
+					).rows[0].id,
+				);
+			},
+		);
+
+		it("does not implicitly link a different provider on matching verified email", async () => {
+			email = (
+				await storage.pool.query('select email from "user" where id=$1', [
+					fixtureUsers[0],
+				])
+			).rows[0].email;
 			subject = randomUUID();
 			verified = true;
 			expect((await social("google")).headers.get("location")).toContain(

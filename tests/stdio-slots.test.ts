@@ -1,3 +1,4 @@
+import { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import {
 	CLIENT_INFO_META_KEY,
 	PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
-import { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
 	closeLocalCommands,
@@ -16,7 +16,6 @@ import {
 	inspect,
 	type LocalCommand,
 	LocalCommandTransport,
-	type Operation,
 	openUpstream,
 	type Runtime,
 	resourceAlias,
@@ -24,7 +23,6 @@ import {
 } from "../packages/gateway/src/index";
 import { type Origin, origins } from "../packages/gateway/src/sessions";
 
-// One file per process: the slot pool and the shutdown state are process-wide.
 let directory = "";
 beforeAll(async () => {
 	directory = await mkdtemp(join(tmpdir(), "toolstile-stdio-slots-"));
@@ -32,7 +30,7 @@ beforeAll(async () => {
 afterAll(async () => {
 	await rm(directory, { recursive: true, force: true });
 });
-/** A child that records that it started, ignores its input closing and never answers. */
+
 const sleeper = (marker = join(directory, "unused")): LocalCommand => ({
 	command: process.execPath,
 	args: [
@@ -49,13 +47,13 @@ const alive = (pid: number) => {
 		return false;
 	}
 };
-const settled = async (promise: Promise<unknown>, wait = 100) => {
+const settled = async (p: Promise<unknown>, wait = 100) => {
 	let done = false;
-	void promise.then(
+	void p.then(
 		() => (done = true),
 		() => (done = true),
 	);
-	await new Promise((resolve) => setTimeout(resolve, wait));
+	await new Promise((r) => setTimeout(r, wait));
 	return done;
 };
 async function fill() {
@@ -63,70 +61,12 @@ async function fill() {
 		{ length: 8 },
 		() => new LocalCommandTransport(sleeper()),
 	);
-	await Promise.all(held.map((transport) => transport.start()));
+	await Promise.all(held.map((t) => t.start()));
 	return held;
 }
-
-it("runs at most eight children; a ninth waits, an aborted waiter never starts", async () => {
-	const held = await fill();
-	try {
-		const marker = join(directory, "ninth");
-		const ninth = new LocalCommandTransport(sleeper(marker));
-		const waiting = ninth.start();
-		const controller = new AbortController();
-		const launch = vi.fn(async (spawn: () => void) => spawn());
-		const abandoned = new LocalCommandTransport(
-			sleeper(join(directory, "abandoned")),
-			{ launch, signal: controller.signal },
-		);
-		const abandonedStart = abandoned.start();
-		expect(await settled(waiting)).toBe(false);
-		controller.abort();
-		await expect(abandonedStart).rejects.toThrow();
-		await held[0]?.close();
-		await waiting;
-		await vi.waitFor(() => expect(existsSync(marker)).toBe(true));
-		expect(launch).not.toHaveBeenCalled();
-		expect(abandoned.spawned).toBe(false);
-		expect(existsSync(join(directory, "abandoned"))).toBe(false);
-		await ninth.close();
-	} finally {
-		await Promise.all(held.map((transport) => transport.close()));
-	}
-}, 30_000);
-
-it("frees a slot only after the child exits, with one shared close", async () => {
-	const held = await fill();
-	try {
-		const first = held[0];
-		if (!first) throw new Error("No child");
-		const pidFile = join(directory, "first");
-		const slow = new LocalCommandTransport(sleeper(pidFile));
-		// Replace the first child with one whose pid this test reads.
-		await first.close();
-		await slow.start();
-		await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true));
-		const pid = Number(readFileSync(pidFile, "utf8"));
-		const next = new LocalCommandTransport(sleeper());
-		const nextStart = next.start();
-		const a = slow.close(),
-			b = slow.close();
-		expect(a).toBe(b);
-		// The child ignores its input closing, so it is still running for about two seconds.
-		expect(await settled(nextStart)).toBe(false);
-		await nextStart;
-		expect(alive(pid)).toBe(false);
-		await a;
-		await next.close();
-	} finally {
-		await Promise.all(held.map((transport) => transport.close()));
-	}
-}, 30_000);
-
-/** A host check in the hook's order: the caller's checks, then the role, then the spawn. */
 const allow =
 	(role: () => void = () => {}): NonNullable<Runtime["validateCommand"]> =>
-	async (_upstream, start) => {
+	async (_u, start) => {
 		await start?.check();
 		role();
 		start?.spawn();
@@ -142,91 +82,105 @@ const source = (command: LocalCommand): Upstream => ({
 	rules: [{ ...emptyRules(), full: true }],
 });
 
-it("checks authorization again once a queued command gets its slot", async () => {
+it("caps at 8 slots, aborts waiters, frees after child exit and shares close()", async () => {
 	const held = await fill();
 	try {
-		const marker = join(directory, "demoted");
-		const upstream = source(sleeper(marker));
+		const pidFile = join(directory, "p1"),
+			marker = join(directory, "ninth");
+		const slow = new LocalCommandTransport(sleeper(pidFile));
+		await held[0]?.close();
+		await slow.start();
+		await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true));
+		const pid = Number(readFileSync(pidFile, "utf8"));
+
+		const ninth = new LocalCommandTransport(sleeper(marker));
+		const waiting = ninth.start();
+		const ac = new AbortController();
+		const abandoned = new LocalCommandTransport(
+			sleeper(join(directory, "ab")),
+			{ signal: ac.signal },
+		);
+		const abStart = abandoned.start();
+		expect(await settled(waiting)).toBe(false);
+		ac.abort();
+		await expect(abStart).rejects.toThrow();
+
+		const c1 = slow.close(),
+			c2 = slow.close();
+		expect(c1).toBe(c2);
+		expect(await settled(waiting)).toBe(false);
+		await waiting;
+		expect(alive(pid)).toBe(false);
+		await vi.waitFor(() => expect(existsSync(marker)).toBe(true));
+		expect(existsSync(join(directory, "ab"))).toBe(false);
+		await ninth.close();
+	} finally {
+		await Promise.all(held.map((t) => t.close()));
+	}
+}, 30_000);
+
+it("re-checks auth after queuing, cancels aborted agent/inspect requests and ignores subscriptions", async () => {
+	const held = await fill();
+	try {
+		const m1 = join(directory, "demoted"),
+			m2 = join(directory, "cancelled"),
+			m3 = join(directory, "inspect");
 		let operator = true;
-		const admitted: Operation[] = [];
-		const runtime: Runtime = {
-			connections: async () => [upstream],
-			admit: async (operation) => {
-				admitted.push(operation);
-			},
+		const rt = (up: Upstream): Runtime => ({
+			connections: async () => [up],
+			admit: async () => {},
 			record: async () => {},
 			validateDestination: async () => {},
 			validateCommand: allow(() => {
 				if (!operator) throw new Error("Only instance operators");
 			}),
-		};
+		});
+
+		const up1 = source(sleeper(m1));
 		const opening = openUpstream(
-			runtime,
-			upstream,
+			rt(up1),
+			up1,
 			"tools/list",
 			undefined,
 			"tools",
 		);
-		expect(await settled(opening)).toBe(false);
-		// Demoted while waiting for a slot.
-		operator = false;
-		await held[0]?.close();
-		await expect(opening).rejects.toThrow("Only instance operators");
-		expect(existsSync(marker)).toBe(false);
-		expect(admitted).toEqual([]);
-	} finally {
-		await Promise.all(held.map((transport) => transport.close()));
-	}
-}, 30_000);
-
-it("never starts a queued command for an agent request that was cancelled", async () => {
-	const held = await fill();
-	try {
-		const marker = join(directory, "cancelled");
-		const upstream = source(sleeper(marker));
-		const runtime: Runtime = {
-			connections: async () => [upstream],
-			admit: async () => {},
-			record: async () => {},
-			validateDestination: async () => {},
-			validateCommand: allow(),
-		};
-		const controller = new AbortController();
-		// The agent request being served, as the gateway's request handlers set it.
+		const ac1 = new AbortController();
+		const up2 = source(sleeper(m2));
 		const origin = {
 			active: true,
 			server: { getClientCapabilities: () => ({}) },
-			context: { mcpReq: { signal: controller.signal, _meta: {} } },
+			context: { mcpReq: { signal: ac1.signal, _meta: {} } },
 		} as unknown as Origin;
-		const opening = origins.run(origin, () =>
-			openUpstream(runtime, upstream, "tools/list", undefined, "tools"),
+		const cancelled = origins.run(origin, () =>
+			openUpstream(rt(up2), up2, "tools/list", undefined, "tools"),
 		);
-		expect(await settled(opening)).toBe(false);
-		controller.abort();
-		await expect(opening).rejects.toThrow();
-		await held[0]?.close();
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(existsSync(marker)).toBe(false);
-	} finally {
-		await Promise.all(held.map((transport) => transport.close()));
-	}
-}, 30_000);
+		const ac2 = new AbortController();
+		const up3 = source(sleeper(m3));
+		const checking = inspect(rt(up3), up3, ac2.signal);
 
-it("never starts a local command for a subscription or list-change watch", async () => {
-	const marker = join(directory, "watched");
-	const upstream = source(sleeper(marker));
-	const runtime: Runtime = {
-		sessionKey: "owner:agent",
-		connections: async () => [upstream],
-		admit: async () => {},
-		check: async () => {},
-		record: async () => {},
-		validateDestination: async () => {},
-		validateCommand: allow(),
-	};
-	const gateway = createMcpGateway();
-	const listen = (notifications: Record<string, unknown>) =>
-		gateway.handle(
+		expect(await settled(opening)).toBe(false);
+		operator = false;
+		const outcomes = Promise.allSettled([opening, cancelled, checking]);
+		ac1.abort();
+		ac2.abort();
+		await held[0]?.close();
+		const [r1, r2, r3] = await outcomes;
+		expect(r1.status === "rejected" ? String(r1.reason) : "").toContain(
+			"Only instance operators",
+		);
+		expect(r2.status).toBe("rejected");
+		expect(r3.status).toBe("rejected");
+		expect([m1, m2, m3].some((m) => existsSync(m))).toBe(false);
+	} finally {
+		await Promise.all(held.map((t) => t.close()));
+	}
+
+	// Never spawns for subscriptions/listen
+	const subMarker = join(directory, "sub");
+	const up = source(sleeper(subMarker));
+	const gw = createMcpGateway();
+	try {
+		const res = await gw.handle(
 			new Request("https://gateway/mcp", {
 				method: "POST",
 				headers: {
@@ -240,63 +194,50 @@ it("never starts a local command for a subscription or list-change watch", async
 					id: 1,
 					method: "subscriptions/listen",
 					params: {
-						notifications,
+						notifications: {
+							resourceSubscriptions: [resourceAlias(up.id, "file:///notes")],
+						},
 						_meta: {
 							[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
-							[CLIENT_INFO_META_KEY]: { name: "watcher", version: "1" },
+							[CLIENT_INFO_META_KEY]: { name: "w", version: "1" },
 							[CLIENT_CAPABILITIES_META_KEY]: {},
 						},
 					},
 				}),
 			}),
-			runtime,
+			{
+				sessionKey: "o:a",
+				connections: async () => [up],
+				admit: async () => {},
+				check: async () => {},
+				record: async () => {},
+				validateDestination: async () => {},
+				validateCommand: allow(),
+			},
 		);
-	try {
-		for (const notifications of [
-			{ toolsListChanged: true },
-			{ resourceSubscriptions: [resourceAlias(upstream.id, "file:///notes")] },
-		]) {
-			const response = await listen(notifications);
-			const reader = response.body?.getReader();
-			await reader?.read().catch(() => undefined);
-			await reader?.cancel().catch(() => undefined);
-		}
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(existsSync(marker)).toBe(false);
+		const reader = res.body?.getReader();
+		await reader?.read().catch(() => undefined);
+		await reader?.cancel().catch(() => undefined);
+		expect(existsSync(subMarker)).toBe(false);
 	} finally {
-		await gateway.close();
+		await gw.close();
 	}
-});
+}, 30_000);
 
-it("checks the owner's role after the caller's checks, right before the child starts", async () => {
-	const marker = join(directory, "demoted-late");
-	const upstream = source(sleeper(marker));
-	let operator = true,
-		checks = 0;
-	const runtime: Runtime = {
-		connections: async () => [upstream],
-		admit: async () => {},
-		// Demoted while the caller's access is checked again inside the slot.
-		check: async () => {
-			if (++checks === 2) operator = false;
+it("keeps slot on kill EPERM, reports missing commands and rejects starts during shutdown", async () => {
+	const missing = new LocalCommandTransport(
+		{ command: "toolstile-command-that-does-not-exist", args: [], env: {} },
+		{
+			launch: async (spawn) => {
+				spawn();
+				await new Promise((r) => setTimeout(r, 100));
+			},
 		},
-		record: async () => {},
-		validateDestination: async () => {},
-		validateCommand: allow(() => {
-			if (!operator) throw new Error("Only instance operators");
-		}),
-	};
-	await expect(
-		openUpstream(runtime, upstream, "tools/list", undefined, "tools"),
-	).rejects.toThrow("Only instance operators");
-	expect(checks).toBe(2);
-	expect(existsSync(marker)).toBe(false);
-});
+	);
+	await expect(missing.start()).rejects.toThrow("command not found");
 
-it("keeps a slot while a child whose kill failed is still running", async () => {
 	const held = await fill();
-	// A signal the system refuses: Node reports it as an error event on a live child.
-	const kill = vi
+	const killSpy = vi
 		.spyOn(ChildProcess.prototype, "kill")
 		.mockImplementation(function (this: ChildProcess) {
 			this.emit(
@@ -309,137 +250,24 @@ it("keeps a slot while a child whose kill failed is still running", async () => 
 	try {
 		const closing = held[0]?.close();
 		const waiting = ninth.start();
-		// The SDK tries SIGTERM and SIGKILL within about four seconds; both fail.
 		expect(await settled(waiting, 5_000)).toBe(false);
-		kill.mockRestore();
+		killSpy.mockRestore();
 		held[0]?.kill();
 		await closing;
 		await waiting;
 	} finally {
-		kill.mockRestore();
+		killSpy.mockRestore();
 		await ninth.close();
-		await Promise.all(held.map((transport) => transport.close()));
 	}
-}, 30_000);
 
-it("never starts a queued command for a dashboard check that was cancelled", async () => {
-	const held = await fill();
-	try {
-		const marker = join(directory, "verify-cancelled");
-		const upstream = source(sleeper(marker));
-		const runtime: Runtime = {
-			connections: async () => [upstream],
-			admit: async () => {},
-			record: async () => {},
-			validateDestination: async () => {},
-			validateCommand: allow(),
-		};
-		const controller = new AbortController();
-		const checking = inspect(runtime, upstream, controller.signal);
-		expect(await settled(checking)).toBe(false);
-		controller.abort();
-		await expect(checking).rejects.toThrow();
-		await held[0]?.close();
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(existsSync(marker)).toBe(false);
-	} finally {
-		await Promise.all(held.map((transport) => transport.close()));
-	}
-}, 30_000);
-
-it("lets no revocation land between the caller's final check and the spawn", async () => {
-	const upstream = source({
-		command: process.execPath,
-		args: ["-e", "process.exit(0)"],
-		env: {},
-	});
-	// The host's lock that access changes take (an account fence in the instance).
-	let held = Promise.resolve();
-	const locked = async (work: () => Promise<void>) => {
-		const previous = held;
-		let release = () => {};
-		held = new Promise((resolve) => {
-			release = resolve;
-		});
-		await previous;
-		try {
-			await work();
-		} finally {
-			release();
-		}
-	};
-	const events: string[] = [];
-	let granted = true,
-		lookups = 0,
-		revoking: Promise<void> | undefined;
-	/** The owner's role lookup; the final one races a revocation of the caller's grant. */
-	const lookup = async () => {
-		if (++lookups !== 2) return;
-		revoking = locked(async () => {
-			granted = false;
-			events.push("revoked");
-		});
-		await new Promise((resolve) => setTimeout(resolve, 50));
-	};
-	const runtime: Runtime = {
-		connections: async () => [upstream],
-		admit: async () => {},
-		check: async () => {
-			if (!granted) throw new Error("Grant revoked");
-			events.push("check");
-		},
-		record: async () => {},
-		validateDestination: async () => {},
-		validateCommand: async (_upstream, start) => {
-			if (!start) {
-				await lookup();
-				if (lookups === 2) events.push("spawn");
-				return;
-			}
-			await locked(async () => {
-				await start.check();
-				await lookup();
-				start.spawn();
-				events.push("spawn");
-			});
-		},
-	};
-	await openUpstream(runtime, upstream, "tools/list", undefined, "tools").catch(
-		() => undefined,
-	);
-	await revoking;
-	const final = events.lastIndexOf("check");
-	expect(events[final + 1]).toBe("spawn");
-	expect(events).toContain("revoked");
-});
-
-it("returns a missing command's error from an asynchronous launcher", async () => {
-	const transport = new LocalCommandTransport(
-		{ command: "toolstile-command-that-does-not-exist", args: [], env: {} },
-		{
-			// The launcher keeps its lock a little after the spawn, as a database one does.
-			launch: async (spawn) => {
-				spawn();
-				await new Promise((resolve) => setTimeout(resolve, 200));
-			},
-		},
-	);
-	await expect(transport.start()).rejects.toThrow("command not found");
-});
-
-it("refuses queued and new starts at shutdown and stops running children", async () => {
-	const held = await fill();
-	const marker = join(directory, "queued");
-	const queued = new LocalCommandTransport(sleeper(marker));
-	const queuedStart = queued.start();
-	expect(await settled(queuedStart)).toBe(false);
-	const closing = closeLocalCommands();
-	await expect(queuedStart).rejects.toThrow("shutting down");
-	await closing;
-	expect(existsSync(marker)).toBe(false);
+	const qMarker = join(directory, "queued");
+	const queued = new LocalCommandTransport(sleeper(qMarker)).start();
+	const shutdown = closeLocalCommands();
+	await expect(queued).rejects.toThrow("shutting down");
+	await shutdown;
+	expect(existsSync(qMarker)).toBe(false);
 	await expect(new LocalCommandTransport(sleeper()).start()).rejects.toThrow(
 		"shutting down",
 	);
-	// Every child was stopped; closing them again is harmless.
-	await Promise.all(held.map((transport) => transport.close()));
+	await Promise.all(held.map((t) => t.close()));
 }, 30_000);

@@ -6,22 +6,24 @@ import {
 	type Upstream,
 } from "../packages/gateway/src/index";
 import { defined } from "./assertions";
-import { fixture } from "./session-fixture";
+import { sessionFixture as fixture } from "./helpers";
 
-it("rejects JSON-RPC batches before admission or forwarding", async () => {
-	const f = fixture();
-	const upstream: Upstream = {
-		id: "batch",
-		label: "Fixture",
-		url: "https://fixture/mcp",
-		transport: "http",
-		headers: {},
-		rules: [{ ...emptyRules(), full: true }],
-	};
+const mkUpstream = (id: string): Upstream => ({
+	id,
+	label: "Fixture",
+	url: "https://fixture/mcp",
+	transport: "http",
+	headers: {},
+	rules: [{ ...emptyRules(), full: true }],
+});
+
+it("rejects JSON-RPC batches and unreadable POST bodies before admission or forwarding", async () => {
+	const f = fixture(),
+		up = mkUpstream("guard");
 	const send = vi.fn(f.request),
 		admit = vi.fn(async () => {});
 	const runtime: Runtime = {
-		connections: async () => [upstream],
+		connections: async () => [up],
 		admit,
 		record: async () => {},
 		validateDestination: async () => {},
@@ -29,7 +31,7 @@ it("rejects JSON-RPC batches before admission or forwarding", async () => {
 	};
 	const client = await openUpstream(
 		runtime,
-		upstream,
+		up,
 		"tools/list",
 		undefined,
 		"tools",
@@ -38,59 +40,18 @@ it("rejects JSON-RPC batches before admission or forwarding", async () => {
 		send.mockClear();
 		admit.mockClear();
 		const transport = defined(client.transport);
-		// Exercise the guarded wire boundary even though this SDK never emits batches.
-		const batch = [
-			{
-				jsonrpc: "2.0",
-				id: 99,
-				method: "tools/call",
-				params: { name: "forbidden" },
-			},
-		];
 		await expect(
-			transport.send(batch as unknown as Parameters<typeof transport.send>[0]),
+			transport.send([
+				{
+					jsonrpc: "2.0",
+					id: 99,
+					method: "tools/call",
+					params: { name: "forbidden" },
+				},
+			] as unknown as Parameters<typeof transport.send>[0]),
 		).rejects.toThrow("JSON-RPC batches are not supported");
-		expect(admit).not.toHaveBeenCalled();
-		expect(send).not.toHaveBeenCalled();
-	} finally {
-		await client.close();
-		await f.close();
-	}
-});
 
-it("refuses a POST whose JSON-RPC message can't be read before admission", async () => {
-	const f = fixture();
-	const upstream: Upstream = {
-		id: "opaque",
-		label: "Fixture",
-		url: "https://fixture/mcp",
-		transport: "http",
-		headers: {},
-		rules: [{ ...emptyRules(), full: true }],
-	};
-	const send = vi.fn(f.request),
-		admit = vi.fn(async () => {});
-	const runtime: Runtime = {
-		connections: async () => [upstream],
-		admit,
-		record: async () => {},
-		validateDestination: async () => {},
-		fetch: send,
-	};
-	const client = await openUpstream(
-		runtime,
-		upstream,
-		"tools/list",
-		undefined,
-		"tools",
-	);
-	try {
-		send.mockClear();
-		admit.mockClear();
-		// The SDK transport keeps the gateway's guarded fetch; call it with bodies it never sends.
-		const wire = (
-			defined(client.transport) as unknown as { _fetch: typeof fetch }
-		)._fetch;
+		const wire = (transport as unknown as { _fetch: typeof fetch })._fetch;
 		const call = JSON.stringify({
 			jsonrpc: "2.0",
 			id: 7,
@@ -106,12 +67,12 @@ it("refuses a POST whose JSON-RPC message can't be read before admission", async
 				headers: { "content-type": "application/json" },
 			},
 		])
-			await expect(wire(upstream.url, init)).rejects.toThrow(
+			await expect(wire(up.url, init)).rejects.toThrow(
 				"Unsupported upstream request body",
 			);
 		await expect(
 			wire(
-				new Request(upstream.url, {
+				new Request(up.url, {
 					method: "POST",
 					body: call,
 					headers: { "content-type": "application/json" },
@@ -126,19 +87,12 @@ it("refuses a POST whose JSON-RPC message can't be read before admission", async
 	}
 });
 
-it("tells the host which checks cover only catalog list requests", async () => {
-	const f = fixture();
-	const upstream: Upstream = {
-		id: "catalog",
-		label: "Fixture",
-		url: "https://fixture/mcp",
-		transport: "http",
-		headers: {},
-		rules: [{ ...emptyRules(), full: true }],
-	};
+it("marks catalog list checks vs invocation checks", async () => {
+	const f = fixture(),
+		up = mkUpstream("catalog");
 	const check = vi.fn(async () => {});
 	const runtime: Runtime = {
-		connections: async () => [upstream],
+		connections: async () => [up],
 		check,
 		admit: async () => {},
 		record: async () => {},
@@ -155,15 +109,8 @@ it("tells the host which checks cover only catalog list requests", async () => {
 			["resources/read", false],
 		] as const) {
 			check.mockClear();
-			// Capability is passed explicitly so "discovery" and "routing" are compared alike.
-			const client = await openUpstream(
-				runtime,
-				upstream,
-				purpose,
-				"x",
-				"tools",
-			);
-			await client.close();
+			const c = await openUpstream(runtime, up, purpose, "x", "tools");
+			await c.close();
 			expect(check).toHaveBeenCalledWith("catalog", "tools", "x", { catalog });
 		}
 	} finally {

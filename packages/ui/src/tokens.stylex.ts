@@ -62,16 +62,6 @@ export const colors = stylex.defineVars({
 	inputBorderHover: "var(--input-border-hover)",
 });
 
-/** StatusBadge fills; light reuses the derived tints, dark uses saturated 14-18% washes. */
-export const badgeTints = stylex.defineVars({
-	good: "var(--badge-good)",
-	warning: "var(--badge-warning)",
-	action: "var(--badge-action)",
-	neutral: "var(--badge-neutral)",
-	/** Brightens the status dot above its label in dark; none in light. */
-	dotFilter: "var(--badge-dot-filter)",
-});
-
 /**
  * Corner radius scale. Single-line controls are fully round, like the segmented toggles; larger
  * and floating surfaces round in steps. A rounded surface inside another uses the outer radius

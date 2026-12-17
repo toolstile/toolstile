@@ -289,7 +289,7 @@ function RenameTrigger({
 			data-rename-trigger=""
 			{...stylex.props(local.renameTrigger, truncate && local.renameInCard)}
 		>
-			<span {...stylex.props(truncate && local.truncate)}>{label}</span>
+			<span {...stylex.props(truncate && layout.truncate)}>{label}</span>
 			{truncate ? null : (
 				<PencilSimpleIcon
 					size={12}
@@ -395,7 +395,7 @@ function ConnectionAvatar({
 			onLoad={(event: SyntheticEvent<HTMLImageElement>) =>
 				setMono(darkMonochrome(event.currentTarget))
 			}
-			{...stylex.props(local.logoImage, mono && local.logoMono)}
+			{...stylex.props(local.logoImage, mono && layout.monochromeInvert)}
 		/>
 	);
 }
@@ -558,12 +558,14 @@ function AgentAccess({
 															size={20}
 														/>
 													</span>
-													<span {...stylex.props(local.popupName)}>
+													<span
+														{...stylex.props(layout.truncate, local.popupName)}
+													>
 														{connection.label}
 													</span>
 													<span
 														title={summary}
-														{...stylex.props(local.popupMeta)}
+														{...stylex.props(layout.truncate, local.popupMeta)}
 													>
 														{fraction ? `${fraction} tools` : summary}
 													</span>
@@ -692,12 +694,6 @@ const local = stylex.create({
 			":focus-visible": colors.hoverOverlay,
 		},
 		outline: "none",
-	},
-	truncate: {
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 	},
 	renameIcon: {
 		flexShrink: 0,
@@ -837,8 +833,6 @@ const local = stylex.create({
 		flexShrink: 0,
 		objectFit: "contain",
 	},
-	// --theme-dark is 0 or 1, so dark marks invert only in dark mode.
-	logoMono: { filter: "invert(calc(var(--theme-dark) * 0.92))" },
 	popup: { minWidth: 248 },
 	popupList: { listStyle: "none", margin: 0, padding: 0 },
 	// Each connection is a menu-like row linking to its access page.
@@ -867,19 +861,10 @@ const local = stylex.create({
 		borderRadius: "50%",
 		overflow: "hidden",
 	},
-	popupName: {
-		flex: "1 1 auto",
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
-	},
+	popupName: { flex: "1 1 auto" },
 	popupMeta: {
 		flexShrink: 0,
 		maxWidth: 120,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,

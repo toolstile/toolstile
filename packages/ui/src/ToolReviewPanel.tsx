@@ -18,17 +18,11 @@ import { controls } from "./Control.styles";
 import { formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { type DiffLine, lineDiff } from "./line-diff";
+import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
 import { StatusBadge } from "./StatusBadge";
 import { useToastFeedback } from "./Toast";
-import {
-	colors,
-	elevation,
-	geometry,
-	space,
-	text,
-	typeScale,
-} from "./tokens.stylex";
+import { colors, geometry, space, text, typeScale } from "./tokens.stylex";
 
 /** Tool reviews page view from validated URL search parameters. */
 export interface ToolReviewView {
@@ -142,7 +136,7 @@ export function ToolReviewPanel({
 	const renderRow = (connection: Summary) => (
 		<li
 			key={connection.connectionId}
-			{...stylex.props(styles.item, styles.itemSwitch)}
+			{...stylex.props(reviewPane.item, styles.itemSwitch)}
 		>
 			{renderLink({
 				view: { connection: connection.connectionId },
@@ -150,8 +144,8 @@ export function ToolReviewPanel({
 					connection.connectionId === selected ? "page" : undefined,
 				className:
 					stylex.props(
-						styles.row,
-						connection.connectionId === selected && styles.rowSelected,
+						reviewPane.row,
+						connection.connectionId === selected && reviewPane.rowSelected,
 					).className ?? "",
 				children: (
 					<>
@@ -257,18 +251,21 @@ export function ToolReviewPanel({
 	return (
 		<div {...stylex.props(styles.page)}>
 			<div
-				{...stylex.props(styles.layout, !!selected && styles.layoutReviewing)}
+				{...stylex.props(
+					reviewPane.layout,
+					!!selected && reviewPane.layoutReviewing,
+				)}
 			>
 				<section
 					aria-label="MCP connections"
 					{...stylex.props(
-						styles.panel,
+						reviewPane.panel,
 						!!selected && styles.listWhileReviewing,
 					)}
 				>
 					{current?.error ? (
-						<div role="alert" {...stylex.props(styles.message)}>
-							<p {...stylex.props(styles.errorText)}>{current.error}</p>
+						<div role="alert" {...stylex.props(reviewPane.message)}>
+							<p {...stylex.props(reviewPane.errorText)}>{current.error}</p>
 							<button
 								type="button"
 								{...stylex.props(controls.button)}
@@ -278,7 +275,7 @@ export function ToolReviewPanel({
 							</button>
 						</div>
 					) : !current ? (
-						<p role="status" {...stylex.props(styles.message, layout.meta)}>
+						<p role="status" {...stylex.props(reviewPane.message, layout.meta)}>
 							Loading connections…
 						</p>
 					) : connections.length ? (
@@ -296,7 +293,7 @@ export function ToolReviewPanel({
 											· {active.length}
 										</span>
 									</h3>
-									<ul {...stylex.props(styles.list)}>
+									<ul {...stylex.props(reviewPane.list)}>
 										{active.map(renderRow)}
 									</ul>
 								</>
@@ -315,12 +312,14 @@ export function ToolReviewPanel({
 											· {off.length}
 										</span>
 									</h3>
-									<ul {...stylex.props(styles.list)}>{off.map(renderRow)}</ul>
+									<ul {...stylex.props(reviewPane.list)}>
+										{off.map(renderRow)}
+									</ul>
 								</>
 							) : null}
 						</>
 					) : (
-						<p {...stylex.props(styles.message, layout.muted)}>
+						<p {...stylex.props(reviewPane.message, layout.muted)}>
 							Add an MCP connection to review its tools.
 						</p>
 					)}
@@ -342,13 +341,15 @@ export function ToolReviewPanel({
 									controls.button,
 									controls.small,
 									controls.quiet,
-									styles.back,
+									reviewPane.back,
 								).className ?? "",
 							"aria-label": "Close review and show all connections",
 							children: (
 								<>
 									<ArrowLeftIcon aria-hidden="true" />
-									<span {...stylex.props(styles.backLabel)}>Connections</span>
+									<span {...stylex.props(reviewPane.backLabel)}>
+										Connections
+									</span>
 								</>
 							),
 						})}
@@ -476,15 +477,15 @@ function ConnectionReview({
 	return (
 		<section
 			aria-labelledby={`tool-review-${connectionId}`}
-			{...stylex.props(styles.panel, styles.review)}
+			{...stylex.props(reviewPane.panel, reviewPane.review)}
 		>
-			<header {...stylex.props(styles.reviewHeader)}>
+			<header {...stylex.props(reviewPane.reviewHeader)}>
 				{back}
 				<h2
 					ref={headingRef}
 					tabIndex={-1}
 					id={`tool-review-${connectionId}`}
-					{...stylex.props(styles.reviewTitle)}
+					{...stylex.props(reviewPane.reviewTitle)}
 				>
 					{label}
 				</h2>
@@ -500,15 +501,15 @@ function ConnectionReview({
 				) : null}
 			</header>
 			{!status && latest?.error ? (
-				<div role="alert" {...stylex.props(styles.body)}>
-					<p {...stylex.props(styles.errorText)}>{latest.error}</p>
+				<div role="alert" {...stylex.props(reviewPane.reviewBody)}>
+					<p {...stylex.props(reviewPane.errorText)}>{latest.error}</p>
 				</div>
 			) : !status ? (
-				<p role="status" {...stylex.props(styles.body, layout.meta)}>
+				<p role="status" {...stylex.props(reviewPane.reviewBody, layout.meta)}>
 					Loading review…
 				</p>
 			) : (
-				<div {...stylex.props(styles.body)}>
+				<div {...stylex.props(reviewPane.reviewBody)}>
 					{status.enabled ? (
 						<p {...stylex.props(layout.muted)}>
 							{status.reviewedCount}{" "}
@@ -540,7 +541,7 @@ function ConnectionReview({
 						</div>
 					)}
 					{problem ? (
-						<p role="alert" {...stylex.props(styles.errorText)}>
+						<p role="alert" {...stylex.props(reviewPane.errorText)}>
 							{problem}
 						</p>
 					) : null}
@@ -570,7 +571,7 @@ function ConnectionReview({
 					{status.enabled && status.pending.length ? (
 						<div {...stylex.props(styles.changes)}>
 							<div {...stylex.props(styles.changesHeader)}>
-								<h3 {...stylex.props(styles.subheading)}>
+								<h3 {...stylex.props(reviewPane.subheading)}>
 									{waitingLabel(status.pendingCount)}
 								</h3>
 								{status.canReview && status.pending.length > 1 ? (
@@ -590,7 +591,7 @@ function ConnectionReview({
 									to see the rest.
 								</p>
 							) : null}
-							<ul {...stylex.props(styles.list)}>
+							<ul {...stylex.props(reviewPane.list)}>
 								{status.pending.map((change) => (
 									<li key={change.digest} {...stylex.props(styles.change)}>
 										<div {...stylex.props(styles.changeHeader)}>
@@ -710,7 +711,7 @@ function Definition({ change }: { change: ToolChange }) {
 				<DiffBlock lines={diff} label={`Changes to ${change.name}`} />
 			) : (
 				<section aria-label={`Definition of ${change.name}`}>
-					<pre {...stylex.props(styles.code)}>{change.snapshot}</pre>
+					<pre {...stylex.props(reviewPane.code)}>{change.snapshot}</pre>
 				</section>
 			)}
 			{change.previous && !change.previous.snapshot ? (
@@ -739,7 +740,7 @@ function Definition({ change }: { change: ToolChange }) {
 function DiffBlock({ lines, label }: { lines: DiffLine[]; label: string }) {
 	return (
 		<section aria-label={label}>
-			<pre {...stylex.props(styles.code)}>
+			<pre {...stylex.props(reviewPane.code)}>
 				{lines.map((line, index) => (
 					<span
 						// Lines repeat; their position is their identity in this fixed list.
@@ -775,37 +776,10 @@ function DiffBlock({ lines, label }: { lines: DiffLine[]; label: string }) {
 }
 
 const mobile = "@media (max-width: 760px)";
-const wide = "@media (min-width: 1100px)";
 
 const styles = stylex.create({
-	layout: {
-		display: "grid",
-		gridTemplateColumns: "minmax(0, 1fr)",
-		gap: space.s4,
-		alignItems: "start",
-		fontFamily: geometry.fontSans,
-	},
-	layoutReviewing: {
-		gridTemplateColumns: {
-			default: "minmax(0, 1fr)",
-			[wide]: "minmax(0, 2fr) minmax(0, 3fr)",
-		},
-	},
 	listWhileReviewing: { display: { default: "block", [mobile]: "none" } },
-	panel: {
-		minWidth: 0,
-		backgroundColor: colors.surface,
-		color: colors.text,
-		borderRadius: geometry.cornerCard,
-		padding: space.s1,
-		boxShadow: elevation.low,
-	},
 	page: { display: "grid", gap: space.s3, minWidth: 0 },
-	list: { listStyle: "none", margin: 0, padding: 0 },
-	item: {
-		borderRadius: geometry.cornerInset,
-		overflow: "hidden",
-	},
 	itemSwitch: { position: "relative" },
 	switchSpace: { flexShrink: 0, width: 36 },
 	// A 36x20 switch on the row's right edge, aligned with the buttons above it.
@@ -875,32 +849,6 @@ const styles = stylex.create({
 		},
 	},
 	confirmOffNote: { margin: 0, maxWidth: "64ch" },
-	row: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s3,
-		minHeight: 56,
-		boxSizing: "border-box",
-		padding: {
-			default: `8px ${space.s3}`,
-			[mobile]: `8px ${space.s2}`,
-		},
-		color: colors.text,
-		textDecoration: "none",
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.hoverOverlay,
-			":focus-visible": colors.hoverOverlay,
-		},
-		outlineOffset: -2,
-	},
-	rowSelected: {
-		backgroundColor: {
-			default: colors.actionTint,
-			":hover": colors.actionTint,
-			":focus-visible": colors.actionTint,
-		},
-	},
 	rowText: { display: "grid", flex: 1, minWidth: 0 },
 	rowLabel: {
 		minWidth: 0,
@@ -941,7 +889,6 @@ const styles = stylex.create({
 		pointerEvents: "none",
 	},
 	reviewCueCompact: { paddingInlineStart: space.s2 },
-
 	// "Review off · 4": a quiet subheading inside the same container.
 	groupHeading: {
 		display: "flex",
@@ -977,48 +924,6 @@ const styles = stylex.create({
 		whiteSpace: "nowrap",
 	},
 	upToDateIcon: { color: colors.good },
-	message: {
-		display: "flex",
-		flexWrap: "wrap",
-		alignItems: "center",
-		gap: space.s3,
-		margin: 0,
-		padding: { default: space.s4, [mobile]: space.s3 },
-	},
-	review: {
-		position: { default: "static", [wide]: "sticky" },
-		top: "var(--page-padding)",
-	},
-	reviewHeader: {
-		display: "flex",
-		alignItems: "center",
-		flexWrap: "wrap",
-		gap: `${space.s1} ${space.s2}`,
-		padding: {
-			default: `6px ${space.s3} 6px 6px`,
-			[mobile]: `6px ${space.s2} 6px ${space.s1}`,
-		},
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
-	},
-	back: { textDecoration: "none" },
-	backLabel: { display: { default: "none", [mobile]: "inline" } },
-	reviewTitle: {
-		flex: "1 1 0",
-		minWidth: 0,
-		margin: 0,
-		fontSize: text.sectionTitle,
-		lineHeight: text.sectionTitleLeading,
-		fontWeight: 500,
-		overflowWrap: "anywhere",
-	},
-	body: {
-		display: "grid",
-		gap: space.s3,
-		padding: space.s3,
-		minWidth: 0,
-	},
 	explain: { display: "grid", gap: space.s2 },
 	paragraph: {
 		margin: 0,
@@ -1031,12 +936,6 @@ const styles = stylex.create({
 		alignItems: "center",
 		justifyContent: "space-between",
 		gap: space.s2,
-	},
-	subheading: {
-		margin: 0,
-		fontSize: text.body,
-		lineHeight: typeScale.leading13,
-		fontWeight: 500,
 	},
 	change: {
 		display: "grid",
@@ -1066,21 +965,6 @@ const styles = stylex.create({
 	acceptButton: { marginInlineStart: "auto" },
 	definition: { display: "grid", gap: space.s2, justifyItems: "stretch" },
 	definitionToggle: { justifySelf: "start" },
-	code: {
-		boxSizing: "border-box",
-		width: "100%",
-		margin: 0,
-		maxHeight: "min(420px, 50dvh)",
-		overflow: "auto",
-		padding: space.s3,
-		borderRadius: geometry.corner,
-		backgroundColor: colors.insetTint,
-		fontFamily: geometry.fontMono,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		whiteSpace: "pre-wrap",
-		overflowWrap: "anywhere",
-	},
 	line: { display: "block" },
 	added: { backgroundColor: colors.goodTint },
 	removed: { backgroundColor: colors.badTint },
@@ -1092,11 +976,4 @@ const styles = stylex.create({
 	},
 	off: { display: "grid", gap: space.s2, justifyItems: "start" },
 	offNote: { margin: 0 },
-	errorText: {
-		margin: 0,
-		color: colors.bad,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-		overflowWrap: "anywhere",
-	},
 });

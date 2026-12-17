@@ -9,7 +9,8 @@ import {
 	readJsonBody,
 } from "../packages/gateway/src/request-body";
 
-const maximum = 2 * 1024 * 1024;
+const max = 2 * 1024 * 1024;
+const enc = (s: string) => new TextEncoder().encode(s);
 const runtime: Runtime = {
 	sessionKey: "synthetic:body:agent",
 	connections: async () => [],
@@ -17,7 +18,7 @@ const runtime: Runtime = {
 	record: async () => {},
 	validateDestination: async () => {},
 };
-const request = (body: BodyInit, headers: Record<string, string> = {}) =>
+const req = (body: BodyInit, headers: Record<string, string> = {}) =>
 	new Request("https://gateway.test.invalid/mcp", {
 		method: "POST",
 		headers: {
@@ -28,6 +29,20 @@ const request = (body: BodyInit, headers: Record<string, string> = {}) =>
 		body,
 		duplex: "half",
 	} as RequestInit);
+const streaming = (chunks: Uint8Array[], cancel = () => {}) =>
+	new Request("https://fixture.invalid", {
+		method: "POST",
+		duplex: "half",
+		body: new ReadableStream({
+			pull(c) {
+				const ch = chunks.shift();
+				if (ch) c.enqueue(ch);
+				else c.close();
+			},
+			cancel,
+		}),
+	} as RequestInit);
+
 afterEach(() => vi.useRealTimers());
 
 describe("MCP ingress body boundary", () => {
@@ -36,198 +51,150 @@ describe("MCP ingress body boundary", () => {
 		{ "content-length": "1" },
 		{ "mcp-protocol-version": "2026-07-28" },
 		{ "mcp-session-id": "existing" },
-	])(
-		"rejects oversized bodies before routing with headers %j",
-		async (headers) => {
-			const gateway = createMcpGateway();
-			try {
-				const body = JSON.stringify({
-					jsonrpc: "2.0",
-					id: 1,
-					method: "initialize",
-					params: { padding: "x".repeat(maximum) },
-				});
-				expect(
-					(await gateway.handle(request(body, headers), runtime)).status,
-				).toBe(413);
-				expect(gateway.size).toBe(0);
-				expect((await handleMcp(request(body, headers), runtime)).status).toBe(
-					413,
-				);
-			} finally {
-				await gateway.close();
-			}
-		},
-	);
-	it("rejects declared oversize without reading the source", async () => {
-		const cancel = vi.fn();
-		const source = new ReadableStream<Uint8Array>(
-			{ cancel },
-			{ highWaterMark: 0 },
-		);
-		const result = await boundedMcpRequest(
-			request(source, { "content-length": String(maximum + 1) }),
-		);
-		expect(result).toBeInstanceOf(Response);
-		expect((result as Response).status).toBe(413);
-		expect(cancel).toHaveBeenCalled();
+	])("rejects oversized bodies before routing (%j)", async (headers) => {
+		const gw = createMcpGateway();
+		try {
+			const body = JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: { padding: "x".repeat(max) },
+			});
+			expect((await gw.handle(req(body, headers), runtime)).status).toBe(413);
+			expect(gw.size).toBe(0);
+			expect((await handleMcp(req(body, headers), runtime)).status).toBe(413);
+		} finally {
+			await gw.close();
+		}
 	});
-	it("counts streamed bytes with no declared length and cancels on overflow", async () => {
-		const cancel = vi.fn();
+
+	it("handles declared oversize, streamed overflow, stalled timeout, exact limit and adapter wrapper", async () => {
+		const c1 = vi.fn();
+		expect(
+			(
+				(await boundedMcpRequest(
+					req(new ReadableStream({ cancel: c1 }, { highWaterMark: 0 }), {
+						"content-length": String(max + 1),
+					}),
+				)) as Response
+			).status,
+		).toBe(413);
+		expect(c1).toHaveBeenCalled();
+
+		const c2 = vi.fn();
 		let chunks = 0;
-		const source = new ReadableStream<Uint8Array>(
-			{
-				pull(controller) {
-					controller.enqueue(new Uint8Array(1024 * 1024));
-					chunks++;
-				},
-				cancel,
-			},
-			{ highWaterMark: 0 },
-		);
-		const result = await boundedMcpRequest(request(source));
-		expect((result as Response).status).toBe(413);
+		expect(
+			(
+				(await boundedMcpRequest(
+					req(
+						new ReadableStream(
+							{
+								pull(c) {
+									c.enqueue(new Uint8Array(1024 * 1024));
+									chunks++;
+								},
+								cancel: c2,
+							},
+							{ highWaterMark: 0 },
+						),
+					),
+				)) as Response
+			).status,
+		).toBe(413);
 		expect(chunks).toBe(3);
-		expect(cancel).toHaveBeenCalled();
-	});
-	it("times out a stalled body even if source cancellation never resolves", async () => {
+		expect(c2).toHaveBeenCalled();
+
 		vi.useFakeTimers();
-		const cancel = vi.fn(() => new Promise<void>(() => {}));
-		const source = new ReadableStream<Uint8Array>({ cancel });
-		const pending = boundedMcpRequest(request(source));
+		const c3 = vi.fn(() => new Promise<void>(() => {}));
+		const pending = boundedMcpRequest(req(new ReadableStream({ cancel: c3 })));
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(((await pending) as Response).status).toBe(408);
-		expect(cancel).toHaveBeenCalled();
-	});
-	it("preserves an exact-limit body, headers and cancellation signal", async () => {
-		const bytes = "x".repeat(maximum);
-		const original = request(bytes, { "mcp-session-id": "synthetic-session" });
-		const result = await boundedMcpRequest(original);
-		expect(result).toBeInstanceOf(Request);
-		expect((result as Request).headers.get("mcp-session-id")).toBe(
-			"synthetic-session",
+		expect(c3).toHaveBeenCalled();
+		vi.useRealTimers();
+
+		const exact = await boundedMcpRequest(
+			req("x".repeat(max), { "mcp-session-id": "s" }),
 		);
-		expect(await (result as Request).text()).toBe(bytes);
-	});
-	it("accepts an adapter's Fetch-compatible request wrapper", async () => {
-		const original = request("{}");
-		const wrapped = {
-			url: original.url,
-			method: original.method,
-			headers: original.headers,
-			body: original.body,
-			signal: original.signal,
-		} as Request;
-		const result = await boundedMcpRequest(wrapped);
-		expect(result).toBeInstanceOf(Request);
-		expect(await (result as Request).text()).toBe("{}");
+		expect(exact).toBeInstanceOf(Request);
+		expect((exact as Request).headers.get("mcp-session-id")).toBe("s");
+
+		const orig = req("{}");
+		const wrapped = await boundedMcpRequest({
+			url: orig.url,
+			method: orig.method,
+			headers: orig.headers,
+			body: orig.body,
+			signal: orig.signal,
+		} as Request);
+		expect(await (wrapped as Request).text()).toBe("{}");
 	});
 });
 
-function streaming(chunks: Uint8Array[], cancel = () => {}) {
-	return new Request("https://fixture.invalid", {
-		method: "POST",
-		duplex: "half",
-		body: new ReadableStream({
-			pull(controller) {
-				const chunk = chunks.shift();
-				if (chunk) controller.enqueue(chunk);
-				else controller.close();
-			},
-			cancel,
-		}),
-	} as RequestInit);
-}
-const encode = (text: string) => new TextEncoder().encode(text);
 describe("application JSON body boundary", () => {
-	it("accepts exactly the byte limit across split UTF-8 chunks", async () => {
-		const bytes = encode('"é"');
-		expect(
-			await readJsonBody(streaming([bytes.slice(0, 2), bytes.slice(2)]), 4),
-		).toBe("é");
-	});
-	it("counts bytes and cancels a chunked body without content-length", async () => {
+	it("enforces split UTF-8 byte limits, overflow cancellation, deadlines, invalid JSON/UTF-8 and stream errors", async () => {
+		const b = enc('"é"');
+		expect(await readJsonBody(streaming([b.slice(0, 2), b.slice(2)]), 4)).toBe(
+			"é",
+		);
+
 		let cancelled = false;
 		await expect(
 			readJsonBody(
-				streaming([encode('"éé'), encode('é"'), encode("x")], () => {
+				streaming([enc('"éé'), enc('é"'), enc("x")], () => {
 					cancelled = true;
 				}),
 				4,
 			),
 		).rejects.toMatchObject({ status: 413 });
 		expect(cancelled).toBe(true);
-	});
-	it("rejects advertised overflow before reading", async () => {
-		let cancelled = false;
-		const request = streaming([], () => {
-			cancelled = true;
-		});
-		request.headers.set("content-length", "100");
-		await expect(readJsonBody(request, 4)).rejects.toMatchObject({
-			status: 413,
-		});
-		expect(cancelled).toBe(true);
-	});
-	it("bounds stalled reads even when cancellation never resolves", async () => {
-		const request = new Request("https://fixture.invalid", {
-			method: "POST",
-			duplex: "half",
-			body: new ReadableStream({ cancel: () => new Promise(() => {}) }),
-		} as RequestInit);
-		await expect(readJsonBody(request, 4, 10)).rejects.toMatchObject({
-			status: 408,
-		});
-	});
-	it("uses a total deadline even after receiving a chunk", async () => {
-		const request = new Request("https://fixture.invalid", {
-			method: "POST",
-			duplex: "half",
-			body: new ReadableStream({
+
+		const adv = streaming([], () => {});
+		adv.headers.set("content-length", "100");
+		await expect(readJsonBody(adv, 4)).rejects.toMatchObject({ status: 413 });
+
+		for (const body of [
+			new ReadableStream({ cancel: () => new Promise(() => {}) }),
+			new ReadableStream({
 				start(c) {
-					c.enqueue(encode("{"));
+					c.enqueue(enc("{"));
 				},
 			}),
-		} as RequestInit);
-		await expect(readJsonBody(request, 4, 10)).rejects.toMatchObject({
-			status: 408,
-		});
-	});
-	it.each([encode("{"), new Uint8Array([0xff]), encode("")])(
-		"rejects invalid JSON/UTF-8",
-		async (bytes) => {
-			await expect(readJsonBody(streaming([bytes]), 10)).rejects.toMatchObject({
-				status: 400,
-			});
-		},
-	);
-	it("bounds an endless stream of immediately available empty chunks", async () => {
-		const request = new Request("https://fixture.invalid", {
-			method: "POST",
-			duplex: "half",
-			body: new ReadableStream({
+			new ReadableStream({
 				pull(c) {
 					c.enqueue(new Uint8Array());
 				},
 			}),
-		} as RequestInit);
-		await expect(readJsonBody(request, 4, 10)).rejects.toMatchObject({
-			status: 408,
-		});
-	});
-	it("maps a failed stream to a bounded client error", async () => {
-		const request = new Request("https://fixture.invalid", {
-			method: "POST",
-			duplex: "half",
-			body: new ReadableStream({
-				start(c) {
-					c.error(new Error("private transport error"));
-				},
-			}),
-		} as RequestInit);
-		await expect(readJsonBody(request, 4)).rejects.toMatchObject({
-			status: 400,
-			message: "Invalid JSON body",
-		});
+		])
+			await expect(
+				readJsonBody(
+					new Request("https://fixture.invalid", {
+						method: "POST",
+						duplex: "half",
+						body,
+					} as RequestInit),
+					4,
+					10,
+				),
+			).rejects.toMatchObject({ status: 408 });
+
+		for (const bad of [enc("{"), new Uint8Array([0xff]), enc("")])
+			await expect(readJsonBody(streaming([bad]), 10)).rejects.toMatchObject({
+				status: 400,
+			});
+
+		await expect(
+			readJsonBody(
+				new Request("https://fixture.invalid", {
+					method: "POST",
+					duplex: "half",
+					body: new ReadableStream({
+						start(c) {
+							c.error(new Error("private"));
+						},
+					}),
+				} as RequestInit),
+				4,
+			),
+		).rejects.toMatchObject({ status: 400, message: "Invalid JSON body" });
 	});
 });

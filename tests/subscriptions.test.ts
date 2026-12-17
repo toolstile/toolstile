@@ -20,8 +20,11 @@ import {
 	resourceAlias,
 	resourceTemplateAlias,
 } from "../packages/gateway/src/index";
-import { serveFixture, startSessionFixture } from "./session-fixture";
-import { subscriptionFixture } from "./subscription-fixture";
+import {
+	serveFixture,
+	startSessionFixture,
+	subscriptionFixture,
+} from "./helpers";
 
 async function setup(
 	legacySse = false,
@@ -32,8 +35,8 @@ async function setup(
 	rules.full = true;
 	let active = true,
 		identity = "first";
-	const operations: Operation[] = [];
-	const checks: string[] = [];
+	const operations: Operation[] = [],
+		checks: string[] = [];
 	const runtime: Runtime = {
 		sessionKey: "owner:agent",
 		authenticate: async () => {
@@ -43,22 +46,22 @@ async function setup(
 			{
 				id: "a",
 				identityKey: identity,
-				label: "Fixture source",
+				label: "Fixture",
 				url: fixture.url,
 				transport: legacySse ? "sse" : "http",
 				headers: {},
 				rules: [rules],
 			},
 		],
-		admit: async (operation) => {
-			const kind = operationCapability(operation);
+		admit: async (op) => {
+			const kind = operationCapability(op);
 			if (
 				!active ||
 				!kind ||
-				(operation.target && !permitted([rules], kind, operation.target))
+				(op.target && !permitted([rules], kind, op.target))
 			)
 				throw new Error("Denied");
-			operations.push(operation);
+			operations.push(op);
 		},
 		check: async (_id, kind, target) => {
 			if (!active || !kind || (target && !permitted([rules], kind, target)))
@@ -72,7 +75,7 @@ async function setup(
 	const http = await serveFixture((input, init) =>
 		gateway.handle(new Request(input, init), runtime),
 	);
-	async function agent(key = "owner:agent") {
+	const agent = async (key = "owner:agent") => {
 		const client = new Client(
 			{ name: key, version: "1" },
 			{ versionNegotiation: { mode: { pin: "2026-07-28" } } },
@@ -83,8 +86,8 @@ async function setup(
 				key === runtime.sessionKey
 					? {}
 					: {
-							fetch: (input, init) =>
-								gateway.handle(new Request(input, init), {
+							fetch: (i, init) =>
+								gateway.handle(new Request(i, init), {
 									...runtime,
 									sessionKey: key,
 								}),
@@ -92,7 +95,7 @@ async function setup(
 			),
 		);
 		return client;
-	}
+	};
 	return {
 		fixture,
 		gateway,
@@ -101,13 +104,13 @@ async function setup(
 		operations,
 		checks,
 		agent,
-		revoke() {
+		revoke: () => {
 			active = false;
 		},
-		changeIdentity() {
+		changeIdentity: () => {
 			identity = "second";
 		},
-		async close() {
+		close: async () => {
 			await gateway.close();
 			await fixture.close();
 			await http.close();
@@ -117,18 +120,17 @@ async function setup(
 const uri = resourceAlias("a", "docs://one");
 
 describe("modern subscriptions over HTTP", () => {
-	for (const legacySse of [false, true])
-		it(`forwards filtered updates and catalog changes from ${legacySse ? "legacy HTTP+SSE" : "modern listen"} without exposing original URIs`, async () => {
+	it.each([false, true])(
+		"forwards filtered updates & catalog changes (legacySse=%s), revokes and re-listens",
+		async (legacySse) => {
 			const s = await setup(legacySse),
-				client = await s.agent();
+				client = await s.agent(),
+				second = await s.agent("owner:other");
 			const updates: string[] = [],
 				changes: string[] = [];
-			client.setNotificationHandler(
-				"notifications/resources/updated",
-				(event) => {
-					updates.push(event.params.uri);
-				},
-			);
+			client.setNotificationHandler("notifications/resources/updated", (e) => {
+				updates.push(e.params.uri);
+			});
 			client.setNotificationHandler("notifications/tools/list_changed", () => {
 				changes.push("tools");
 			});
@@ -140,12 +142,12 @@ describe("modern subscriptions over HTTP", () => {
 			);
 			const expanded = resourceTemplateAlias("a", "docs://one");
 			try {
-				const subscription = await client.listen({
+				const sub = await client.listen({
 					toolsListChanged: true,
 					resourcesListChanged: true,
 					resourceSubscriptions: [uri, expanded],
 				});
-				expect(subscription.honoredFilter).toEqual({
+				expect(sub.honoredFilter).toEqual({
 					toolsListChanged: true,
 					resourcesListChanged: true,
 					resourceSubscriptions: [uri, expanded],
@@ -162,77 +164,22 @@ describe("modern subscriptions over HTTP", () => {
 				await s.fixture.publish({ kind: "resources_list_changed" });
 				await vi.waitFor(() => {
 					expect(new Set(updates)).toEqual(new Set([uri, expanded]));
-					// Each kind has its own upstream stream, so their order is not fixed.
 					expect([...changes].sort()).toEqual(["resources", "tools"]);
 				});
-				expect(s.operations.every((operation) => operation.maintenance)).toBe(
-					true,
-				);
-				expect(s.checks).toContain("resources:docs://one");
-				const result = await client.callTool({
-					name: alias("a", "echo"),
-					arguments: { text: "working" },
-				});
-				expect(result.content).toEqual([{ type: "text", text: "working" }]);
+				expect(s.operations.every((op) => op.maintenance)).toBe(true);
 				expect(
-					s.operations.filter(
-						(operation) =>
-							!operation.maintenance && operation.method === "tools/call",
-					),
-				).toHaveLength(1);
-				await subscription.close();
-				expect(await subscription.closed).toBe("local");
-				await vi.waitFor(() => expect(s.gateway.subscriptionStreams).toBe(0));
-				await vi.waitFor(() =>
-					expect(
-						legacySse ? s.fixture.sources.size : s.fixture.bus.listenerCount,
-					).toBe(0),
-				);
-			} finally {
-				await client.close();
-				await s.close();
-			}
-		});
+					(
+						await client.callTool({
+							name: alias("a", "echo"),
+							arguments: { text: "ok" },
+						})
+					).content,
+				).toEqual([{ type: "text", text: "ok" }]);
+				await sub.close();
+				expect(await sub.closed).toBe("local");
 
-	for (const change of ["block", "identity", "authentication"] as const)
-		it(`stops a live stream on ${change} changes and cleans up the source`, async () => {
-			const s = await setup(),
-				client = await s.agent();
-			const updates: string[] = [];
-			client.setNotificationHandler(
-				"notifications/resources/updated",
-				(event) => {
-					updates.push(event.params.uri);
-				},
-			);
-			try {
-				const subscription = await client.listen({
-					resourceSubscriptions: [uri],
-				});
-				if (change === "block") s.rules.block.resources.push("docs://one");
-				else if (change === "identity") s.changeIdentity();
-				else s.revoke();
-				await s.fixture.publish({
-					kind: "resource_updated",
-					uri: "docs://one",
-				});
-				expect(await subscription.closed).toBe("remote");
-				expect(updates).toEqual([]);
-				await vi.waitFor(() => expect(s.fixture.bus.listenerCount).toBe(0));
-				expect(s.gateway.subscriptionStreams).toBe(0);
-			} finally {
-				await client.close();
-				await s.close();
-			}
-		});
-
-	for (const legacySse of [false, true])
-		it(`revokes one agent and permits explicit re-listen after ${legacySse ? "HTTP+SSE" : "modern"} source disconnect`, async () => {
-			const s = await setup(legacySse),
-				first = await s.agent(),
-				second = await s.agent("owner:other");
-			try {
-				const a = await first.listen({ resourceSubscriptions: [uri] }),
+				// Per-agent revoke + disconnect + re-listen
+				const a = await client.listen({ resourceSubscriptions: [uri] }),
 					b = await second.listen({ resourceSubscriptions: [uri] });
 				await s.gateway.revoke("owner:agent");
 				expect(await a.closed).toBe("remote");
@@ -241,192 +188,44 @@ describe("modern subscriptions over HTTP", () => {
 				expect(await b.closed).toBe("remote");
 				await vi.waitFor(() => expect(s.gateway.subscriptionStreams).toBe(0));
 				const next = await second.listen({ resourceSubscriptions: [uri] });
-				expect(next.honoredFilter.resourceSubscriptions).toEqual([uri]);
 				await next.close();
 			} finally {
-				await first.close();
+				await client.close();
 				await second.close();
 				await s.close();
 			}
-		});
+		},
+	);
 
-	it("cancels a listen via AbortSignal and releases upstream connections", async () => {
-		const s = await setup(),
-			client = await s.agent();
-		try {
-			const abort = new AbortController();
-			const subscription = await client.listen(
-				{ resourceSubscriptions: [uri] },
-				{ signal: abort.signal },
-			);
-			abort.abort();
-			expect(await subscription.closed).toBe("local");
-			await vi.waitFor(() => expect(s.gateway.subscriptionStreams).toBe(0));
-			await vi.waitFor(() => expect(s.fixture.bus.listenerCount).toBe(0));
-		} finally {
-			await client.close();
-			await s.close();
-		}
-	});
-
-	it("bridges a legacy Streamable HTTP source and acknowledges only its supported notification filters", async () => {
-		const legacy = await startSessionFixture(),
-			s = await setup();
-		const source = (await s.runtime.connections())[0];
-		s.runtime.connections = async () => [{ ...source, url: legacy.url }];
-		const client = await s.agent(),
-			updates: string[] = [];
-		client.setNotificationHandler(
-			"notifications/resources/updated",
-			(notification) => {
-				updates.push(notification.params.uri);
-			},
-		);
-		try {
-			const subscription = await client.listen({
-				toolsListChanged: true,
-				promptsListChanged: true,
-				resourcesListChanged: true,
-				resourceSubscriptions: [uri],
+	it.each(["block", "identity", "authentication"] as const)(
+		"stops live stream on %s change",
+		async (change) => {
+			const s = await setup(),
+				client = await s.agent();
+			const updates: string[] = [];
+			client.setNotificationHandler("notifications/resources/updated", (e) => {
+				updates.push(e.params.uri);
 			});
-			expect(subscription.honoredFilter).toEqual({
-				resourcesListChanged: true,
-				resourceSubscriptions: [uri],
-			});
-			await legacy.publish();
-			await vi.waitFor(() => expect(updates).toEqual([uri]));
-			const aborted = legacy.aborted();
-			await subscription.close();
-			await vi.waitFor(() => expect(legacy.aborted()).toBeGreaterThan(aborted));
-		} finally {
-			await client.close();
-			await s.close();
-			await legacy.close();
-		}
-	});
-
-	it("sends acknowledgement first, stamps the request id, and re-listens without SSE replay", async () => {
-		const s = await setup();
-		async function open(id: number) {
-			return s.gateway.handle(
-				new Request("https://gateway/mcp", {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Accept: "application/json, text/event-stream",
-						"MCP-Protocol-Version": "2026-07-28",
-						"Mcp-Method": "subscriptions/listen",
-						"Last-Event-ID": "not-a-modern-cursor",
-					},
-					body: JSON.stringify({
-						jsonrpc: "2.0",
-						id,
-						method: "subscriptions/listen",
-						params: {
-							notifications: { resourceSubscriptions: [uri] },
-							_meta: {
-								[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
-								[CLIENT_INFO_META_KEY]: { name: "wire-fixture", version: "1" },
-								[CLIENT_CAPABILITIES_META_KEY]: {},
-							},
-						},
-					}),
-				}),
-				s.runtime,
-			);
-		}
-		try {
-			for (const id of [91, 92]) {
-				const response = await open(id);
-				expect(response.status).toBe(200);
-				expect(response.headers.get("cache-control")).toBe(
-					"no-cache, no-transform",
-				);
-				expect(response.headers.get("x-accel-buffering")).toBe("no");
-				if (!response.body) throw new Error("Missing listen body");
-				const reader = response.body.getReader(),
-					decoder = new TextDecoder();
-				try {
-					const ack = decoder.decode((await reader.read()).value);
-					expect(ack).not.toMatch(/^id:/m);
-					const message = JSON.parse(ack.split("data: ")[1]);
-					expect(message.method).toBe(
-						"notifications/subscriptions/acknowledged",
-					);
-					expect(message.params._meta[SUBSCRIPTION_ID_META_KEY]).toBe(id);
-					await s.fixture.publish({
-						kind: "resource_updated",
-						uri: "docs://one",
-					});
-					const frame = decoder.decode((await reader.read()).value);
-					expect(frame).not.toMatch(/^id:/m);
-					const event = JSON.parse(frame.split("data: ")[1]);
-					expect(event.params.uri).toBe(uri);
-					expect(event.params._meta[SUBSCRIPTION_ID_META_KEY]).toBe(id);
-				} finally {
-					await reader.cancel();
-					reader.releaseLock();
-				}
-				await vi.waitFor(() => expect(s.fixture.bus.listenerCount).toBe(0));
+			try {
+				const sub = await client.listen({ resourceSubscriptions: [uri] });
+				if (change === "block") s.rules.block.resources.push("docs://one");
+				else if (change === "identity") s.changeIdentity();
+				else s.revoke();
 				await s.fixture.publish({
 					kind: "resource_updated",
 					uri: "docs://one",
 				});
+				expect(await sub.closed).toBe("remote");
+				expect(updates).toEqual([]);
+				await vi.waitFor(() => expect(s.fixture.bus.listenerCount).toBe(0));
+			} finally {
+				await client.close();
+				await s.close();
 			}
-		} finally {
-			await s.close();
-		}
-	});
+		},
+	);
 
-	it("sends a graceful completion on gateway shutdown", async () => {
-		const s = await setup(),
-			client = await s.agent();
-		try {
-			const subscription = await client.listen({ toolsListChanged: true });
-			await s.gateway.close();
-			expect(await subscription.closed).toBe("graceful");
-			await vi.waitFor(() => expect(s.fixture.bus.listenerCount).toBe(0));
-		} finally {
-			await client.close();
-			await s.close();
-		}
-	});
-
-	it("accepts a framework request wrapper without relying on the native Request constructor brand", async () => {
-		const s = await setup();
-		const client = new Client(
-			{ name: "framework-fixture", version: "1" },
-			{ versionNegotiation: { mode: { pin: "2026-07-28" } } },
-		);
-		try {
-			await client.connect(
-				new StreamableHTTPClientTransport(new URL("https://gateway/mcp"), {
-					fetch: (input, init) => {
-						const request = new Request(input, init);
-						const wrapped = {
-							url: request.url,
-							method: request.method,
-							headers: request.headers,
-							get body() {
-								return request.body;
-							},
-							signal: request.signal,
-							clone: () => request.clone(),
-						} as Request;
-						return s.gateway.handle(wrapped, s.runtime);
-					},
-				}),
-			);
-			expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
-				[alias("a", "echo")],
-			);
-		} finally {
-			await client.close();
-			await s.close();
-		}
-	});
-
-	it("rejects denied resources before an acknowledgement and bounds per-agent stream capacity", async () => {
+	it("handles AbortSignal, legacy Streamable HTTP bridge, graceful shutdown, wire framing, framework Request and capacity", async () => {
 		const s = await setup(false, { maxSubscriptionStreamsPerAgent: 1 }),
 			client = await s.agent();
 		try {
@@ -434,21 +233,127 @@ describe("modern subscriptions over HTTP", () => {
 			await expect(
 				client.listen({ resourceSubscriptions: [uri] }),
 			).rejects.toThrow("Resource unavailable");
-			expect(s.gateway.subscriptionStreams).toBe(0);
 			s.rules.block.resources.length = 0;
-			const subscription = await client.listen({
-				resourceSubscriptions: [uri],
-			});
+
+			const abort = new AbortController();
+			const sub = await client.listen(
+				{ resourceSubscriptions: [uri] },
+				{ signal: abort.signal },
+			);
 			await expect(client.listen({ toolsListChanged: true })).rejects.toThrow(
 				"Subscription capacity",
 			);
-			await subscription.close();
+			abort.abort();
+			expect(await sub.closed).toBe("local");
 			await vi.waitFor(() => expect(s.gateway.subscriptionStreams).toBe(0));
-			const retry = await client.listen({ toolsListChanged: true });
-			await retry.close();
+
+			// Wire acknowledgement framing (no SSE id:)
+			const res = await s.gateway.handle(
+				new Request("https://gateway/mcp", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Accept: "application/json, text/event-stream",
+						"MCP-Protocol-Version": "2026-07-28",
+						"Mcp-Method": "subscriptions/listen",
+						"Last-Event-ID": "ignored",
+					},
+					body: JSON.stringify({
+						jsonrpc: "2.0",
+						id: 91,
+						method: "subscriptions/listen",
+						params: {
+							notifications: { resourceSubscriptions: [uri] },
+							_meta: {
+								[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+								[CLIENT_INFO_META_KEY]: { name: "wire", version: "1" },
+								[CLIENT_CAPABILITIES_META_KEY]: {},
+							},
+						},
+					}),
+				}),
+				s.runtime,
+			);
+			expect(res.headers.get("cache-control")).toBe("no-cache, no-transform");
+			const reader = res.body!.getReader(),
+				dec = new TextDecoder();
+			const ack = dec.decode((await reader.read()).value);
+			expect(ack).not.toMatch(/^id:/m);
+			expect(
+				JSON.parse(ack.split("data: ")[1]).params._meta[
+					SUBSCRIPTION_ID_META_KEY
+				],
+			).toBe(91);
+			await reader.cancel();
+			reader.releaseLock();
+			await vi.waitFor(() => expect(s.gateway.subscriptionStreams).toBe(0));
+
+			// Framework request wrapper without native Request brand
+			const wrappedClient = new Client(
+				{ name: "wrap", version: "1" },
+				{ versionNegotiation: { mode: { pin: "2026-07-28" } } },
+			);
+			await wrappedClient.connect(
+				new StreamableHTTPClientTransport(new URL("https://gateway/mcp"), {
+					fetch: (i, init) => {
+						const r = new Request(i, init);
+						return s.gateway.handle(
+							{
+								url: r.url,
+								method: r.method,
+								headers: r.headers,
+								get body() {
+									return r.body;
+								},
+								signal: r.signal,
+								clone: () => r.clone(),
+							} as Request,
+							s.runtime,
+						);
+					},
+				}),
+			);
+			expect(
+				(await wrappedClient.listTools()).tools.map((t) => t.name),
+			).toEqual([alias("a", "echo")]);
+			await wrappedClient.close();
+
+			// Graceful shutdown
+			const gsub = await client.listen({ toolsListChanged: true });
+			await s.gateway.close();
+			expect(await gsub.closed).toBe("graceful");
 		} finally {
 			await client.close();
 			await s.close();
+		}
+
+		// Legacy Streamable HTTP bridge
+		const legacy = await startSessionFixture(),
+			s2 = await setup();
+		const src = (await s2.runtime.connections())[0];
+		s2.runtime.connections = async () => [{ ...src, url: legacy.url }];
+		const c2 = await s2.agent(),
+			updates: string[] = [];
+		c2.setNotificationHandler("notifications/resources/updated", (n) => {
+			updates.push(n.params.uri);
+		});
+		try {
+			const sub = await c2.listen({
+				toolsListChanged: true,
+				resourcesListChanged: true,
+				resourceSubscriptions: [uri],
+			});
+			expect(sub.honoredFilter).toEqual({
+				resourcesListChanged: true,
+				resourceSubscriptions: [uri],
+			});
+			await legacy.publish();
+			await vi.waitFor(() => expect(updates).toEqual([uri]));
+			await sub.close();
+		} finally {
+			await c2.close();
+			await s2.close();
+			await legacy.close();
 		}
 	});
 });

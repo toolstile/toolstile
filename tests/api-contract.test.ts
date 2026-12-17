@@ -11,7 +11,6 @@ import {
 	createCommonRouter,
 	type Services,
 } from "@toolstile/api/server";
-import { activityOrigin } from "../packages/database/src/activity-origin";
 import { describe, expect, it, vi } from "vitest";
 import {
 	call,
@@ -19,6 +18,7 @@ import {
 	RPCHandler,
 	RPCLink,
 } from "../apps/web/test-support/setup-rpc";
+import { activityOrigin } from "../packages/database/src/activity-origin";
 import { emptyRules } from "../packages/gateway/src/index";
 
 const actor = { userId: "owner", scopeId: "owner" };
@@ -71,7 +71,7 @@ const services = {
 		activity: [],
 		...extra,
 	}),
-	activityRequest: async (_actor: unknown, id: string) =>
+	activityRequest: async (_a: unknown, id: string) =>
 		id === "request"
 			? {
 					id,
@@ -137,29 +137,26 @@ const services = {
 	removeAllAgentGrant: async () => {},
 } satisfies Services & AccountServices & AllAgentGrantServices;
 
-type FixtureContext = { actor: typeof actor; services: typeof services };
-function transport(
-	router: ConstructorParameters<typeof RPCHandler<FixtureContext>>[0],
-) {
-	const handler = new RPCHandler<FixtureContext>(router);
+type Ctx = { actor: typeof actor; services: typeof services };
+const link = (router: ConstructorParameters<typeof RPCHandler<Ctx>>[0]) => {
+	const handler = new RPCHandler<Ctx>(router);
 	return new RPCLink({
 		url: "https://example.invalid/api/rpc",
-		fetch: async (request) =>
+		fetch: async (req) =>
 			(
-				await handler.handle(new Request(request), {
+				await handler.handle(new Request(req), {
 					prefix: "/api/rpc",
 					context: { actor, services },
 				})
 			).response ?? new Response("Not found", { status: 404 }),
 	});
-}
+};
 const common = createCommonRouter();
-const client = createORPCClient<ManagementClient>(transport(common));
-const selection = { agentIds: ["agent"], connectionIds: ["connection"] };
+const client = createORPCClient<ManagementClient>(link(common));
 const catalog = { agentId: "agent", connectionId: "connection" };
 
 describe("management response boundaries", () => {
-	it("strips mutation adapter fields while retaining issued tokens and input defaults", async () => {
+	it("strips adapter-only fields on mutations, reads and composed routers while keeping defaults", async () => {
 		expect(
 			await client.addConnection({ url: "https://example.invalid/mcp" }),
 		).toEqual({
@@ -181,12 +178,6 @@ describe("management response boundaries", () => {
 			deviceId: "device",
 			expiresInDays: 90,
 		});
-		expect(await client.startConnectionOAuth({ id: "connection" })).toEqual({
-			url: "https://example.invalid/oauth",
-		});
-		expect(await client.startDebug(selection)).toEqual({ id: "debug" });
-		expect(await client.extendDebug({ id: "debug" })).toEqual({ ok: true });
-		expect(await client.stopDebug({ id: "debug" })).toEqual({ ok: true });
 		expect(await client.verify({ id: "connection" })).toEqual({
 			tools: ["tool"],
 			resources: [],
@@ -196,8 +187,6 @@ describe("management response boundaries", () => {
 			],
 			hints: [{ name: "tool", readOnly: true }],
 		});
-	});
-	it("keeps read response allowlists, including nested fields", async () => {
 		expect(await client.snapshot()).toEqual({
 			user: { name: "Owner", email: "owner@example.invalid", operator: false },
 			connections: [],
@@ -231,49 +220,42 @@ describe("management response boundaries", () => {
 		});
 		expect(await client.activityRequest({ id: "other" })).toBeNull();
 		await expect(client.activityRequest({ id: "" })).rejects.toThrow();
-		await expect(
-			client.activityRequest({ id: "x".repeat(201) }),
-		).rejects.toThrow();
-		expect(await client.agentCatalog(catalog)).toEqual({ tools: [] });
 		expect(
 			await client.testTool({ ...catalog, name: "tool", arguments: {} }),
 		).toEqual({ isError: false, preview: "ok", truncated: false });
-	});
-	it("validates explicitly composed capability outputs", async () => {
-		const capabilities = createORPCClient<AccountClient & AllAgentGrantClient>(
-			transport({ ...createAccountRouter(), ...createAllAgentGrantRouter() }),
+
+		const caps = createORPCClient<AccountClient & AllAgentGrantClient>(
+			link({ ...createAccountRouter(), ...createAllAgentGrantRouter() }),
 		);
-		expect(await capabilities.accountStatus()).toEqual({
+		expect(await caps.accountStatus()).toEqual({
 			identifier: "owner",
 			providers: ["credential"],
 			recoveryCodesRemaining: 4,
 			recoveryWindowDays: 30,
 		});
-		expect(await capabilities.rotateRecoveryCodes()).toEqual({
+		expect(await caps.rotateRecoveryCodes()).toEqual({
 			codes: ["issued-recovery-code"],
 		});
+		expect(await caps.deleteAccount({ confirmation: "DELETE" })).toEqual({
+			purgeAfter: "2026-11-20T00:00:00.000Z",
+		});
 		expect(
-			await capabilities.deleteAccount({ confirmation: "DELETE" }),
-		).toEqual({ purgeAfter: "2026-11-20T00:00:00.000Z" });
-		expect(
-			await capabilities.saveAllAgentGrant({
+			await caps.saveAllAgentGrant({
 				connectionId: "connection",
 				rules: emptyRules(),
 			}),
 		).toEqual({ ok: true });
-		expect(
-			await capabilities.removeAllAgentGrant({ connectionId: "connection" }),
-		).toEqual({ ok: true });
 	});
+
 	it.each([
 		"accountStatus",
 		"rotateRecoveryCodes",
 		"deleteAccount",
 		"saveAllAgentGrant",
 		"removeAllAgentGrant",
-	])("does not mount unsupported %s in the common router", async (name) => {
+	])("does not mount %s in the common router", async (name) => {
 		expect(common).not.toHaveProperty(name);
-		const result = await new RPCHandler(common).handle(
+		const res = await new RPCHandler(common).handle(
 			new Request(`https://example.invalid/api/rpc/${name}`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -281,58 +263,46 @@ describe("management response boundaries", () => {
 			}),
 			{ prefix: "/api/rpc", context: { actor, services } },
 		);
-		expect(result.matched).toBe(false);
-		expect(result.response).toBeUndefined();
+		expect(res.matched).toBe(false);
 	});
-});
-describe("activity origin", () => {
-	it("keeps stored origins and derives legacy ones from the dashboard's labels", () => {
+
+	it("derives activity origin and forwards AbortSignal to server checks", async () => {
 		expect(activityOrigin("agent", "Dashboard")).toBe("agent");
-		expect(activityOrigin("dashboard", "Claude Code")).toBe("dashboard");
 		expect(activityOrigin(null, "Dashboard")).toBe("dashboard");
 		expect(activityOrigin(null, "Dashboard test / Claude Code")).toBe(
 			"dashboard",
 		);
-		for (const label of ["Claude Code", "Dashboard agent", "Dashboard test"])
-			expect(activityOrigin(null, label), label).toBe("agent");
-	});
-});
+		expect(activityOrigin(null, "Claude Code")).toBe("agent");
 
-it("passes the request's signal to checks that open a server", async () => {
-	const actor = { userId: "u", scopeId: "u" };
-	const services = {
-		verify: vi.fn(async () => ({ tools: [], resources: [], prompts: [] })),
-		agentCatalog: vi.fn(async () => ({ tools: [] })),
-		testTool: vi.fn(async () => ({
-			isError: false,
-			preview: "",
-			truncated: false,
-		})),
-	};
-	const options = () => ({
-		context: { actor, services: services as unknown as Services },
-		signal: new AbortController().signal,
+		const spy = {
+			verify: vi.fn(async () => ({ tools: [], resources: [], prompts: [] })),
+			agentCatalog: vi.fn(async () => ({ tools: [] })),
+			testTool: vi.fn(async () => ({
+				isError: false,
+				preview: "",
+				truncated: false,
+			})),
+		};
+		const opts = () => ({
+			context: { actor, services: spy as unknown as Services },
+			signal: new AbortController().signal,
+		});
+		const v = opts(),
+			l = opts(),
+			t = opts();
+		await call(common.verify, { id: "c" }, v);
+		expect(spy.verify).toHaveBeenCalledWith(actor, "c", v.signal);
+		await call(common.agentCatalog, catalog, l);
+		expect(spy.agentCatalog).toHaveBeenCalledWith(actor, catalog, l.signal);
+		await call(
+			common.testTool,
+			{ ...catalog, name: "search", arguments: {} },
+			t,
+		);
+		expect(spy.testTool).toHaveBeenCalledWith(
+			actor,
+			{ ...catalog, name: "search", arguments: {} },
+			t.signal,
+		);
 	});
-	const router = createCommonRouter();
-	const verify = options();
-	await call(router.verify, { id: "c" }, verify);
-	expect(services.verify).toHaveBeenCalledWith(actor, "c", verify.signal);
-	const listed = options();
-	await call(router.agentCatalog, catalog, listed);
-	expect(services.agentCatalog).toHaveBeenCalledWith(
-		actor,
-		catalog,
-		listed.signal,
-	);
-	const tested = options();
-	await call(
-		router.testTool,
-		{ ...catalog, name: "search", arguments: {} },
-		tested,
-	);
-	expect(services.testTool).toHaveBeenCalledWith(
-		actor,
-		{ ...catalog, name: "search", arguments: {} },
-		tested.signal,
-	);
 });

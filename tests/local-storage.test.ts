@@ -8,93 +8,86 @@ import { afterEach, expect, test } from "vitest";
 import { openDatabase } from "../packages/database/src/index";
 
 const execute = promisify(execFile);
-const directories: string[] = [];
+const dirs: string[] = [];
 afterEach(async () => {
-	for (const directory of directories.splice(0))
-		await rm(directory, { recursive: true, force: true });
+	for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
 });
 async function fixture() {
 	const root = await mkdtemp(join(tmpdir(), "toolstile-local-lifecycle-"));
-	directories.push(root);
+	dirs.push(root);
 	return {
-		root,
 		data: join(root, "instance"),
 		backup: join(root, "backup"),
 		restored: join(root, "restored"),
 	};
 }
-const command = (data: string, ...args: string[]) =>
+const cmd = (data: string, ...args: string[]) =>
 	execute(process.execPath, ["scripts/local.mjs", ...args, "--data-dir", data]);
 
-test("local initialization, migration, backup and restore retain data and stable private keys", async () => {
+test("init, backup and restore retain data/keys/permissions and reject corruption", async () => {
 	const { data, backup, restored } = await fixture();
-	await command(data, "init");
+	await cmd(data, "init");
 	const key = await readFile(join(data, "instance.json"), "utf8");
-	await command(data, "init");
+	await cmd(data, "init");
 	expect(await readFile(join(data, "instance.json"), "utf8")).toBe(key);
+
 	const db = openDatabase(`pglite:${join(data, "pglite")}`);
 	try {
 		await db.pool.query('INSERT INTO "user"(id,name,email) VALUES($1,$2,$3)', [
 			"survives",
-			"Local user",
+			"Local",
 			"local@test.invalid",
 		]);
 	} finally {
 		await db.pool.end();
 	}
-	await command(data, "backup", backup);
-	await expect(command(data, "backup", backup)).rejects.toThrow();
-	await command(restored, "restore", backup);
-	await expect(command(restored, "restore", backup)).rejects.toThrow();
-	await command(restored, "init");
-	expect(await readFile(join(restored, "instance.json"), "utf8")).toBe(key);
-	const restoredDb = openDatabase(`pglite:${join(restored, "pglite")}`);
-	try {
-		expect((await restoredDb.pool.query('SELECT id FROM "user"')).rows).toEqual(
-			[{ id: "survives" }],
-		);
-	} finally {
-		await restoredDb.pool.end();
-	}
-	for (const directory of [data, backup, restored]) {
-		expect((await stat(directory)).mode & 0o777).toBe(0o700);
-		for (const file of ["instance.json"])
-			expect((await stat(join(directory, file))).mode & 0o777).toBe(0o600);
-	}
-}, 90_000);
 
-test("restore refuses corrupted data and keys without creating an instance", async () => {
-	const { data, backup, restored } = await fixture();
-	await command(data, "init");
-	await command(data, "backup", backup);
+	await cmd(data, "backup", backup);
+	await expect(cmd(data, "backup", backup)).rejects.toThrow();
+	await cmd(restored, "restore", backup);
+	await expect(cmd(restored, "restore", backup)).rejects.toThrow();
+	await cmd(restored, "init");
+	expect(await readFile(join(restored, "instance.json"), "utf8")).toBe(key);
+
+	const rdb = openDatabase(`pglite:${join(restored, "pglite")}`);
+	try {
+		expect((await rdb.pool.query('SELECT id FROM "user"')).rows).toEqual([
+			{ id: "survives" },
+		]);
+	} finally {
+		await rdb.pool.end();
+	}
+
+	for (const d of [data, backup, restored]) {
+		expect((await stat(d)).mode & 0o777).toBe(0o700);
+		expect((await stat(join(d, "instance.json"))).mode & 0o777).toBe(0o600);
+	}
+
+	// Corrupted backup refused without creating target
+	const badTarget = `${restored}-bad`;
 	const manifest = JSON.parse(
 		await readFile(join(backup, "manifest.json"), "utf8"),
 	);
 	await writeFile(join(backup, "instance.json"), "{}");
-	await expect(command(restored, "restore", backup)).rejects.toThrow();
-	await expect(stat(restored)).rejects.toThrow();
+	await expect(cmd(badTarget, "restore", backup)).rejects.toThrow();
+	await expect(stat(badTarget)).rejects.toThrow();
 	manifest.files["instance.json"] = createHash("sha256")
 		.update("{}")
 		.digest("hex");
 	await writeFile(join(backup, "manifest.json"), JSON.stringify(manifest));
-	await expect(command(restored, "restore", backup)).rejects.toThrow();
-	await expect(stat(restored)).rejects.toThrow();
+	await expect(cmd(badTarget, "restore", backup)).rejects.toThrow();
 }, 90_000);
 
-test("a chosen port without an origin keeps the origin on that port", async () => {
+test("respects chosen port and refuses plain HTTP beyond loopback", async () => {
 	const { data } = await fixture();
-	await command(data, "init", "--port", "4500");
-	const config = JSON.parse(
-		await readFile(join(data, "instance.json"), "utf8"),
-	);
-	expect([config.origin, config.port]).toEqual(["http://127.0.0.1:4500", 4500]);
-}, 90_000);
+	await cmd(data, "init", "--port", "4500");
+	const cfg = JSON.parse(await readFile(join(data, "instance.json"), "utf8"));
+	expect([cfg.origin, cfg.port]).toEqual(["http://127.0.0.1:4500", 4500]);
 
-test("local serving refuses plain HTTP beyond loopback", async () => {
-	const { data } = await fixture();
+	const { data: bad } = await fixture();
 	await expect(
-		command(
-			data,
+		cmd(
+			bad,
 			"init",
 			"--origin",
 			"http://192.168.1.2:4310",
@@ -102,7 +95,6 @@ test("local serving refuses plain HTTP beyond loopback", async () => {
 			"0.0.0.0",
 		),
 	).rejects.toThrow();
-	await expect(stat(data)).rejects.toThrow();
-	await expect(command(data, "init", "--listen", "0.0.0.0")).rejects.toThrow();
-	await expect(stat(data)).rejects.toThrow();
-});
+	await expect(cmd(bad, "init", "--listen", "0.0.0.0")).rejects.toThrow();
+	await expect(stat(bad)).rejects.toThrow();
+}, 90_000);

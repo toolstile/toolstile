@@ -153,9 +153,9 @@ export function PageHeader({
 	}, []);
 	return (
 		<header ref={header} {...stylex.props(layout.pageHeader)}>
-			<div {...stylex.props(layout.pageHeaderRow)}>
+			<div {...stylex.props(layout.sectionHeader)}>
 				<div {...stylex.props(layout.pageHeaderText)}>
-					<h1 {...stylex.props(layout.pageBarTitle)}>{title}</h1>
+					<h1 {...stylex.props(layout.pageTitle)}>{title}</h1>
 					{description && (
 						<p {...stylex.props(layout.pageBarDescription)}>{description}</p>
 					)}
@@ -170,14 +170,16 @@ export function PageHeader({
 /** A row of figures in one framed strip, such as an activity or usage summary. */
 export function StatStrip({
 	label,
+	title,
 	items,
 }: {
 	/** Names the group for assistive technology. */
 	label: string;
+	title?: string;
 	items: { label: string; value: ReactNode; detail?: ReactNode }[];
 }) {
 	return (
-		<dl aria-label={label} {...stylex.props(layout.stats)}>
+		<dl aria-label={label} title={title} {...stylex.props(layout.stats)}>
 			{items.map((item) => (
 				<div key={item.label} {...stylex.props(layout.stat)}>
 					<dt {...stylex.props(layout.statLabel)}>{item.label}</dt>

@@ -236,10 +236,13 @@ export function ConnectionsPage() {
 											size={40}
 										/>
 										<div {...stylex.props(local.info)}>
-											<h2 title={c.label} {...stylex.props(local.title)}>
+											<h2
+												title={c.label}
+												{...stylex.props(layout.truncate, local.title)}
+											>
 												{c.label}
 											</h2>
-											<div {...stylex.props(local.address)}>
+											<div {...stylex.props(layout.truncate, local.address)}>
 												{/* A local command shows its command line and only the names of its variables. */}
 												<UrlText url={c.command ?? c.url} muted />
 												{c.environment?.length ? (
@@ -262,6 +265,7 @@ export function ConnectionsPage() {
 											<span
 												title={note}
 												{...stylex.props(
+													layout.truncate,
 													local.hint,
 													badgeLabel === "Unreachable" && local.hintBad,
 												)}
@@ -269,7 +273,7 @@ export function ConnectionsPage() {
 												{note}
 											</span>
 										) : checkedAt ? (
-											<span {...stylex.props(local.hint)}>
+											<span {...stylex.props(layout.truncate, local.hint)}>
 												Checked <RelativeTime value={checkedAt} compact />
 											</span>
 										) : null}
@@ -490,14 +494,14 @@ function ConnectionFacts({
 					counts.map(([kind, count]) => {
 						const KindIcon = capabilityIcons[kind];
 						return (
-							<span key={kind} {...stylex.props(local.fact)}>
+							<span key={kind} {...stylex.props(layout.truncate, local.fact)}>
 								<KindIcon size={14} aria-hidden="true" />
 								{`${count} ${count === 1 ? kind.slice(0, -1) : kind}`}
 							</span>
 						);
 					})
 				) : (
-					<span {...stylex.props(local.fact)}>No tools</span>
+					<span {...stylex.props(layout.truncate, local.fact)}>No tools</span>
 				)}
 			</div>
 		);
@@ -514,6 +518,7 @@ function ConnectionFacts({
 				<span
 					title={catalog?.status === "error" ? catalog.message : summary}
 					{...stylex.props(
+						layout.truncate,
 						local.fact,
 						catalog?.status === "error" && local.factError,
 					)}
@@ -522,7 +527,7 @@ function ConnectionFacts({
 				</span>
 			) : unavailable ? null : (
 				// Nothing is stored in this browser yet; loading asks the server once.
-				<span {...stylex.props(local.fact)}>
+				<span {...stylex.props(layout.truncate, local.fact)}>
 					<button
 						type="button"
 						onClick={onLoad}
@@ -628,20 +633,13 @@ const local = stylex.create({
 	info: { flex: 1, minWidth: 0 },
 	title: {
 		margin: 0,
-		minWidth: 0,
 		fontSize: 16,
 		lineHeight: "22px",
 		fontWeight: 500,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 	},
 	// The ellipsis takes the wrapper's font, so it matches the 12px monospace URL.
 	address: {
 		marginTop: 2,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 		color: colors.muted,
 		fontFamily: geometry.fontMono,
 		fontSize: text.meta,
@@ -661,14 +659,10 @@ const local = stylex.create({
 	hint: {
 		display: "block",
 		maxWidth: "100%",
-		minWidth: 0,
 		marginTop: 2,
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 	},
 	hintBad: { color: colors.bad },
 	// A tinted band under the name: capabilities on the left, actions and agent access right.
@@ -699,10 +693,6 @@ const local = stylex.create({
 		display: "inline-flex",
 		alignItems: "center",
 		gap: 6,
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 		color: colors.muted,
 		fontSize: 13,
 		lineHeight: "20px",

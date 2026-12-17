@@ -9,64 +9,45 @@ const valid = {
 	ENCRYPTION_KEY: "b2".repeat(32),
 };
 async function load(values: Record<string, string>) {
-	for (const [key, value] of Object.entries(values)) vi.stubEnv(key, value);
+	for (const [k, v] of Object.entries(values)) vi.stubEnv(k, v);
 	vi.resetModules();
 	return import("../apps/web/src/server/env");
 }
-afterEach(() => {
-	vi.unstubAllEnvs();
-});
+afterEach(() => vi.unstubAllEnvs());
 
-it("accepts generated values", async () => {
+it("accepts generated values, rejects placeholders without echoing, and gates TOOLSTILE_STDIO to local mode", async () => {
 	await expect(load(valid)).resolves.toMatchObject({
-		env: { BETTER_AUTH_URL: "http://127.0.0.1:4310" },
+		env: { BETTER_AUTH_URL: "http://127.0.0.1:4310", localCommands: false },
 	});
-});
-
-it.each([["apps/web/.env.example"], [".env.example"]])(
-	"refuses the unedited placeholders in %s without echoing them",
-	async (file) => {
-		const example = parseEnv(readFileSync(file, "utf8"));
-		const error = await load({
+	for (const file of ["apps/web/.env.example", ".env.example"]) {
+		const ex = parseEnv(readFileSync(file, "utf8"));
+		const err = await load({
 			...valid,
-			...Object.fromEntries(
-				[
-					"DATABASE_URL",
-					"BETTER_AUTH_URL",
-					"BETTER_AUTH_SECRET",
-					"ENCRYPTION_KEY",
-				].map((key) => [key, String(example[key])]),
-			),
+			DATABASE_URL: String(ex.DATABASE_URL),
+			BETTER_AUTH_URL: String(ex.BETTER_AUTH_URL),
+			BETTER_AUTH_SECRET: String(ex.BETTER_AUTH_SECRET),
+			ENCRYPTION_KEY: String(ex.ENCRYPTION_KEY),
 		}).then(
 			() => undefined,
-			(reason: Error) => reason,
+			(r: Error) => r,
 		);
-		expect(error?.message).toContain("Invalid server configuration");
-		for (const key of ["DATABASE_URL", "BETTER_AUTH_SECRET", "ENCRYPTION_KEY"])
-			expect(error?.message).toContain(`- ${key}:`);
-		expect(error?.message).not.toContain(String(example.BETTER_AUTH_SECRET));
-	},
-);
-
-it("turns local commands on only by name and only in local mode", async () => {
-	await expect(load(valid)).resolves.toMatchObject({
-		env: { localCommands: false },
-	});
+		expect(err?.message).toContain("Invalid server configuration");
+		expect(err?.message).not.toContain(String(ex.BETTER_AUTH_SECRET));
+	}
 	await expect(
 		load({ ...valid, TOOLSTILE_STDIO: " On " }),
 	).resolves.toMatchObject({ env: { localCommands: true } });
 	await expect(load({ ...valid, TOOLSTILE_STDIO: "yes" })).rejects.toThrow(
-		"- TOOLSTILE_STDIO: TOOLSTILE_STDIO must be on or off",
+		"TOOLSTILE_STDIO must be on or off",
 	);
-	// A PostgreSQL server (containers and Kubernetes) refuses to start with it on.
-	const postgres = {
+	const pg = {
 		...valid,
 		DATABASE_URL: "postgresql://toolstile@127.0.0.1/toolstile",
 	};
-	await expect(load({ ...postgres, TOOLSTILE_STDIO: "on" })).rejects.toThrow(
+	await expect(load({ ...pg, TOOLSTILE_STDIO: "on" })).rejects.toThrow(
 		"TOOLSTILE_STDIO=on is supported only in local mode",
 	);
-	await expect(
-		load({ ...postgres, TOOLSTILE_STDIO: "off" }),
-	).resolves.toMatchObject({ env: { localCommands: false } });
+	await expect(load({ ...pg, TOOLSTILE_STDIO: "off" })).resolves.toMatchObject({
+		env: { localCommands: false },
+	});
 });

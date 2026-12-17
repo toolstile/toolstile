@@ -252,4 +252,20 @@ export const controls = stylex.create({
 		borderRadius: geometry.corner,
 		maxWidth: "100%",
 	},
+	linkButton: {
+		padding: 0,
+		borderWidth: 0,
+		backgroundColor: "transparent",
+		color: colors.action,
+		fontFamily: "inherit",
+		fontSize: text.body,
+		lineHeight: text.bodyLeading,
+		fontWeight: 500,
+		cursor: "pointer",
+		textDecoration: {
+			default: "none",
+			":hover": "underline",
+			":focus-visible": "underline",
+		},
+	},
 });

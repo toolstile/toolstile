@@ -38,6 +38,7 @@ import { controls } from "./Control.styles";
 import { layout } from "./Layout.styles";
 import { ModalFrame } from "./ModalFrame";
 import { EmptyState } from "./Primitives";
+import { SearchField } from "./SearchField";
 import {
 	connectionNeedsSignIn,
 	connectionUnreachable,
@@ -286,7 +287,7 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 				<ConnectorLogo logoUrl={entry.logoUrl} size={44} />
 				<span {...stylex.props(s.tileName)}>{entry.name}</span>
 				{count ? (
-					<span {...stylex.props(s.tileStatus)}>
+					<span {...stylex.props(layout.truncate, s.tileStatus)}>
 						<span
 							aria-hidden="true"
 							{...stylex.props(
@@ -314,7 +315,7 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 			onClick={() => choose(key)}
 		>
 			{icon}
-			<span {...stylex.props(s.navLabel)}>{label}</span>
+			<span {...stylex.props(layout.truncate, s.navLabel)}>{label}</span>
 			<span {...stylex.props(s.navCount)}>{count}</span>
 		</button>
 	);
@@ -373,50 +374,44 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 							aria-hidden="true"
 							{...stylex.props(s.navIcon)}
 						/>
-						<span {...stylex.props(s.navLabel)}>Custom URL</span>
+						<span {...stylex.props(layout.truncate, s.navLabel)}>
+							Custom URL
+						</span>
 					</button>
 				</div>
 				<div {...stylex.props(s.main)}>
 					<div {...stylex.props(s.header)}>
-						<label {...stylex.props(s.search)}>
-							<span {...stylex.props(layout.visuallyHidden)}>
-								Search MCP servers
-							</span>
-							<MagnifyingGlassIcon
-								aria-hidden="true"
-								size={18}
-								{...stylex.props(s.searchIcon)}
-							/>
-							<input
-								ref={searchInput}
-								data-autofocus
-								type="search"
-								value={query}
-								placeholder="Search MCP servers or tasks, like issue tracking"
-								autoComplete="off"
-								spellCheck={false}
-								{...stylex.props(controls.input, s.searchInput)}
-								onChange={(event) => setQuery(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key === "Escape" && query) {
-										// Clears the search first; the next Escape closes the dialog.
-										event.preventDefault();
-										setQuery("");
-									} else if (event.key === "ArrowDown" && shown.length) {
-										event.preventDefault();
-										tiles()[0]?.focus();
-									} else if (
-										event.key === "Enter" &&
-										search &&
-										shown[0] &&
-										!event.nativeEvent.isComposing
-									) {
-										event.preventDefault();
-										open(shown[0]);
-									}
-								}}
-							/>
-						</label>
+						<SearchField
+							label="Search MCP servers"
+							inputRef={searchInput}
+							iconSize={18}
+							containerStyle={s.searchField}
+							inputStyle={s.searchInput}
+							data-autofocus
+							value={query}
+							placeholder="Search MCP servers or tasks, like issue tracking"
+							autoComplete="off"
+							spellCheck={false}
+							onChange={(event) => setQuery(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key === "Escape" && query) {
+									// Clears the search first; the next Escape closes the dialog.
+									event.preventDefault();
+									setQuery("");
+								} else if (event.key === "ArrowDown" && shown.length) {
+									event.preventDefault();
+									tiles()[0]?.focus();
+								} else if (
+									event.key === "Enter" &&
+									search &&
+									shown[0] &&
+									!event.nativeEvent.isComposing
+								) {
+									event.preventDefault();
+									open(shown[0]);
+								}
+							}}
+						/>
 						{query ? (
 							<button
 								type="button"
@@ -769,7 +764,7 @@ export function ConnectorConnectionForm({
 				if (!busyRef.current) onClose();
 			}}
 		>
-			<form onSubmit={submit} {...stylex.props(s.stack)}>
+			<form onSubmit={submit} {...stylex.props(layout.stack)}>
 				<div {...stylex.props(s.identity)}>
 					<ConnectorLogo logoUrl={definition.logoUrl} eager />
 					<p {...stylex.props(s.muted)}>{definition.requirements}</p>
@@ -794,7 +789,7 @@ export function ConnectorConnectionForm({
 									key={choice}
 									type="button"
 									disabled={busy}
-									{...stylex.props(s.textButton, s.switchMethod)}
+									{...stylex.props(controls.linkButton)}
 									onClick={() => {
 										setMethod(choice);
 										setError("");
@@ -991,12 +986,7 @@ const s = stylex.create({
 		fontWeight: 500,
 	},
 	navIcon: { flexShrink: 0 },
-	navLabel: {
-		flexGrow: 1,
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-	},
+	navLabel: { flexGrow: 1 },
 	navCount: {
 		flexShrink: 0,
 		color: colors.muted,
@@ -1029,21 +1019,8 @@ const s = stylex.create({
 		paddingInlineEnd: space.s3,
 		boxShadow: `inset 0 -1px 0 ${colors.line}`,
 	},
-	search: {
-		position: "relative",
-		display: "flex",
-		alignItems: "center",
-		flexGrow: 1,
-		minWidth: 0,
-		color: colors.muted,
-	},
-	searchIcon: {
-		position: "absolute",
-		insetInlineStart: space.s3,
-		pointerEvents: "none",
-	},
+	searchField: { flexGrow: 1 },
 	searchInput: {
-		width: "100%",
 		minWidth: 0,
 		height: { default: 40, [coarse]: 44 },
 		minHeight: { default: 40, [coarse]: 44 },
@@ -1124,9 +1101,6 @@ const s = stylex.create({
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
-		whiteSpace: "nowrap",
-		overflow: "hidden",
-		textOverflow: "ellipsis",
 	},
 	statusDot: {
 		flexShrink: 0,
@@ -1162,31 +1136,11 @@ const s = stylex.create({
 		fontFamily: geometry.fontMono,
 		fontSize: text.meta,
 	},
-	stack: {
-		display: "flex",
-		flexDirection: "column",
-		gap: space.s4,
-		minWidth: 0,
-	},
 	identity: {
 		display: "flex",
 		alignItems: "center",
 		gap: space.s3,
 		minWidth: 0,
-	},
-	textButton: {
-		padding: 0,
-		borderWidth: 0,
-		backgroundColor: "transparent",
-		color: colors.action,
-		fontFamily: "inherit",
-		fontWeight: 500,
-		cursor: "pointer",
-		textDecoration: {
-			default: "none",
-			":hover": "underline",
-			":focus-visible": "underline",
-		},
 	},
 	paragraph: { margin: 0, overflowWrap: "anywhere" },
 	muted: {
@@ -1210,10 +1164,6 @@ const s = stylex.create({
 		alignItems: "baseline",
 		columnGap: space.s3,
 		rowGap: space.s1,
-	},
-	switchMethod: {
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
 	},
 	actions: {
 		display: "flex",

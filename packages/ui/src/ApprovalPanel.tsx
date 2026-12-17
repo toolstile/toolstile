@@ -2,7 +2,6 @@ import {
 	ArrowLeftIcon,
 	CaretRightIcon,
 	CheckIcon,
-	MagnifyingGlassIcon,
 	UserCheckIcon,
 	WarningIcon,
 	XIcon,
@@ -24,12 +23,13 @@ import { controls } from "./Control.styles";
 import { formatExpiry, formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { Pagination } from "./Primitives";
+import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
+import { SearchField } from "./SearchField";
 import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { useToastFeedback } from "./Toast";
 import {
 	colors,
-	elevation,
 	geometry,
 	size,
 	space,
@@ -215,17 +215,28 @@ export function ApprovalPanel({
 		);
 	const marks = new Map(connections.map((c) => [c.id, c]));
 	return (
-		<div {...stylex.props(styles.layout, !!selected && styles.layoutReviewing)}>
+		<div
+			{...stylex.props(
+				reviewPane.layout,
+				!!selected && reviewPane.layoutReviewing,
+			)}
+		>
 			<div
 				{...stylex.props(
 					styles.listColumn,
 					!!selected && styles.listWhileReviewing,
 				)}
 			>
-				<section aria-label="Approval requests" {...stylex.props(styles.panel)}>
+				<section
+					aria-label="Approval requests"
+					{...stylex.props(reviewPane.panel, styles.panelContainer)}
+				>
 					<div {...stylex.props(styles.toolbar)}>
 						{/* A segmented filter: every status is a slice of the same request list. */}
-						<nav aria-label="Approval status" {...stylex.props(styles.filters)}>
+						<nav
+							aria-label="Approval status"
+							{...stylex.props(reviewPane.filters)}
+						>
 							{tabs.map((item) => {
 								const isCurrent = item.id === status;
 								return (
@@ -234,8 +245,8 @@ export function ApprovalPanel({
 										type="button"
 										aria-current={isCurrent ? "page" : undefined}
 										{...stylex.props(
-											styles.segment,
-											isCurrent && styles.segmentSelected,
+											reviewPane.segment,
+											isCurrent && reviewPane.segmentSelected,
 										)}
 										onClick={() =>
 											onViewChange({
@@ -248,8 +259,8 @@ export function ApprovalPanel({
 										{item.count ? (
 											<span
 												{...stylex.props(
-													styles.segmentCount,
-													isCurrent && styles.segmentCountSelected,
+													reviewPane.segmentCount,
+													isCurrent && reviewPane.segmentCountSelected,
 												)}
 											>
 												{item.count.toLocaleString()}
@@ -259,37 +270,29 @@ export function ApprovalPanel({
 								);
 							})}
 						</nav>
-						<label {...stylex.props(styles.search)}>
-							<span {...stylex.props(layout.visuallyHidden)}>
-								Search by tool, agent or MCP connection
-							</span>
-							<MagnifyingGlassIcon
-								size={16}
-								aria-hidden="true"
-								{...stylex.props(styles.searchIcon)}
-							/>
-							<input
-								type="search"
-								value={query}
-								maxLength={100}
-								placeholder="Search tool, agent or MCP"
-								{...stylex.props(controls.input, styles.searchInput)}
-								onChange={(event) =>
-									onViewChange(
-										{
-											status: view.status,
-											query: event.target.value || undefined,
-											approvalId: view.approvalId,
-										},
-										true,
-									)
-								}
-							/>
-						</label>
+						<SearchField
+							label="Search by tool, agent or MCP connection"
+							iconSize={16}
+							containerStyle={styles.search}
+							value={query}
+							maxLength={100}
+							placeholder="Search tool, agent or MCP"
+							inputStyle={styles.searchInput}
+							onChange={(event) =>
+								onViewChange(
+									{
+										status: view.status,
+										query: event.target.value || undefined,
+										approvalId: view.approvalId,
+									},
+									true,
+								)
+							}
+						/>
 					</div>
 					{current?.error ? (
-						<div role="alert" {...stylex.props(styles.listMessage)}>
-							<p {...stylex.props(styles.errorText)}>{current.error}</p>
+						<div role="alert" {...stylex.props(reviewPane.message)}>
+							<p {...stylex.props(reviewPane.errorText)}>{current.error}</p>
 							<button
 								type="button"
 								{...stylex.props(controls.button)}
@@ -299,11 +302,11 @@ export function ApprovalPanel({
 							</button>
 						</div>
 					) : !current ? (
-						<p role="status" {...stylex.props(styles.listMessage, layout.meta)}>
+						<p role="status" {...stylex.props(reviewPane.message, layout.meta)}>
 							Loading approval requests…
 						</p>
 					) : requests.length ? (
-						<ul {...stylex.props(styles.list)}>
+						<ul {...stylex.props(reviewPane.list)}>
 							{requests.map((request) => {
 								const isSelected = request.id === selected;
 								const state = expired(request)
@@ -314,14 +317,14 @@ export function ApprovalPanel({
 								const showState =
 									status !== "pending" || state !== statuses.pending;
 								return (
-									<li key={request.id} {...stylex.props(styles.item)}>
+									<li key={request.id} {...stylex.props(reviewPane.item)}>
 										{renderLink({
 											view: { ...listView, approvalId: request.id },
 											"aria-current": isSelected ? "page" : undefined,
 											className:
 												stylex.props(
-													styles.row,
-													isSelected && styles.rowSelected,
+													reviewPane.row,
+													isSelected && reviewPane.rowSelected,
 												).className ?? "",
 											children: (
 												<>
@@ -418,7 +421,7 @@ export function ApprovalPanel({
 							})}
 						</ul>
 					) : (
-						<p {...stylex.props(styles.listMessage, styles.emptyMessage)}>
+						<p {...stylex.props(reviewPane.message, styles.emptyMessage)}>
 							<UserCheckIcon
 								size={20}
 								aria-hidden="true"
@@ -459,13 +462,13 @@ export function ApprovalPanel({
 								controls.button,
 								controls.small,
 								controls.quiet,
-								styles.back,
+								reviewPane.back,
 							).className ?? "",
 						"aria-label": "Close review and show all requests",
 						children: (
 							<>
 								<ArrowLeftIcon aria-hidden="true" />
-								<span {...stylex.props(styles.backLabel)}>Requests</span>
+								<span {...stylex.props(reviewPane.backLabel)}>Requests</span>
 							</>
 						),
 					})}
@@ -565,16 +568,16 @@ function ApprovalReview({
 			aria-labelledby={`approval-${id}-title`}
 			{...privateAttributes}
 			className={privateClass(
-				stylex.props(styles.panel, styles.review).className,
+				stylex.props(reviewPane.panel, reviewPane.review).className,
 			)}
 		>
-			<header {...stylex.props(styles.reviewHeader)}>
+			<header {...stylex.props(reviewPane.reviewHeader)}>
 				{back}
 				<h2
 					ref={headingRef}
 					tabIndex={-1}
 					id={`approval-${id}-title`}
-					{...stylex.props(styles.reviewTitle)}
+					{...stylex.props(reviewPane.reviewTitle)}
 				>
 					{request ? (
 						<code {...stylex.props(styles.reviewTool)}>{request.tool}</code>
@@ -585,18 +588,18 @@ function ApprovalReview({
 				{state ? <StatusBadge status={state.label} tone={state.tone} /> : null}
 			</header>
 			{!request && detail?.error ? (
-				<div role="alert" {...stylex.props(styles.reviewBody)}>
-					<p {...stylex.props(styles.errorText)}>
+				<div role="alert" {...stylex.props(reviewPane.reviewBody)}>
+					<p {...stylex.props(reviewPane.errorText)}>
 						This request is unavailable or you no longer have access.{" "}
 						{detail.error}
 					</p>
 				</div>
 			) : !request ? (
-				<p role="status" {...stylex.props(styles.reviewBody, layout.meta)}>
+				<p role="status" {...stylex.props(reviewPane.reviewBody, layout.meta)}>
 					Loading request…
 				</p>
 			) : (
-				<div {...stylex.props(styles.reviewBody)}>
+				<div {...stylex.props(reviewPane.reviewBody)}>
 					<p {...stylex.props(layout.muted)}>{state?.detail}</p>
 					<dl {...stylex.props(styles.facts)}>
 						{context(request).requesterLabel ? (
@@ -630,7 +633,7 @@ function ApprovalReview({
 						) : null}
 					</dl>
 					<div {...stylex.props(styles.parameters)}>
-						<h3 {...stylex.props(styles.subheading)}>Parameters</h3>
+						<h3 {...stylex.props(reviewPane.subheading)}>Parameters</h3>
 						{parameterDisplay.hasHiddenCharacters ? (
 							<p
 								id={`approval-${id}-unicode-warning`}
@@ -667,7 +670,11 @@ function ApprovalReview({
 								value={parameterDisplay.text}
 								{...privateAttributes}
 								className={privateClass(
-									stylex.props(controls.textarea, styles.code).className,
+									stylex.props(
+										controls.textarea,
+										reviewPane.code,
+										styles.codeResize,
+									).className,
 								)}
 							/>
 						) : (
@@ -679,7 +686,7 @@ function ApprovalReview({
 						)}
 					</div>
 					{failure ? (
-						<p role="alert" {...stylex.props(styles.errorText)}>
+						<p role="alert" {...stylex.props(reviewPane.errorText)}>
 							{failure}
 						</p>
 					) : null}
@@ -747,36 +754,13 @@ function Time({ value }: { value: string }) {
 }
 
 const mobile = "@media (max-width: 760px)";
-const wide = "@media (min-width: 1100px)";
 // The list panel narrows beside the review, so its filter row follows the panel's width.
 const narrowList = "@container (max-width: 599px)";
 
 const styles = stylex.create({
-	layout: {
-		display: "grid",
-		gridTemplateColumns: "minmax(0, 1fr)",
-		gap: space.s4,
-		alignItems: "start",
-		fontFamily: geometry.fontSans,
-	},
-	// List beside the review on wide screens; on phones the review replaces the list.
-	layoutReviewing: {
-		gridTemplateColumns: {
-			default: "minmax(0, 1fr)",
-			[wide]: "minmax(0, 2fr) minmax(0, 3fr)",
-		},
-	},
 	listColumn: { display: "grid", gap: space.s2, minWidth: 0 },
 	listWhileReviewing: { display: { default: "grid", [mobile]: "none" } },
-	panel: {
-		minWidth: 0,
-		containerType: "inline-size",
-		backgroundColor: colors.surface,
-		color: colors.text,
-		borderRadius: geometry.cornerCard,
-		padding: space.s1,
-		boxShadow: elevation.low,
-	},
+	panelContainer: { containerType: "inline-size" },
 	toolbar: {
 		display: "flex",
 		alignItems: "center",
@@ -787,61 +771,7 @@ const styles = stylex.create({
 		paddingBlock: space.s2,
 		paddingInline: { default: space.s3, [mobile]: space.s2 },
 	},
-	// The compact segmented control Activity uses for its outcome filter.
-	filters: {
-		display: "flex",
-		gap: 2,
-		padding: 2,
-		width: "fit-content",
-		maxWidth: "100%",
-		overflowX: "auto",
-		borderRadius: geometry.cornerRound,
-		backgroundColor: colors.insetTint,
-		scrollbarWidth: "none",
-	},
-	segment: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: 6,
-		flexShrink: 0,
-		minHeight: { default: 28, "@media (pointer: coarse)": 44 },
-		paddingInline: 10,
-		borderWidth: 0,
-		borderRadius: geometry.cornerRound,
-		backgroundColor: "transparent",
-		color: {
-			default: colors.muted,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		fontFamily: geometry.fontSans,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-		fontWeight: 500,
-		whiteSpace: "nowrap",
-		cursor: "pointer",
-		outline: "none",
-	},
-	segmentSelected: {
-		backgroundColor: colors.surface,
-		color: {
-			default: colors.text,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		boxShadow: elevation.low,
-	},
-	segmentCount: {
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 400,
-		fontVariantNumeric: "tabular-nums",
-		opacity: 0.8,
-	},
-	segmentCountSelected: { opacity: 1 },
 	search: {
-		position: "relative",
 		display: "block",
 		flex: { default: "0 1 260px", [narrowList]: "1 1 100%" },
 		order: { default: 0, [narrowList]: -1 },
@@ -849,52 +779,12 @@ const styles = stylex.create({
 		alignSelf: "center",
 		marginBlock: 0,
 	},
-	searchIcon: {
-		position: "absolute",
-		insetInlineStart: 12,
-		top: "50%",
-		transform: "translateY(-50%)",
-		color: colors.muted,
-		pointerEvents: "none",
-	},
 	searchInput: {
 		paddingInlineStart: space.s8,
 		boxSizing: "border-box",
 		height: size.control,
 		minHeight: size.control,
 		paddingBlock: 0,
-	},
-	// Rows are separated by spacing alone, inset from the panel edge, like the other record lists.
-	list: { listStyle: "none", margin: 0, padding: 0 },
-	item: {
-		borderRadius: geometry.cornerInset,
-		overflow: "hidden",
-	},
-	row: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s3,
-		minHeight: 56,
-		boxSizing: "border-box",
-		padding: {
-			default: `8px ${space.s3}`,
-			[mobile]: `8px ${space.s2}`,
-		},
-		color: colors.text,
-		textDecoration: "none",
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.hoverOverlay,
-			":focus-visible": colors.hoverOverlay,
-		},
-		outlineOffset: -2,
-	},
-	rowSelected: {
-		backgroundColor: {
-			default: colors.actionTint,
-			":hover": colors.actionTint,
-			":focus-visible": colors.actionTint,
-		},
 	},
 	rowMain: { display: "grid", gap: space.s0_5, flex: 1, minWidth: 0 },
 	rowTool: {
@@ -964,53 +854,11 @@ const styles = stylex.create({
 		fontVariantNumeric: "tabular-nums",
 		whiteSpace: "nowrap",
 	},
-	listMessage: {
-		display: "flex",
-		flexWrap: "wrap",
-		alignItems: "center",
-		gap: space.s3,
-		margin: 0,
-		padding: { default: space.s4, [mobile]: space.s3 },
-	},
 	pagination: {
 		paddingInline: { default: space.s4, [mobile]: space.s3 },
 		paddingBottom: space.s2,
 	},
-	review: {
-		position: { default: "static", [wide]: "sticky" },
-		top: "var(--page-padding)",
-	},
-	reviewHeader: {
-		display: "flex",
-		alignItems: "center",
-		flexWrap: "wrap",
-		gap: `${space.s1} ${space.s2}`,
-		padding: {
-			default: `6px ${space.s3} 6px 6px`,
-			[mobile]: `6px ${space.s2} 6px ${space.s1}`,
-		},
-		borderBottomWidth: 1,
-		borderBottomStyle: "solid",
-		borderBottomColor: colors.line,
-	},
-	back: { textDecoration: "none" },
-	backLabel: { display: { default: "none", [mobile]: "inline" } },
-	reviewTitle: {
-		flex: "1 1 0",
-		minWidth: 0,
-		margin: 0,
-		fontSize: text.sectionTitle,
-		lineHeight: text.sectionTitleLeading,
-		fontWeight: 500,
-		overflowWrap: "anywhere",
-	},
 	reviewTool: { fontFamily: geometry.fontMono },
-	reviewBody: {
-		display: "grid",
-		gap: space.s3,
-		padding: space.s3,
-		minWidth: 0,
-	},
 	facts: {
 		display: "grid",
 		gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 180px), 1fr))",
@@ -1050,29 +898,7 @@ const styles = stylex.create({
 		marginTop: 1,
 		color: colors.warning,
 	},
-	subheading: {
-		margin: 0,
-		fontSize: text.body,
-		lineHeight: typeScale.leading13,
-		fontWeight: 500,
-	},
-	code: {
-		boxSizing: "border-box",
-		width: "100%",
-		margin: 0,
-		minWidth: 0,
-		maxHeight: "min(420px, 50dvh)",
-		resize: "vertical",
-		overflow: "auto",
-		padding: space.s3,
-		borderRadius: geometry.corner,
-		backgroundColor: colors.insetTint,
-		fontFamily: geometry.fontMono,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		whiteSpace: "pre-wrap",
-		overflowWrap: "anywhere",
-	},
+	codeResize: { resize: "vertical" },
 	// Separated by the body's 12px gap; no rule above the actions.
 	decision: {
 		display: "flex",
@@ -1084,11 +910,4 @@ const styles = stylex.create({
 	},
 	decisionNote: { flex: "1 1 220px" },
 	inlineIcon: { flexShrink: 0, verticalAlign: "-3px", marginInlineEnd: 6 },
-	errorText: {
-		margin: 0,
-		color: colors.bad,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-		overflowWrap: "anywhere",
-	},
 });

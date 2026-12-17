@@ -20,6 +20,7 @@ import {
 	detectAgentClient,
 } from "./agent-clients";
 import { controls } from "./Control.styles";
+import { useVisibilityPoll } from "./hooks";
 import { layout } from "./Layout.styles";
 import { ModalFrame } from "./ModalFrame";
 import { SidebarCompact } from "./SidebarMode";
@@ -351,126 +352,54 @@ export function SetupGuide({
 	// Step 2 also offers to connect another agent while one is selected, so it keeps reloading
 	// until the step ends; only an agent that is new to step 2 moves it on.
 	const waitingForAgent = state.status === "active" && position === 1;
-	const reloadSnapshot = useRef(reload);
-	reloadSnapshot.current = reload;
-	const setupApi = useRef(api);
-	setupApi.current = api;
-	const shownAgents = useRef(agents);
-	shownAgents.current = agents;
 	/** Set while the guide saves or checks; polling waits so it cannot race the save. */
 	const saving = useRef(false);
 	/** Counts the guide's saves, so a poll can tell that one started after it did. */
 	const saveCount = useRef(0);
-	useEffect(() => {
-		if (!waitingForAgent) return;
-		// One request at a time; the interval runs only while the page is visible. Returning to
-		// the page reloads the dashboard; the interval asks only for agent ids and reloads when
-		// an agent the guide has not shown appears.
-		let inFlight = false;
-		let timer: ReturnType<typeof setInterval> | undefined;
-		const refresh = (full: boolean) => {
-			const current = reloadSnapshot.current;
-			if (
-				inFlight ||
-				saving.current ||
-				!current ||
-				document.visibilityState === "hidden"
-			)
-				return;
-			inFlight = true;
-			(full
-				? current()
-				: setupApi.current.setupAgents().then(({ agentIds }) => {
-						const shown = new Set(shownAgents.current.map(({ id }) => id));
-						if (!saving.current && agentIds.some((id) => !shown.has(id)))
-							return current();
-					})
-			)
-				.catch(() => undefined)
-				.finally(() => {
-					inFlight = false;
-				});
-		};
-		const poll = () => refresh(false);
-		const returned = () => refresh(true);
-		const schedule = () => {
-			clearInterval(timer);
-			timer =
-				document.visibilityState === "hidden"
-					? undefined
-					: setInterval(poll, 5000);
-		};
-		const visibility = () => {
-			schedule();
-			returned();
-		};
-		schedule();
-		window.addEventListener("focus", returned);
-		document.addEventListener("visibilitychange", visibility);
-		return () => {
-			clearInterval(timer);
-			window.removeEventListener("focus", returned);
-			document.removeEventListener("visibilitychange", visibility);
-		};
-	}, [waitingForAgent]);
+	useVisibilityPoll(
+		async () => {
+			if (saving.current || !reload) return;
+			const { agentIds } = await api.setupAgents();
+			const shown = new Set(agents.map(({ id }) => id));
+			if (!saving.current && agentIds.some((id) => !shown.has(id)))
+				await reload();
+		},
+		5000,
+		waitingForAgent,
+		{
+			onFocus: true,
+			onReturn: () => (saving.current ? undefined : reload?.()),
+		},
+	);
 	const waitingForCall =
 		state.status === "active" && position === callPosition && !state.firstCall;
-	const reportState = useRef(onState);
-	reportState.current = onState;
+	const waitingForCallGen = useRef(0);
 	useEffect(() => {
 		if (!waitingForCall) return;
-		// One request at a time, only while the page is visible, and never while the guide saves.
-		// The interval and returning to the page ask only whether the first call exists; once it
-		// does, the guide reads its full progress and the host reloads the dashboard, so the rest
-		// of the page shows the call too. The poll never saves setup progress.
-		let inFlight = false;
-		// Set on cleanup (Skip, a step change, another workspace): a response that arrives
-		// afterwards is dropped.
-		let stopped = false;
-		let timer: ReturnType<typeof setInterval> | undefined;
-		const check = () => {
-			if (inFlight || saving.current || document.visibilityState === "hidden")
-				return;
-			inFlight = true;
-			const saves = saveCount.current;
-			const stale = () => stopped || saves !== saveCount.current;
-			setupApi.current
-				.setupFirstCall()
-				.then(async ({ firstCall }) => {
-					if (!firstCall || stale()) return;
-					// Progress first: it counts as the guide's own update, so a dashboard reload that
-					// started earlier cannot bring back progress without the call.
-					const progress = await setupApi.current.setupStatus();
-					if (stale()) return;
-					reportState.current(progress);
-					await reloadSnapshot.current?.();
-				})
-				.catch(() => undefined)
-				.finally(() => {
-					inFlight = false;
-				});
-		};
-		const schedule = () => {
-			clearInterval(timer);
-			timer =
-				document.visibilityState === "hidden"
-					? undefined
-					: setInterval(check, firstCallPollMs);
-		};
-		const visibility = () => {
-			schedule();
-			check();
-		};
-		schedule();
-		window.addEventListener("focus", check);
-		document.addEventListener("visibilitychange", visibility);
 		return () => {
-			stopped = true;
-			clearInterval(timer);
-			window.removeEventListener("focus", check);
-			document.removeEventListener("visibilitychange", visibility);
+			waitingForCallGen.current += 1;
 		};
 	}, [waitingForCall]);
+	useVisibilityPoll(
+		async () => {
+			if (saving.current) return;
+			const gen = waitingForCallGen.current;
+			const saves = saveCount.current;
+			const stale = () =>
+				gen !== waitingForCallGen.current || saves !== saveCount.current;
+			const { firstCall } = await api.setupFirstCall();
+			if (!firstCall || stale()) return;
+			// Progress first: it counts as the guide's own update, so a dashboard reload that
+			// started earlier cannot bring back progress without the call.
+			const progress = await api.setupStatus();
+			if (stale()) return;
+			onState(progress);
+			await reload?.();
+		},
+		firstCallPollMs,
+		waitingForCall,
+		{ onFocus: true },
+	);
 	// Celebrate only a verification or first call that happens while the guide is open, not one
 	// restored on load.
 	const verifiedOnMount = useRef(verified);
@@ -1362,10 +1291,14 @@ export function SetupGuide({
 						<ListChecksIcon size={16} aria-hidden="true" />
 					)}
 					{complete ? (
-						<span {...stylex.props(rail && s.pillWordRail)}>Finish setup</span>
+						<span {...stylex.props(rail && layout.visuallyHidden)}>
+							Finish setup
+						</span>
 					) : (
 						<>
-							<span {...stylex.props(s.pillWord, rail && s.pillWordRail)}>
+							<span
+								{...stylex.props(s.pillWord, rail && layout.visuallyHidden)}
+							>
 								Setup{" "}
 							</span>
 							{rail
@@ -1443,11 +1376,11 @@ const reducedMotion = "@media (prefers-reduced-motion: reduce)";
 const mobile = "@media (max-width: 760px)";
 const coarse = "@media (pointer: coarse)";
 const narrow = "@media (max-width: 400px)";
+const spin = stylex.keyframes({ to: { transform: "rotate(360deg)" } });
 const drawStroke = stylex.keyframes({
 	from: { strokeDashoffset: "1" },
 	to: { strokeDashoffset: "0" },
 });
-const spin = stylex.keyframes({ to: { transform: "rotate(360deg)" } });
 const s = stylex.create({
 	card: {
 		backgroundColor: colors.surface,
@@ -1679,13 +1612,6 @@ const s = stylex.create({
 		borderRadius: geometry.corner,
 		fontSize: 11,
 		fontVariantNumeric: "tabular-nums",
-	},
-	pillWordRail: {
-		position: "absolute",
-		width: 1,
-		height: 1,
-		overflow: "hidden",
-		clipPath: "inset(50%)",
 	},
 	// Narrow phones keep the icon and count; the word stays for assistive technology.
 	pillWord: {

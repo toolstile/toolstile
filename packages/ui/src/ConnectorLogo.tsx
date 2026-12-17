@@ -1,6 +1,7 @@
 import { PlugsConnectedIcon } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
 import { type SyntheticEvent, useState } from "react";
+import { layout } from "./Layout.styles";
 import { colors } from "./tokens.stylex";
 
 /**
@@ -30,7 +31,9 @@ export function darkMonochrome(image: HTMLImageElement) {
 			else if (min > 200) light++;
 		}
 		// Black-on-transparent, or black artwork on a white field.
-		return visible > 0 && dark / visible > 0.25 && (dark + light) / visible > 0.9;
+		return (
+			visible > 0 && dark / visible > 0.25 && (dark + light) / visible > 0.9
+		);
 	} catch {
 		return false;
 	}
@@ -80,7 +83,7 @@ export function ConnectorLogo({
 					decoding="async"
 					loading={eager ? "eager" : "lazy"}
 					onLoad={onLoad}
-					{...stylex.props(s.image, mono && s.mono)}
+					{...stylex.props(s.image, mono && layout.monochromeInvert)}
 				/>
 			) : (
 				<PlugsConnectedIcon size={imageSize} />
@@ -115,7 +118,5 @@ const s = stylex.create({
 		borderRadius: value >= 28 ? 8 : 4,
 	}),
 	image: { objectFit: "contain", maxWidth: "100%", maxHeight: "100%" },
-	// --theme-dark is 0 or 1, so the inversion applies only in dark mode.
-	mono: { filter: "invert(calc(var(--theme-dark) * 0.92))" },
 	fallback: { color: colors.muted },
 });

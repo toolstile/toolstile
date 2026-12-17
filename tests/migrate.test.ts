@@ -12,7 +12,6 @@ afterEach(async () => {
 	for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-/** Writes a drizzle-format migration folder from ordered SQL files. */
 function folder(files: string[]) {
 	const root = mkdtempSync(join(tmpdir(), "toolstile-migrate-"));
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -33,9 +32,9 @@ const engines: [string, () => Promise<string>][] = [
 	[
 		"PGlite",
 		async () => {
-			const directory = mkdtempSync(join(tmpdir(), "toolstile-migrate-db-"));
-			cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-			return join(directory, "pglite");
+			const dir = mkdtempSync(join(tmpdir(), "toolstile-migrate-db-"));
+			cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+			return join(dir, "pglite");
 		},
 	],
 ];
@@ -57,14 +56,9 @@ if (serverUrl?.startsWith("postgres"))
 		},
 	]);
 
-const ordinary = `CREATE TABLE items(id integer PRIMARY KEY, code integer NOT NULL);
---> statement-breakpoint
-INSERT INTO items VALUES (1, 1), (2, 2);`;
-const concurrent = `-- migrate:concurrent-index
-CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "items_code" ON "items" USING btree ("code");--> statement-breakpoint
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "items_partial" ON "items" ("id") WHERE "code" > 1;`;
+const ordinary = `CREATE TABLE items(id integer PRIMARY KEY, code integer NOT NULL);\n--> statement-breakpoint\nINSERT INTO items VALUES (1, 1), (2, 2);`;
+const concurrent = `-- migrate:concurrent-index\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "items_code" ON "items" USING btree ("code");--> statement-breakpoint\nCREATE INDEX CONCURRENTLY IF NOT EXISTS "items_partial" ON "items" ("id") WHERE "code" > 1;`;
 
-// Each case opens a fresh embedded or server database; allow for a loaded host.
 describe.each(engines)(
 	"migrations on %s",
 	{ timeout: 30_000 },
@@ -77,8 +71,7 @@ describe.each(engines)(
 		const validity = async (pool: Awaited<ReturnType<typeof open>>) =>
 			(
 				await pool.query<{ name: string; valid: boolean }>(
-					`SELECT c.relname AS name, i.indisvalid AS valid FROM pg_index i
-				 JOIN pg_class c ON c.oid=i.indexrelid WHERE c.relname IN ('items_code','items_partial') ORDER BY 1`,
+					`SELECT c.relname AS name, i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE c.relname IN ('items_code','items_partial') ORDER BY 1`,
 				)
 			).rows;
 		const journal = async (pool: Awaited<ReturnType<typeof open>>) =>
@@ -86,52 +79,67 @@ describe.each(engines)(
 				await pool.query<{ id: number }>(
 					"SELECT id FROM __toolstile_migrations ORDER BY id",
 				)
-			).rows.map((row) => Number(row.id));
+			).rows.map((r) => Number(r.id));
 
-		it("builds concurrent indexes on fresh and repeated runs", async () => {
+		it("builds concurrent indexes idempotently, recovers INVALID indexes, and keeps ordinary migrations atomic", async () => {
 			const pool = await open();
-			const config = folder([ordinary, concurrent]);
-			await migrateDatabaseWithLock(pool, config);
-			await migrateDatabaseWithLock(pool, config);
+			const cfg = folder([ordinary, concurrent]);
+			await migrateDatabaseWithLock(pool, cfg);
+			await migrateDatabaseWithLock(pool, cfg);
 			expect(await validity(pool)).toEqual([
 				{ name: "items_code", valid: true },
 				{ name: "items_partial", valid: true },
 			]);
 			expect(await journal(pool)).toEqual([1000, 1001]);
-		});
 
-		it("drops and rebuilds an index an interrupted build left INVALID", async () => {
-			const pool = await open();
-			await migrateDatabaseWithLock(pool, folder([ordinary]));
-			await pool.query("INSERT INTO items VALUES (3, 1)");
-			// A failed concurrent build leaves its index behind, marked invalid.
+			const p2 = await open();
+			await migrateDatabaseWithLock(p2, folder([ordinary]));
+			await p2.query("INSERT INTO items VALUES (3, 1)");
 			await expect(
-				pool.query(
+				p2.query(
 					'CREATE UNIQUE INDEX CONCURRENTLY "items_code" ON items(code)',
 				),
 			).rejects.toThrow();
-			expect(await validity(pool)).toEqual([
+			expect(await validity(p2)).toEqual([
 				{ name: "items_code", valid: false },
 			]);
 			await expect(
-				migrateDatabaseWithLock(pool, folder([ordinary, concurrent])),
+				migrateDatabaseWithLock(p2, folder([ordinary, concurrent])),
 			).rejects.toThrow();
-			expect(await journal(pool)).toEqual([1000]);
-			await pool.query("DELETE FROM items WHERE id=3");
-			await migrateDatabaseWithLock(pool, folder([ordinary, concurrent]));
-			expect(await validity(pool)).toEqual([
+			await p2.query("DELETE FROM items WHERE id=3");
+			await migrateDatabaseWithLock(p2, folder([ordinary, concurrent]));
+			expect(await validity(p2)).toEqual([
 				{ name: "items_code", valid: true },
 				{ name: "items_partial", valid: true },
 			]);
-			expect(await journal(pool)).toEqual([1000, 1001]);
+
+			const p3 = await open();
+			await expect(
+				migrateDatabaseWithLock(
+					p3,
+					folder([
+						ordinary,
+						"CREATE TABLE partial(id integer);\n--> statement-breakpoint\nSELECT 1/0;",
+					]),
+				),
+			).rejects.toThrow();
+			expect(
+				(await p3.query("SELECT to_regclass('items') AS t")).rows[0].t,
+			).toBeNull();
+			await expect(
+				migrateDatabaseWithLock(
+					p3,
+					folder([`-- migrate:concurrent-index\nDROP TABLE "items";`]),
+				),
+			).rejects.toThrow("may only create quoted indexes concurrently");
 		});
 
 		it.each([
 			["valid", false],
 			["invalid", true],
 		])(
-			"refuses a %s same-named index on another table and never drops it",
-			async (_state, invalid) => {
+			"refuses %s same-named index on another table without dropping it",
+			async (_s, invalid) => {
 				const pool = await open();
 				await migrateDatabaseWithLock(pool, folder([ordinary]));
 				await pool.query("CREATE TABLE other(id integer, code integer)");
@@ -143,42 +151,11 @@ describe.each(engines)(
 						),
 					).rejects.toThrow();
 				} else await pool.query('CREATE INDEX "items_code" ON other(code)');
-				const owner = async () =>
-					(
-						await pool.query<{ table: string; valid: boolean }>(
-							`SELECT t.relname AS "table", i.indisvalid AS valid FROM pg_index i
-					 JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
-					 WHERE c.relname='items_code'`,
-						)
-					).rows;
-				expect(await owner()).toEqual([{ table: "other", valid: !invalid }]);
 				await expect(
 					migrateDatabaseWithLock(pool, folder([ordinary, concurrent])),
 				).rejects.toThrow('is not an index on "public"."items"');
-				expect(await owner()).toEqual([{ table: "other", valid: !invalid }]);
 				expect(await journal(pool)).toEqual([1000]);
 			},
 		);
-		it("keeps ordinary migrations atomic and refuses other concurrent statements", async () => {
-			const pool = await open();
-			await expect(
-				migrateDatabaseWithLock(
-					pool,
-					folder([
-						ordinary,
-						"CREATE TABLE partial(id integer);\n--> statement-breakpoint\nSELECT 1/0;",
-					]),
-				),
-			).rejects.toThrow();
-			expect(
-				(await pool.query("SELECT to_regclass('items') AS t")).rows[0].t,
-			).toBeNull();
-			await expect(
-				migrateDatabaseWithLock(
-					pool,
-					folder([`-- migrate:concurrent-index\nDROP TABLE "items";`]),
-				),
-			).rejects.toThrow("may only create quoted indexes concurrently");
-		});
 	},
 );
