@@ -1,7 +1,7 @@
 import { Select } from "@base-ui/react/select";
 import { CaretUpDownIcon, CheckIcon } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import { popupClassName } from "./Popup.styles";
 import {
 	colors,
@@ -15,7 +15,12 @@ import {
 } from "./tokens.stylex";
 
 export type SelectFieldProps = {
-	items: { value: string; label: string; disabled?: boolean }[];
+	items: {
+		value: string;
+		label: string;
+		disabled?: boolean;
+		icon?: ReactNode;
+	}[];
 	value?: string | null;
 	defaultValue?: string | null;
 	onValueChange?: (value: string) => void;
@@ -68,6 +73,7 @@ export function SelectField({
 					tone === "filter" && styles.filter,
 				)}
 			>
+				{items.find((item) => item.value === value)?.icon}
 				<Select.Value
 					placeholder={
 						placeholder ??
@@ -88,7 +94,12 @@ export function SelectField({
 					collisionPadding={8}
 					{...stylex.props(styles.positioner)}
 				>
-					<Select.Popup className={popupClassName(styles.popup)}>
+					<Select.Popup
+						className={popupClassName(
+							styles.popup,
+							items.some((item) => item.icon) && styles.iconPopup,
+						)}
+					>
 						<Select.List {...stylex.props(styles.list)}>
 							{items.map((item) => (
 								<Select.Item
@@ -104,6 +115,7 @@ export function SelectField({
 										).className
 									}
 								>
+									{item.icon}
 									<Select.ItemText {...stylex.props(styles.itemText)}>
 										{item.label}
 									</Select.ItemText>
@@ -185,6 +197,7 @@ const styles = stylex.create({
 		transitionTimingFunction: motion.easeOut,
 	},
 	value: {
+		flex: 1,
 		minWidth: 0,
 		overflow: "hidden",
 		textOverflow: "ellipsis",
@@ -192,6 +205,7 @@ const styles = stylex.create({
 	},
 	icon: { display: "flex", alignItems: "center", flexShrink: 0 },
 	positioner: { zIndex: 10001, maxWidth: "calc(100vw - 16px)" },
+	iconPopup: { minWidth: "min(300px, var(--available-width))" },
 	popup: {
 		width: "var(--anchor-width)",
 		maxWidth: "var(--available-width)",
@@ -228,7 +242,7 @@ const styles = stylex.create({
 		userSelect: "none",
 		outline: "none",
 	},
-	itemText: { minWidth: 0, overflowWrap: "anywhere" },
+	itemText: { flex: 1, minWidth: 0, overflowWrap: "anywhere" },
 	highlighted: {
 		backgroundColor: colors.hoverOverlay,
 		boxShadow: elevation.itemRing,

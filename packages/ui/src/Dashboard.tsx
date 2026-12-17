@@ -61,6 +61,7 @@ import {
 	SidebarLinks,
 } from "./Navigation";
 import { Notice, PageHeader } from "./Primitives";
+import { accessDraftKey } from "./access-rules";
 import { leaveForSignIn } from "./provider-sign-in";
 import { useScopedState } from "./ScopedState";
 import { SelectField } from "./SelectField";
@@ -68,7 +69,6 @@ import {
 	authorizationRefused,
 	connectionStatus,
 	connectionUnreachable,
-	defaultAccessConnection,
 	readServerAddress,
 	sameServerAddress,
 	specificMessage,
@@ -98,7 +98,7 @@ const descriptions: Record<string, string> = {
 	connections:
 		"Connect MCP servers once, then choose which agents can use each",
 	devices: "Agents grouped by the device they run on",
-	access: "What each agent may use on each MCP connection",
+	access: "Choose what agents can use on MCP connections.",
 	activity: "Recent requests through the gateway",
 };
 
@@ -241,7 +241,7 @@ export function Dashboard({
 		section,
 		scopeKey,
 		section === "access"
-			? (accessView.server ?? defaultAccessConnection(data.connections)?.id)
+			? accessDraftKey(accessView, data.connections)
 			: undefined,
 		data.user.email,
 		Boolean(pending),

@@ -23,6 +23,10 @@ export const capability = z.enum(["tools", "resources", "prompts"]);
 export const accessSearch = z.object({
 	server: z.string().min(1).max(200).optional().catch(undefined),
 	capability: capability.optional().catch(undefined),
+	toolStatus: z
+		.enum(["allowed", "approval", "blocked", "off"])
+		.optional()
+		.catch(undefined),
 	query: z.string().max(100).optional().catch(undefined),
 	/** The agent (or `everyone`) whose access is open. */
 	agent: z.string().min(1).max(200).optional().catch(undefined),

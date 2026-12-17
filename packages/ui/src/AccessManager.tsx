@@ -5,7 +5,6 @@ import {
 	CaretRightIcon,
 	CheckIcon,
 	CheckSquareIcon,
-	DesktopTowerIcon,
 	HandIcon,
 	ListChecksIcon,
 	MagnifyingGlassIcon,
@@ -46,6 +45,7 @@ import {
 import { createPortal } from "react-dom";
 import { AgentMark } from "./AgentMark";
 import {
+	accessDraftKey,
 	accessSummary,
 	type Capability,
 	type CapabilityRow,
@@ -60,6 +60,7 @@ import {
 	toggleCell,
 	toggleCells,
 } from "./access-rules";
+import { SelectField } from "./SelectField";
 import { Checkbox } from "./Checkbox";
 import { ConnectionMark } from "./ConnectionMark";
 import { controls } from "./Control.styles";
@@ -347,16 +348,29 @@ type FirstGrantState = {
 };
 
 /** Agents that can still connect, grouped under their device. */
-function agentGroups(data: Snapshot) {
-	return data.devices
-		.filter((device) => !device.revoked)
-		.map((device) => ({
-			device,
-			agents: data.agents.filter(
-				(agent) => agent.deviceId === device.id && !agent.revoked,
-			),
-		}))
-		.filter((group) => group.agents.length);
+export function agentGroups(data: Snapshot) {
+	const devices = new Map(data.devices.map((device) => [device.id, device]));
+	const groups = new Map<string, { device: Device; agents: Agent[] }>();
+	for (const device of data.devices) {
+		if (!device.revoked) groups.set(device.id, { device, agents: [] });
+	}
+	for (const agent of data.agents) {
+		if (
+			agent.revoked ||
+			(agent.expiresAt && !(Date.parse(agent.expiresAt) > Date.now()))
+		)
+			continue;
+		const id = agent.deviceId;
+		if (devices.get(id)?.revoked) continue;
+		// Agent visibility can exceed the available device metadata.
+		if (!groups.has(id))
+			groups.set(id, {
+				device: { id, label: "Other device", revoked: false },
+				agents: [],
+			});
+		groups.get(id)?.agents.push(agent);
+	}
+	return [...groups.values()].filter((group) => group.agents.length);
 }
 
 /**
@@ -374,7 +388,6 @@ export function AccessManager({
 	busy,
 	save,
 	reload,
-	renderLink,
 	onDirtyChange,
 	onSignIn,
 	onConnectAgent,
@@ -402,36 +415,53 @@ export function AccessManager({
 	busy: boolean;
 	save(work: () => Promise<unknown>, success: string): Promise<boolean>;
 	reload(): Promise<void>;
-	renderLink(link: {
-		server: string;
-		search?: AccessSearch;
-		className: string;
-		children: ReactNode;
-		"aria-current"?: "page";
-	}): ReactNode;
 	onDirtyChange(dirty: boolean): void;
 	onSignIn(connectionId: string): void;
 	onConnectAgent(): void;
 }) {
 	// Callers render the empty states; there is always at least one server here.
-	const server =
-		data.connections.find((connection) => connection.id === view.server) ??
-		defaultAccessConnection(data.connections);
+	const requestedServer = data.connections.find(
+		(connection) => connection.id === view.server,
+	);
+	const server = requestedServer ?? defaultAccessConnection(data.connections);
 	const groups = agentGroups(data);
+	const agents = groups.flatMap(({ agents }) => agents);
+	const multi = view.server === "all" || view.agent === "all";
+	const hashAgent =
+		typeof window === "undefined"
+			? undefined
+			: window.location.hash.match(/^#access-agent-(.+)$/)?.[1];
+	const wanted = view.agent ?? hashAgent;
+	const selectedAgent =
+		agents.find((a) => a.id === wanted) ??
+		(multi && wanted ? undefined : agents[0]);
+	const agentId =
+		view.agent === "all"
+			? "all"
+			: everyone && !multi && (view.agent === "everyone" || !selectedAgent)
+				? "everyone"
+				: selectedAgent?.id;
+	const connectionId =
+		view.server === "all"
+			? "all"
+			: multi && view.server && !requestedServer
+				? undefined
+				: server.id;
+
 	// Load the selected server's catalog once; Refresh asks again. A member who may not check
 	// tools works from the saved names and whatever was already loaded in this browser.
 	const loaded = catalogs[server.id];
 	const canCheck = server.canCheckTools !== false;
 	useEffect(() => {
-		if (!loaded && canCheck) loadCatalog(server.id, false, true);
-	}, [server.id, loaded, canCheck, loadCatalog]);
+		if (!multi && !loaded && canCheck) loadCatalog(server.id, false, true);
+	}, [multi, server.id, loaded, canCheck, loadCatalog]);
 	// Starters are display suggestions; a failed load just offers none.
 	const [starters, setStarters] = useState<Record<string, ConnectorStarter[]>>(
 		{},
 	);
 	const startersLoaded = server.id in starters;
 	useEffect(() => {
-		if (!loadStarters || startersLoaded) return;
+		if (multi || !loadStarters || startersLoaded) return;
 		let current = true;
 		const id = server.id;
 		loadStarters({ connectorId: server.connectorId, url: server.url })
@@ -442,9 +472,15 @@ export function AccessManager({
 		return () => {
 			current = false;
 		};
-	}, [loadStarters, startersLoaded, server.id, server.connectorId, server.url]);
-	// The open connection reports unsaved edits here too, so its rail line does not keep
-	// stating the saved access while a different draft is on screen.
+	}, [
+		multi,
+		loadStarters,
+		startersLoaded,
+		server.id,
+		server.connectorId,
+		server.url,
+	]);
+	// Keep the connection summary current for screen readers during edits.
 	const [openDirty, setOpenDirty] = useState(false);
 	const reportDirty = useCallback(
 		(dirty: boolean) => {
@@ -462,75 +498,132 @@ export function AccessManager({
 			...(tools === undefined ? [] : [plural(tools, "tool")]),
 		].join(" · ");
 	}
+
+	const scope = (
+		<>
+			<div {...stylex.props(styles.picker)}>
+				<SelectField
+					aria-label="MCP connection"
+					tone="filter"
+					size="large"
+					disabled={busy}
+					value={connectionId ?? null}
+					placeholder="Select an MCP connection"
+					items={[
+						{
+							value: "all",
+							label: "All MCP connections",
+							disabled: agentId === "everyone" || !agents.length,
+						},
+						...data.connections.map((c) => ({
+							value: c.id,
+							label: c.label,
+							icon: (
+								<ConnectionMark
+									label={c.label}
+									url={c.url}
+									logoUrl={c.logoUrl}
+									size={22}
+								/>
+							),
+						})),
+					]}
+					onValueChange={(server) => onViewChange({ server, agent: agentId })}
+				/>
+			</div>
+			<div {...stylex.props(styles.picker)}>
+				<SelectField
+					aria-label="Agent and device"
+					tone="filter"
+					size="large"
+					disabled={busy}
+					value={agentId ?? null}
+					placeholder="Select an agent"
+					items={[
+						{
+							value: "all",
+							label: "All agents",
+							disabled: !agents.length,
+							icon: (
+								<UsersThreeIcon
+									size={20}
+									aria-hidden="true"
+									{...stylex.props(styles.groupIcon)}
+								/>
+							),
+						},
+						...(everyone
+							? [
+									{
+										value: "everyone",
+										label: "Everyone · current and future agents",
+										disabled: connectionId === "all",
+									},
+								]
+							: []),
+						...groups.flatMap(({ device, agents }) =>
+							agents.map((a) => ({
+								value: a.id,
+								label: a.label + " · " + device.label,
+								icon: <AgentMark label={a.label} size={20} />,
+							})),
+						),
+					]}
+					onValueChange={(agent) =>
+						onViewChange({ server: connectionId, agent })
+					}
+				/>
+			</div>
+		</>
+	);
 	return (
 		<div {...stylex.props(styles.layout)}>
-			<div {...stylex.props(styles.serverPane)}>
-				<p
-					aria-hidden="true"
-					{...stylex.props(styles.paneHeader, styles.serverPaneHeader)}
-				>
-					MCP connections
-				</p>
-				<nav aria-label="MCP connections" {...stylex.props(styles.serverList)}>
-					{data.connections.map((connection) => {
-						const selected = connection.id === server.id;
-						return (
-							<span key={connection.id}>
-								{renderLink({
-									server: connection.id,
-									search: { ...view, server: connection.id },
-									className:
-										stylex.props(
-											styles.serverItem,
-											selected && styles.serverSelected,
-										).className ?? "",
-									"aria-current": selected ? "page" : undefined,
-									children: (
-										<>
-											<ConnectionMark
-												label={connection.label}
-												url={connection.url}
-												logoUrl={connection.logoUrl}
-												size={24}
-											/>
-											<span {...stylex.props(styles.serverText)}>
-												<span {...stylex.props(styles.serverName)}>
-													{connection.label}
-												</span>
-												<span
-													title={summary(connection)}
-													{...stylex.props(styles.serverSummary)}
-												>
-													{summary(connection)}
-												</span>
-											</span>
-										</>
-									),
-								})}
-							</span>
-						);
-					})}
-				</nav>
-			</div>
-			<ServerAccess
-				key={server.id}
-				server={server}
-				data={data}
-				api={api}
-				everyone={everyone}
-				groups={groups}
-				view={view}
-				onViewChange={onViewChange}
-				catalog={catalogs[server.id]}
-				loadCatalog={loadCatalog}
-				busy={busy}
-				save={save}
-				reload={reload}
-				onDirtyChange={reportDirty}
-				onSignIn={onSignIn}
-				onConnectAgent={onConnectAgent}
-				starters={starters[server.id] ?? []}
-			/>
+			{multi ? (
+				<BulkAccess
+					key={accessDraftKey(view, data.connections)}
+					scope={scope}
+					data={data}
+					api={api}
+					view={view}
+					onViewChange={onViewChange}
+					catalogs={catalogs}
+					loadCatalog={loadCatalog}
+					busy={busy}
+					save={save}
+					reload={reload}
+					onDirtyChange={onDirtyChange}
+					agents={
+						agentId === "all" ? agents : agents.filter((a) => a.id === agentId)
+					}
+					connections={
+						connectionId === "all"
+							? data.connections
+							: data.connections.filter((c) => c.id === connectionId)
+					}
+				/>
+			) : (
+				<ServerAccess
+					key={server.id}
+					scope={scope}
+					summary={summary(server)}
+					server={server}
+					data={data}
+					api={api}
+					everyone={everyone}
+					groups={groups}
+					view={{ ...view, agent: agentId }}
+					onViewChange={onViewChange}
+					catalog={catalogs[server.id]}
+					loadCatalog={loadCatalog}
+					busy={busy}
+					save={save}
+					reload={reload}
+					onDirtyChange={reportDirty}
+					onSignIn={onSignIn}
+					onConnectAgent={onConnectAgent}
+					starters={starters[server.id] ?? []}
+				/>
+			)}
 		</div>
 	);
 }
@@ -548,7 +641,481 @@ function usePhone() {
 	return phone;
 }
 
+/**
+ * Allows or clears several rows. Tools keep their approval and block exceptions: allowing
+ * skips tools that require approval, and clearing blocks only what would still run.
+ */
+function setCapabilityRows(
+	kind: Capability,
+	rules: Rules,
+	rowNames: string[],
+	checked: boolean,
+	everyoneRules?: Rules,
+): Rules {
+	if (kind !== "tools")
+		return toggleCells(rules, kind, rowNames, checked, everyoneRules);
+	return rowNames.reduce((next, name) => {
+		const cell = toolCell(next, name, everyoneRules);
+		if (checked)
+			return cell.effect === "approval"
+				? next
+				: setToolMode(next, name, "allow", everyoneRules);
+		if (cell.effect === "blocked") return next;
+		return setToolMode(
+			next,
+			name,
+			toolDefault(next, name, everyoneRules).effect === "off"
+				? "default"
+				: "block",
+			everyoneRules,
+		);
+	}, rules);
+}
+/** Requires approval for each row that is not blocked. */
+const approveRows = (rules: Rules, rowNames: string[], everyoneRules?: Rules) =>
+	rowNames.reduce(
+		(next, name) =>
+			toolCell(next, name, everyoneRules).effect === "blocked"
+				? next
+				: setToolMode(next, name, "approval", everyoneRules),
+		rules,
+	);
+function useAccessDirty(
+	dirty: boolean,
+	onDirtyChange: (dirty: boolean) => void,
+) {
+	useEffect(() => {
+		onDirtyChange(dirty);
+		return () => onDirtyChange(false);
+	}, [dirty, onDirtyChange]);
+	// Reloading or closing the tab can only be confirmed by the browser itself.
+	useEffect(() => {
+		if (!dirty) return;
+		const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+		addEventListener("beforeunload", warn);
+		return () => removeEventListener("beforeunload", warn);
+	}, [dirty]);
+}
+
+type PendingGrant = {
+	agentId: string;
+	connectionId: string;
+	before: Rules;
+	rules: Rules;
+};
+type BulkProps = Pick<
+	Parameters<typeof AccessManager>[0],
+	| "api"
+	| "data"
+	| "catalogs"
+	| "loadCatalog"
+	| "busy"
+	| "view"
+	| "onViewChange"
+	| "save"
+	| "reload"
+	| "onDirtyChange"
+> & {
+	scope: ReactNode;
+	connections: Connection[];
+	agents: Agent[];
+};
+/** All affects only existing agents and connections. Stage concrete grants at click time. */
+function BulkAccess({
+	scope,
+	connections,
+	agents,
+	data,
+	api,
+	view,
+	onViewChange,
+	catalogs,
+	loadCatalog,
+	busy,
+	save,
+	reload,
+	onDirtyChange,
+}: BulkProps) {
+	const [draft, setDraft] = useState(() => new Map<string, PendingGrant>());
+	const [partial, setPartial] = useState(0);
+	const phone = usePhone();
+	const dirty = draft.size > 0;
+	useAccessDirty(dirty, onDirtyChange);
+	useEffect(() => {
+		for (const c of connections)
+			if (!catalogs[c.id] && c.canCheckTools !== false)
+				loadCatalog(c.id, false, true);
+	}, [connections, catalogs, loadCatalog]);
+	const kind = view.capability ?? "tools";
+	const needle = view.query?.trim().toLowerCase() ?? "";
+	const pair = (connectionId: string, agentId: string) =>
+		JSON.stringify([connectionId, agentId]);
+	const grants = new Map(
+		data.grants.map((g) => [pair(g.connectionId, g.agentId), g.rules]),
+	);
+	const targets = connections.map((c) => {
+		const catalog = catalogs[c.id];
+		const inherited = data.allAgentGrants.find(
+			(g) => g.connectionId === c.id,
+		)?.rules;
+		const entries = agents.map((a) => {
+			const id = pair(c.id, a.id);
+			const before = grants.get(id) ?? emptyRules();
+			return {
+				id,
+				agentId: a.id,
+				connectionId: c.id,
+				before,
+				rules: draft.get(id)?.rules ?? before,
+			};
+		});
+		const descriptions = new Map(
+			catalog?.data?.descriptions
+				?.filter((d) => d.capability === kind)
+				.map((d) => [d.name, d.description]),
+		);
+		const rows =
+			catalog?.status === "ready"
+				? catalog.data[kind].filter(
+						(name) =>
+							!needle ||
+							name.toLowerCase().includes(needle) ||
+							descriptions.get(name)?.toLowerCase().includes(needle),
+					)
+				: [];
+		return { c, entries, inherited, catalog, rows, descriptions };
+	});
+	const valid = new Set(targets.flatMap((t) => t.entries.map((e) => e.id)));
+	const stale = Array.from(draft).some(
+		([id, g]) =>
+			!valid.has(id) || !sameRules(g.before, grants.get(id) ?? emptyRules()),
+	);
+	const allReady = targets.every((t) => t.catalog?.status === "ready");
+	const count = targets.reduce((n, t) => n + t.rows.length, 0);
+	const context =
+		plural(connections.length, "connection") +
+		" · " +
+		plural(agents.length, "agent");
+	type Target = (typeof targets)[number];
+	function stage(
+		groups: Target[],
+		mode: "allow" | "approval" | "clear" | "full" | "limited",
+	) {
+		const next = new Map(draft);
+		for (const { entries, inherited, rows } of groups) {
+			for (const entry of entries) {
+				const { id, rules: current, ...identity } = entry;
+				const rules =
+					mode === "full" || mode === "limited"
+						? setFull(current, mode === "full")
+						: mode === "approval"
+							? approveRows(current, rows, inherited)
+							: setCapabilityRows(
+									kind,
+									current,
+									rows,
+									mode === "allow",
+									inherited,
+								);
+				if (sameRules(rules, entry.before)) next.delete(id);
+				else next.set(id, { ...identity, rules });
+			}
+		}
+		setDraft(next);
+		if (!next.size) setPartial(0);
+	}
+	async function persist() {
+		if (stale || !dirty) return;
+		const saved = await save(async () => {
+			const remaining = new Map(draft);
+			try {
+				for (const [id, { agentId, connectionId, rules }] of draft) {
+					await api.saveGrant({ agentId, connectionId, rules });
+					remaining.delete(id);
+				}
+			} catch (error) {
+				setDraft(remaining);
+				setPartial((previous) => previous + draft.size - remaining.size);
+				await reload().catch(() => undefined);
+				throw error;
+			}
+		}, "Access saved for " + context);
+		if (saved) {
+			setDraft(new Map());
+			setPartial(0);
+		}
+	}
+	const blocked = busy || stale || !agents.length || !connections.length;
+	const bar = (
+		<section
+			aria-label="Unsaved access changes"
+			{...stylex.props(styles.saveBar)}
+		>
+			<p aria-live="polite" {...stylex.props(styles.saveText)}>
+				{partial ? partial + " already saved. " : ""}
+				{plural(draft.size, "grant")} not saved · {context}
+			</p>
+			<div {...stylex.props(styles.saveActions)}>
+				<button
+					type="button"
+					disabled={busy}
+					{...stylex.props(controls.button, controls.small, controls.quiet)}
+					onClick={() => {
+						setDraft(new Map());
+						setPartial(0);
+					}}
+				>
+					Discard
+				</button>
+				<button
+					type="button"
+					disabled={blocked}
+					{...stylex.props(controls.button, controls.small, controls.primary)}
+					onClick={() => void persist()}
+				>
+					Save changes
+				</button>
+			</div>
+		</section>
+	);
+	return (
+		<div {...stylex.props(styles.access)}>
+			<section aria-label="Bulk access" {...stylex.props(styles.panel)}>
+				<header {...stylex.props(styles.panelHeader)}>
+					<div {...stylex.props(styles.panelHeaderMain)}>{scope}</div>
+				</header>
+				<div {...stylex.props(styles.defaultBand)}>
+					<div>
+						<strong>{context}</strong>
+						<p {...stylex.props(styles.defaultHelp)}>
+							Only current agents and connections are affected. Review changes
+							before saving.
+						</p>
+					</div>
+					<RowMenu
+						label="Edit defaults for selection"
+						triggerText="Edit defaults"
+						disabled={blocked}
+						items={[
+							{
+								label:
+									"Allow everything, including future tools, resources and prompts",
+								icon: ToggleRightIcon,
+								onSelect: () => stage(targets, "full"),
+							},
+							{
+								label: "Turn off Everything and keep individual rules",
+								icon: ToggleLeftIcon,
+								onSelect: () => stage(targets, "limited"),
+							},
+						]}
+					/>
+				</div>
+				<div {...stylex.props(styles.toolbar)}>
+					<div {...stylex.props(styles.tabs)}>
+						<Tabs
+							label="Capability type"
+							value={kind}
+							items={capabilityKinds.map((id) => ({
+								id,
+								label: kindLabels[id].title,
+							}))}
+							onChange={(capability) =>
+								onViewChange({ ...view, capability, query: undefined })
+							}
+						/>
+					</div>
+					<input
+						type="search"
+						maxLength={100}
+						aria-label={"Filter " + kind}
+						placeholder={"Filter " + kind}
+						value={view.query ?? ""}
+						{...stylex.props(controls.input, styles.bulkSearch)}
+						onChange={(e) =>
+							onViewChange(
+								{ ...view, query: e.target.value || undefined },
+								true,
+							)
+						}
+					/>
+				</div>
+				<div {...stylex.props(styles.agentMain)}>
+					{stale || !connections.length || !agents.length ? (
+						<Notice tone="error">
+							The selected agents or connections changed. Discard any pending
+							changes and select again.
+						</Notice>
+					) : (
+						<>
+							<BulkActions
+								context={context}
+								disabled={blocked || !allReady || !count}
+								shown={plural(count, kindLabels[kind].one, kind)}
+								items={[
+									{
+										label: "Allow matching " + kind,
+										icon: CheckSquareIcon,
+										onSelect: () => stage(targets, "allow"),
+									},
+									...(kind === "tools"
+										? [
+												{
+													label: "Require approval for matching tools",
+													icon: UserCheckIcon,
+													onSelect: () => stage(targets, "approval"),
+												},
+											]
+										: []),
+									{
+										label: "Clear matching " + kind,
+										icon: SquareIcon,
+										onSelect: () => stage(targets, "clear"),
+									},
+								]}
+							/>
+							<p {...stylex.props(styles.modeHelp)}>
+								Allow keeps approval requirements. Ask skips blocked tools.
+								Clear removes access, blocking inherited permissions where
+								needed.
+							</p>
+							{targets.map((t) => {
+								const { c, entries, inherited, catalog, rows, descriptions } =
+									t;
+								const loading =
+									catalog?.status === "loading" ||
+									(!catalog && c.canCheckTools !== false);
+								const changed = entries.filter((e) => draft.has(e.id));
+								const full = entries.filter(
+									(e) => e.rules.full || inherited?.full,
+								).length;
+								return (
+									<section key={c.id} aria-label={c.label}>
+										<div {...stylex.props(styles.groupHeading)}>
+											<ConnectionMark
+												label={c.label}
+												url={c.url}
+												logoUrl={c.logoUrl}
+												size={22}
+											/>
+											<strong>{c.label}</strong> · New capabilities enabled for{" "}
+											{full} of {entries.length}
+											{changed.length > 0 ? (
+												<span {...stylex.props(styles.strong)}>
+													· {plural(changed.length, "grant")} changed
+												</span>
+											) : null}
+										</div>
+										{catalog?.status !== "ready" ? (
+											<p {...stylex.props(styles.note)}>
+												{loading
+													? "Loading…"
+													: "Catalog unavailable. Bulk changes to listed capabilities require every catalog."}{" "}
+												{c.canCheckTools !== false && !loading ? (
+													<button
+														type="button"
+														{...stylex.props(styles.linkButton)}
+														onClick={() => loadCatalog(c.id, true)}
+													>
+														Retry
+													</button>
+												) : null}
+											</p>
+										) : !rows.length ? (
+											<p {...stylex.props(styles.note)}>No matching {kind}.</p>
+										) : (
+											<ul {...stylex.props(styles.checklist)}>
+												{rows.map((name) => {
+													const state = (rules: Rules) => {
+														const cell = cellState(
+															rules,
+															kind,
+															name,
+															inherited,
+														);
+														return cell.blocked
+															? "blocked"
+															: cell.approval
+																? "approval"
+																: cell.checked
+																	? "allowed"
+																	: "off";
+													};
+													const effects = new Set(
+														entries.map((e) => state(e.rules)),
+													);
+													const changed = entries.some(
+														(e) => state(e.rules) !== state(e.before),
+													);
+													const one = [{ ...t, rows: [name] }];
+													return (
+														<li
+															key={name}
+															{...stylex.props(
+																styles.checkRow,
+																changed && styles.checkRowChanged,
+															)}
+														>
+															<div {...stylex.props(styles.rowText)}>
+																<code {...stylex.props(styles.rowName)}>
+																	{name}
+																</code>
+																<span {...stylex.props(styles.rowDescription)}>
+																	{descriptions.get(name)}
+																</span>
+															</div>
+															<span {...stylex.props(styles.rowTag)}>
+																{effects.size === 1
+																	? toolModeLabels[state(entries[0].rules)]
+																	: "Mixed"}
+															</span>
+															<IconActions
+																context={c.label + " / " + name}
+																disabled={blocked}
+																items={[
+																	{
+																		label: "Allow for selected agents",
+																		icon: CheckIcon,
+																		onSelect: () => stage(one, "allow"),
+																	},
+																	...(kind === "tools"
+																		? [
+																				{
+																					label:
+																						"Require approval for selected agents",
+																					icon: HandIcon,
+																					onSelect: () =>
+																						stage(one, "approval"),
+																				},
+																			]
+																		: []),
+																	{
+																		label: "Clear for selected agents",
+																		icon: XIcon,
+																		onSelect: () => stage(one, "clear"),
+																	},
+																]}
+															/>
+														</li>
+													);
+												})}
+											</ul>
+										)}
+									</section>
+								);
+							})}
+						</>
+					)}
+				</div>
+				{dirty ? (phone ? createPortal(bar, document.body) : bar) : null}
+			</section>
+		</div>
+	);
+}
+
 function ServerAccess({
+	scope,
+	summary,
 	server,
 	data,
 	api,
@@ -566,6 +1133,8 @@ function ServerAccess({
 	onConnectAgent,
 	starters,
 }: {
+	scope: ReactNode;
+	summary: string;
 	server: Connection;
 	data: Snapshot;
 	api: ManagementClient;
@@ -589,7 +1158,7 @@ function ServerAccess({
 	onConnectAgent(): void;
 }) {
 	const id = useId();
-	const [reachSlot, setReachSlot] = useState<HTMLElement | null>(null);
+
 	const kind: Capability = view.capability ?? "tools";
 	const query = view.query ?? "";
 	/** Edited rule sets by column; a column matching its saved rules is dropped. */
@@ -689,17 +1258,7 @@ function ServerAccess({
 		0,
 	);
 	const dirty = changes > 0 || unsavedCount > 0;
-	useEffect(() => {
-		onDirtyChange(dirty);
-		return () => onDirtyChange(false);
-	}, [dirty, onDirtyChange]);
-	// Reloading or closing the tab can only be confirmed by the browser itself.
-	useEffect(() => {
-		if (!dirty) return;
-		const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-		addEventListener("beforeunload", warn);
-		return () => removeEventListener("beforeunload", warn);
-	}, [dirty]);
+	useAccessDirty(dirty, onDirtyChange);
 	const rowsFor = (capability: Capability) =>
 		capabilityRows(
 			capability,
@@ -712,15 +1271,37 @@ function ServerAccess({
 			sets,
 			added[capability],
 		);
+	const wanted = view.agent === "everyone" ? everyoneColumn : view.agent;
+	const selected =
+		columns.find((column) => column.id === wanted) ??
+		columns.find((column) => column.agent) ??
+		columns[0] ??
+		null;
+
+	const effect = (row: CapabilityRow) =>
+		selected
+			? toolCell(current(selected.id), row.name, inheritedFrom(selected)).effect
+			: "off";
+	const toolStatus = kind === "tools" && selected ? view.toolStatus : undefined;
 	const rows = rowsFor(kind);
 	const needle = query.trim().toLowerCase();
-	const visible = needle
+	const matching = needle
 		? rows.filter(
 				(row) =>
 					row.name.toLowerCase().includes(needle) ||
 					row.description?.toLowerCase().includes(needle),
 			)
 		: rows;
+	const counts: Record<ToolEffect, number> = {
+		allowed: 0,
+		approval: 0,
+		blocked: 0,
+		off: 0,
+	};
+	if (kind === "tools") for (const row of matching) counts[effect(row)]++;
+	const visible = toolStatus
+		? matching.filter((row) => effect(row) === toolStatus)
+		: matching;
 	const names = visible.map((row) => row.name);
 	const label = kindLabels[kind];
 	const canCheck = server.canCheckTools !== false;
@@ -822,8 +1403,8 @@ function ServerAccess({
 			}));
 		setAddName("");
 		// Show the new row even when a filter would hide it.
-		if (needle && !name.toLowerCase().includes(needle))
-			onViewChange({ ...view, query: undefined }, true);
+		if (toolStatus || (needle && !name.toLowerCase().includes(needle)))
+			onViewChange({ ...view, query: undefined, toolStatus: undefined }, true);
 	}
 	// reveal a requested row only after the filtered row DOM updates.
 	useEffect(() => {
@@ -837,48 +1418,6 @@ function ServerAccess({
 			revealName.current = null;
 		}
 	}, [visible, rowFeedback]);
-	/**
-	 * Allows or clears several rows. Tools keep their approval and block exceptions: allowing
-	 * skips tools that require approval, and clearing blocks only what would still run.
-	 */
-	function setRows(
-		rules: Rules,
-		rowNames: string[],
-		checked: boolean,
-		everyoneRules?: Rules,
-	): Rules {
-		if (kind !== "tools")
-			return toggleCells(rules, kind, rowNames, checked, everyoneRules);
-		return rowNames.reduce((next, name) => {
-			const cell = toolCell(next, name, everyoneRules);
-			if (checked)
-				return cell.effect === "approval"
-					? next
-					: setToolMode(next, name, "allow", everyoneRules);
-			if (cell.effect === "blocked") return next;
-			return setToolMode(
-				next,
-				name,
-				toolDefault(next, name, everyoneRules).effect === "off"
-					? "default"
-					: "block",
-				everyoneRules,
-			);
-		}, rules);
-	}
-	/** Requires approval for each row that is not blocked. */
-	const approveRows = (
-		rules: Rules,
-		rowNames: string[],
-		everyoneRules?: Rules,
-	) =>
-		rowNames.reduce(
-			(next, name) =>
-				toolCell(next, name, everyoneRules).effect === "blocked"
-					? next
-					: setToolMode(next, name, "approval", everyoneRules),
-			rules,
-		);
 	const approvalItem = (
 		label: string,
 		disabled: boolean,
@@ -947,7 +1486,7 @@ function ServerAccess({
 				disabled: !names.length,
 				onSelect: () =>
 					edit(column.id, (rules) =>
-						setRows(rules, names, true, everyoneRules),
+						setCapabilityRows(kind, rules, names, true, everyoneRules),
 					),
 			},
 			...approvalItem(
@@ -962,7 +1501,7 @@ function ServerAccess({
 				disabled: !names.length,
 				onSelect: () =>
 					edit(column.id, (rules) =>
-						setRows(rules, names, false, everyoneRules),
+						setCapabilityRows(kind, rules, names, false, everyoneRules),
 					),
 			},
 		];
@@ -980,7 +1519,7 @@ function ServerAccess({
 				disabled: !names.length,
 				onSelect: () =>
 					each((rules, everyoneRules) =>
-						setRows(rules, names, true, everyoneRules),
+						setCapabilityRows(kind, rules, names, true, everyoneRules),
 					),
 			},
 			...approvalItem(
@@ -997,7 +1536,7 @@ function ServerAccess({
 				disabled: !names.length,
 				onSelect: () =>
 					each((rules, everyoneRules) =>
-						setRows(rules, names, false, everyoneRules),
+						setCapabilityRows(kind, rules, names, false, everyoneRules),
 					),
 			},
 			{
@@ -1026,7 +1565,7 @@ function ServerAccess({
 				disabled: !agentColumns.length,
 				onSelect: () =>
 					each((rules, everyoneRules) =>
-						setRows(rules, [row.name], true, everyoneRules),
+						setCapabilityRows(kind, rules, [row.name], true, everyoneRules),
 					),
 			},
 			...approvalItem(
@@ -1043,41 +1582,10 @@ function ServerAccess({
 				disabled: !agentColumns.length,
 				onSelect: () =>
 					each((rules, everyoneRules) =>
-						setRows(rules, [row.name], false, everyoneRules),
+						setCapabilityRows(kind, rules, [row.name], false, everyoneRules),
 					),
 			},
 		];
-	}
-	// Access is edited one agent (or Everyone) at a time.
-	const hashAgent = focusHash.startsWith("#access-agent-")
-		? focusHash.slice("#access-agent-".length)
-		: undefined;
-	const wanted =
-		view.agent === "everyone" ? everyoneColumn : (view.agent ?? hashAgent);
-	const selected =
-		columns.find((column) => column.id === wanted) ??
-		columns.find((column) => column.agent) ??
-		columns[0] ??
-		null;
-	const agentParam = (column: Column) =>
-		column.agent ? column.id : "everyone";
-	/** How many rows of this capability a column reaches, for the side panel. */
-	function reach(column: Column) {
-		const rules = current(column.id);
-		const everyoneRules = inheritedFrom(column);
-		const count = rows.filter((row) => {
-			if (kind === "tools") {
-				const effect = toolCell(rules, row.name, everyoneRules).effect;
-				return effect === "allowed" || effect === "approval";
-			}
-			const state = cellState(rules, kind, row.name, everyoneRules);
-			return state.checked && !state.blocked;
-		}).length;
-		return {
-			count,
-			full: rules.full || !!everyoneRules?.full,
-			changed: column.id in draft,
-		};
 	}
 	/**
 	 * The empty state for one agent on this connection: nothing saved reaches it, own or
@@ -1085,7 +1593,13 @@ function ServerAccess({
 	 */
 	function firstGrantFor(column: Column): FirstGrantState | null {
 		const offered = catalogData?.tools ?? [];
-		if (!column.agent || kind !== "tools" || needle || !offered.length)
+		if (
+			!column.agent ||
+			kind !== "tools" ||
+			needle ||
+			toolStatus ||
+			!offered.length
+		)
 			return null;
 		const savedOwn = saved(column.id);
 		const savedEveryone = inheritedFrom(column, saved);
@@ -1103,7 +1617,13 @@ function ServerAccess({
 		}
 		// Counted from what the button's own edit would change, so the label cannot promise
 		// a tool that an Everyone block or approval leaves as it is.
-		const allowedAll = setRows(rules, offered, true, everyoneRules);
+		const allowedAll = setCapabilityRows(
+			kind,
+			rules,
+			offered,
+			true,
+			everyoneRules,
+		);
 		const grantable = offered.filter(
 			(name) =>
 				toolCell(rules, name, everyoneRules).effect !== "allowed" &&
@@ -1120,7 +1640,7 @@ function ServerAccess({
 			// Only the counted tools: one Everyone already allows gets no grant of its own.
 			allowAll: () =>
 				edit(column.id, (next) =>
-					setRows(next, grantable, true, inheritedFrom(column)),
+					setCapabilityRows(kind, next, grantable, true, inheritedFrom(column)),
 				),
 			canSave: changes > 0,
 			save: () => void saveDraft(),
@@ -1166,62 +1686,132 @@ function ServerAccess({
 			</p>
 		</form>
 	);
-	// Tabs and filter share one row over the tool list; with an agent selected it heads the
-	// middle column, so the filter sits above what it filters, not above the reach rail.
+	// Search and permission filters narrow the same set of rows as the bulk actions.
+	const statuses = [
+		undefined,
+		"allowed",
+		"approval",
+		"blocked",
+		"off",
+	] as const;
 	const toolbar = (
-		<div {...stylex.props(styles.toolbar)}>
-			<div {...stylex.props(styles.tabs)}>
-				<Tabs
-					label="Capability type"
-					value={kind}
-					items={capabilityKinds
-						// An empty kind adds nothing to choose; it stays while selected.
-						.filter(
-							(capability) =>
-								catalogPending ||
-								capability === kind ||
-								rowsFor(capability).length > 0,
-						)
-						.map((capability) => ({
-							id: capability,
-							// No count until the catalog arrives, so the tab does not jump from saved names.
-							label: catalogPending
-								? kindLabels[capability].title
-								: `${kindLabels[capability].title} ${rowsFor(capability).length}`,
-						}))}
-					onChange={(capability) =>
-						onViewChange({ ...view, server: server.id, capability })
-					}
-				/>
+		<>
+			<div {...stylex.props(styles.toolbar)}>
+				<div {...stylex.props(styles.tabs)}>
+					{kind === "tools" && selected && !catalogPending ? (
+						<div
+							role="group"
+							aria-label="Filter tool permissions"
+							{...stylex.props(styles.filters)}
+						>
+							{statuses.map((status) => (
+								<button
+									key={status ?? "all"}
+									type="button"
+									aria-pressed={toolStatus === status}
+									{...stylex.props(
+										styles.segment,
+										toolStatus === status && styles.segmentSelected,
+									)}
+									onClick={() =>
+										onViewChange({
+											...view,
+											server: server.id,
+											toolStatus: status,
+										})
+									}
+								>
+									{status
+										? {
+												allowed: "Allowed",
+												approval: "Ask",
+												blocked: "Blocked",
+												off: "Off",
+											}[status]
+										: "All tools"}{" "}
+									{status ? counts[status] : matching.length}
+								</button>
+							))}
+						</div>
+					) : null}
+				</div>
+				<div {...stylex.props(styles.searchGroup)}>
+					{selected ? (
+						<RowMenu
+							label={
+								"Set shown permissions for " +
+								plural(names.length, label.one) +
+								" for " +
+								selected.label
+							}
+							triggerText="Set shown"
+							disabled={busy || !names.length}
+							items={columnMenu(selected)}
+						/>
+					) : null}
+					<label {...stylex.props(styles.search)}>
+						<span {...stylex.props(layout.visuallyHidden)}>
+							Filter {label.many}
+						</span>
+						<MagnifyingGlassIcon
+							size={16}
+							aria-hidden="true"
+							{...stylex.props(styles.searchIcon)}
+						/>
+						<input
+							type="search"
+							value={query}
+							placeholder={"Filter " + label.many}
+							maxLength={100}
+							{...stylex.props(controls.input, styles.searchInput)}
+							onChange={(event) =>
+								onViewChange(
+									{
+										...view,
+										server: server.id,
+										query: event.target.value || undefined,
+									},
+									true,
+								)
+							}
+						/>
+					</label>
+				</div>
 			</div>
-			<label {...stylex.props(styles.search)}>
-				<span {...stylex.props(layout.visuallyHidden)}>
-					Filter {label.many}
-				</span>
-				<MagnifyingGlassIcon
-					size={16}
-					aria-hidden="true"
-					{...stylex.props(styles.searchIcon)}
-				/>
-				<input
-					type="search"
-					value={query}
-					placeholder={`Filter ${label.many}`}
-					maxLength={100}
-					{...stylex.props(controls.input, styles.searchInput)}
-					onChange={(event) =>
-						onViewChange(
-							{
+			{kind !== "tools" ||
+			rowsFor("resources").length > 0 ||
+			rowsFor("prompts").length > 0 ? (
+				<div {...stylex.props(styles.capabilities)}>
+					<Tabs
+						label="Capability type"
+						value={kind}
+						items={capabilityKinds
+							// An empty kind adds nothing to choose; it stays while selected.
+							.filter(
+								(capability) =>
+									catalogPending ||
+									capability === kind ||
+									rowsFor(capability).length > 0,
+							)
+							.map((capability) => ({
+								id: capability,
+								// No count until the catalog arrives, so the tab does not jump from saved names.
+								label: catalogPending
+									? kindLabels[capability].title
+									: `${kindLabels[capability].title} ${rowsFor(capability).length}`,
+							}))}
+						onChange={(capability) =>
+							onViewChange({
 								...view,
 								server: server.id,
-								query: event.target.value || undefined,
-							},
-							true,
-						)
-					}
-				/>
-			</label>
-		</div>
+								capability,
+								toolStatus: undefined,
+							})
+						}
+					/>
+				</div>
+			) : null}
+		</>
 	);
 	const phone = usePhone();
 	// Phones float the bar at the viewport bottom. It renders into the body there, outside the
@@ -1261,60 +1851,40 @@ function ServerAccess({
 		</section>
 	);
 	return (
-		<div {...stylex.props(styles.access, selected && styles.accessSplit)}>
+		<div {...stylex.props(styles.access)}>
 			<section aria-labelledby={`${id}-title`} {...stylex.props(styles.panel)}>
 				{/* One line for the server and its health; the tabs carry the capability counts. */}
 				<header {...stylex.props(styles.panelHeader)}>
 					<div {...stylex.props(styles.panelHeaderMain)}>
-						<ConnectionMark
-							label={server.label}
-							url={server.url}
-							logoUrl={server.logoUrl}
-							size={24}
-						/>
-						{/* A breadcrumb: the connection, then the agent being edited, which is the subject. */}
 						<h2
 							ref={headingRef}
 							tabIndex={-1}
-							id={`${id}-title`}
-							{...stylex.props(styles.panelTitle)}
+							id={id + "-title"}
+							{...stylex.props(layout.visuallyHidden)}
 						>
-							<span {...stylex.props(selected && styles.crumbServer)}>
-								{server.label}
-							</span>
-							{selected ? (
-								<>
-									<span
-										aria-hidden="true"
-										{...stylex.props(styles.crumbSeparator)}
-									>
-										/
-									</span>
-									<span {...stylex.props(styles.crumbAgent)}>
-										{selected.agent ? (
-											<AgentMark label={selected.label} size={20} />
-										) : (
-											<span
-												aria-hidden="true"
-												{...stylex.props(styles.everyoneMark, styles.crumbMark)}
-											>
-												<UsersThreeIcon size={14} />
-											</span>
-										)}
-										<span {...stylex.props(styles.crumbAgentName)}>
-											{selected.agent ? selected.label : "Everyone"}
-										</span>
-									</span>
-								</>
-							) : null}
+							{server.label} · {selected?.label}
 						</h2>
-						{selected ? (
-							<span {...stylex.props(styles.crumbDevice)}>
-								{selected.agent
-									? selected.device?.label
-									: "All agents, now and later"}
-							</span>
-						) : null}
+						{scope}
+						<span
+							aria-live="polite"
+							data-access-summary=""
+							{...stylex.props(layout.visuallyHidden)}
+						>
+							{summary}
+						</span>
+						{selected?.device && (
+							<RowMenu
+								label={
+									"Change access for every agent on " + selected.device.label
+								}
+								disabled={busy}
+								items={deviceMenu(
+									groups.find((g) => g.device.id === selected.device?.id)
+										?.agents ?? [],
+								)}
+								size="small"
+							/>
+						)}
 						{/* Healthy is the expected state; only a problem earns a status here. */}
 						{statusTone(serverStatus) === "good" ? null : (
 							<StatusBadge status={serverStatus} />
@@ -1440,17 +2010,17 @@ function ServerAccess({
 				{selected ? (
 					<AgentAccessView
 						key={selected.id}
-						reachSlot={reachSlot}
+						filterActive={!!toolStatus}
 						server={server}
 						kind={kind}
 						column={selected}
-						groups={groups}
-						everyoneShown={!!everyone}
-						columns={columns}
-						rows={rows}
+						phone={phone}
 						visible={visible}
 						unsaved={unsaved[kind]}
-						blocks={sets.some((rules) => rules.block[kind].length > 0)}
+						blocks={
+							current(selected.id).block[kind].length > 0 ||
+							!!inheritedFrom(selected)?.block[kind].length
+						}
 						needle={needle}
 						query={query}
 						loading={loading}
@@ -1461,19 +2031,10 @@ function ServerAccess({
 						savedRules={saved(selected.id)}
 						everyoneRules={inheritedFrom(selected)}
 						savedEveryoneRules={inheritedFrom(selected, saved)}
-						reach={reach}
 						modeMenu={modeMenu}
-						columnMenu={columnMenu(selected)}
+
 						rowMenu={rowMenu}
-						onSelect={(column) =>
-							onViewChange({
-								...view,
-								server: server.id,
-								agent: agentParam(column),
-							})
-						}
 						onEdit={(change) => edit(selected.id, change)}
-						deviceMenu={deviceMenu}
 						starters={
 							kind === "tools" && !catalogPending && !failed ? starters : []
 						}
@@ -1602,26 +2163,16 @@ function ServerAccess({
 					}}
 				</Menu.Root>
 			</section>
-			{/* The agents' reach is its own card beside the panel; the agent view renders into it. */}
-			{selected ? (
-				<div ref={setReachSlot} {...stylex.props(styles.reachSlot)} />
-			) : null}
 		</div>
 	);
 }
 
-/**
- * One agent's access on one server: its tools as a checklist with each tool's mode, and the
- * other agents' reach beside it. Edits go to the same draft as the grid.
- */
+/** One agent or the inherited Everyone rule on one connection. */
 function AgentAccessView({
 	server,
 	kind,
 	column,
-	columns,
-	groups,
-	everyoneShown,
-	rows,
+	phone,
 	visible,
 	unsaved,
 	blocks,
@@ -1635,13 +2186,12 @@ function AgentAccessView({
 	savedRules,
 	everyoneRules,
 	savedEveryoneRules,
-	reach,
+
 	modeMenu,
-	columnMenu,
 	rowMenu,
-	onSelect,
+
 	onEdit,
-	deviceMenu,
+
 	starters,
 	applied,
 	onApplyStarter,
@@ -1650,10 +2200,9 @@ function AgentAccessView({
 	hints,
 	firstGrant,
 	toolbar,
-	reachSlot,
+	filterActive,
 }: {
-	/** The card beside the panel that the agents' reach renders into, once it is mounted. */
-	reachSlot: HTMLElement | null;
+	filterActive: boolean;
 	server: Connection;
 	kind: Capability;
 	column: Column;
@@ -1672,10 +2221,8 @@ function AgentAccessView({
 	addForm: ReactNode;
 	/** Capability tabs and the filter, pinned above the scrolling column. */
 	toolbar: ReactNode;
-	columns: Column[];
-	groups: ReturnType<typeof agentGroups>;
-	everyoneShown: boolean;
-	rows: CapabilityRow[];
+
+	phone: boolean;
 	visible: CapabilityRow[];
 	/** Rows typed in that no rule keeps yet. */
 	unsaved: string[];
@@ -1691,14 +2238,11 @@ function AgentAccessView({
 	savedRules: Rules;
 	everyoneRules?: Rules;
 	savedEveryoneRules?: Rules;
-	reach(column: Column): { count: number; full: boolean; changed: boolean };
+
 	modeMenu: ReturnType<typeof Menu.createHandle<ToolMenuTarget>>;
-	columnMenu: RowMenuItem[];
 	rowMenu(row: CapabilityRow): RowMenuItem[];
-	onSelect(column: Column): void;
+
 	onEdit(change: (rules: Rules) => Rules): void;
-	/** Bulk changes for every agent on one device. */
-	deviceMenu(agents: Agent[]): RowMenuItem[];
 }) {
 	const label = kindLabels[kind];
 	const who = column.agent
@@ -1706,11 +2250,11 @@ function AgentAccessView({
 		: "every agent";
 	const inheritedFull = !rules.full && !!everyoneRules?.full;
 	const fullOn = rules.full || inheritedFull;
-	const everyoneColumnEntry = columns.find((entry) => !entry.agent);
+
 	const id = useId();
-	// “Everything” and add-by-name are secondary; they open by themselves whenever in use,
+	// Keep manual entry available while a typed name is in use,
 	// and stay open by default when the list failed to load and adding by name is the way in.
-	const optionsNeeded = fullOn || unsaved.length > 0 || addPending || !!failed;
+	const optionsNeeded = unsaved.length > 0 || addPending || !!failed;
 	const [optionsOpen, setOptionsOpen] = useState(optionsNeeded);
 	const optionsWereNeeded = useRef(optionsNeeded);
 	useEffect(() => {
@@ -1726,12 +2270,14 @@ function AgentAccessView({
 	const unsetText = !column.agent
 		? "Unset tools are left to each agent."
 		: fullOn
-			? "“Everything” allows unset tools unless Everyone blocks them or requires approval."
+			? everyoneRules
+				? "“Everything” allows unset tools unless Everyone blocks them or requires approval."
+				: "“Everything” allows unset tools."
 			: everyoneGrants
 				? "Unset tools follow Everyone."
 				: "Unset tools are not allowed.";
 	const builtIns =
-		kind === "tools"
+		kind === "tools" && !filterActive
 			? builtInTools.filter(
 					(tool) =>
 						!needle ||
@@ -1739,105 +2285,61 @@ function AgentAccessView({
 						tool.reads.toLowerCase().includes(needle),
 				)
 			: [];
-	const bar = (entry: Column) => {
-		const { count, full, changed } = reach(entry);
-		const selected = entry.id === column.id;
-		return (
-			<li key={entry.id}>
-				<button
-					type="button"
-					aria-current={selected ? "true" : undefined}
-					onClick={() => onSelect(entry)}
-					{...stylex.props(styles.reachItem, selected && styles.reachSelected)}
-				>
-					<span {...stylex.props(styles.reachHead)}>
-						<span {...stylex.props(styles.reachName)}>
-							{entry.agent ? <AgentMark label={entry.label} size={18} /> : null}
-							<span {...stylex.props(styles.reachNameText)}>
-								{entry.agent ? entry.label : "Everyone"}
-							</span>
-						</span>
-						<span {...stylex.props(styles.reachValue)}>
-							{catalogPending && !full ? (
-								<span
-									{...stylex.props(styles.placeholder, styles.placeholderValue)}
-								/>
-							) : full ? (
-								fullShort
-							) : count ? (
-								`${count} of ${rows.length}`
-							) : (
-								"None"
-							)}
-						</span>
-					</span>
-					<span aria-hidden="true" {...stylex.props(styles.meter)}>
-						<span
-							{...stylex.props(
-								styles.meterFill,
-								styles.meterWidth(
-									full ? 100 : rows.length ? (count / rows.length) * 100 : 0,
-								),
-							)}
-						/>
-					</span>
-					{changed ? (
-						<span {...stylex.props(styles.reachMeta)}>Unsaved preview</span>
-					) : null}
-				</button>
-			</li>
-		);
-	};
-	const reachCard = (
-		<aside
-			aria-label={`${label.title} each agent reaches on ${server.label}`}
-			{...stylex.props(styles.reachPanel)}
-		>
-			<p {...stylex.props(styles.reachTitle)}>{label.title} by agent</p>
-			<ul {...stylex.props(styles.reachList)}>
-				{everyoneShown && everyoneColumnEntry ? bar(everyoneColumnEntry) : null}
-				{groups.map(({ device, agents }) => (
-					<li key={device.id} {...stylex.props(styles.reachGroup)}>
-						<span {...stylex.props(styles.reachDevice)}>
-							<DesktopTowerIcon size={14} aria-hidden="true" />
-							<span {...stylex.props(styles.reachDeviceName)}>
-								{device.label}
-							</span>
-							<span {...stylex.props(styles.reachDeviceCount)}>
-								· {agents.length}
-							</span>
-							<RowMenu
-								label={`Change access for every agent on ${device.label}`}
-								disabled={busy}
-								items={deviceMenu(agents)}
-								size="small"
-							/>
-						</span>
-						<ul {...stylex.props(styles.reachList)}>
-							{agents.map((agent) => {
-								const entry = columns.find((item) => item.id === agent.id);
-								return entry ? bar(entry) : null;
-							})}
-						</ul>
-					</li>
-				))}
-			</ul>
-		</aside>
-	);
 	return (
 		<div {...stylex.props(styles.agentLayout)}>
 			<div {...stylex.props(styles.agentColumn)}>
+				<div {...stylex.props(styles.defaultBand)}>
+					<div>
+						<strong {...stylex.props(styles.strong)}>
+							{fullOn
+								? "New capabilities allowed by default"
+								: column.agent
+									? "New capabilities off by default"
+									: "No default grant for new capabilities"}
+						</strong>
+						<p {...stylex.props(styles.defaultHelp)}>
+							{inheritedFull ? "Inherited from Everyone. " : null}
+							{!column.agent
+								? "Applies to all current and future agents. "
+								: null}
+							{fullOn && blocks
+								? "A blocked " +
+									label.one +
+									" stays blocked, even under “Everything”."
+								: "Applies to tools, resources and prompts."}
+						</p>
+					</div>
+					<label
+						title={
+							inheritedFull
+								? "Included through Everyone"
+								: `Allow every tool, resource and prompt on ${server.label} for ${who}, including ones added later`
+						}
+						{...stylex.props(styles.agentFull)}
+					>
+						<Checkbox
+							checked={rules.full || inheritedFull}
+							disabled={busy || inheritedFull}
+							inherited={inheritedFull}
+							// Starts with the visible text so voice control can still find it.
+							aria-label={`${fullLabel}: allow every tool, resource and prompt on ${server.label} for ${who}`}
+							onCheckedChange={(full) =>
+								onEdit((current) => setFull(current, full))
+							}
+						/>
+						{fullLabel}
+					</label>
+				</div>
 				{toolbar}
 				<div {...stylex.props(styles.agentMain)}>
 					{loading && !catalogPending ? (
 						<span aria-hidden="true" {...stylex.props(styles.refreshBar)} />
 					) : null}
-					{/* One focus target ahead of both the band and the bulk row, whichever arrive, so
-					    Tab from it reaches the first action. */}
+					{/* Deep links focus the optional first grant, then the editable list. */}
 					<div
 						id={column.agent ? `access-agent-${column.agent.id}` : undefined}
 						tabIndex={-1}
-						{...stylex.props(styles.agentTop)}
+						{...stylex.props(styles.agentTop, !firstGrant && styles.emptyTop)}
 					>
 						{/* First, so the one action a new agent needs sits above the editor's controls. */}
 						{firstGrant && column.agent ? (
@@ -1848,45 +2350,17 @@ function AgentAccessView({
 								busy={busy}
 							/>
 						) : null}
-						<div {...stylex.props(styles.agentHead)}>
-							{/* The breadcrumb above names the agent; this row holds its bulk controls. */}
-							<BulkActions
-								items={columnMenu}
-								disabled={busy}
-								context={column.agent ? column.label : "Everyone"}
-								shown={
-									needle
-										? `${visible.length} of ${rows.length} shown`
-										: undefined
-								}
-							/>
-						</div>
-						{kind === "tools" ? (
-							<p {...stylex.props(styles.modeHelp)}>
-								Allow runs without review. Ask requires approval for each call.{" "}
-								{unsetText}
-							</p>
-						) : null}
 					</div>
-					{(fullOn ? blocks : starters.length > 0) ? (
-						// One quiet line under the agent. With “Everything” on, the rule that blocks
-						// still win; otherwise the reviewed starters (they only narrow a partial grant).
+					{!fullOn && starters.length > 0 ? (
 						<div {...stylex.props(styles.hintRow)}>
-							{!fullOn ? (
-								<StarterStrip
-									starters={starters}
-									applied={applied}
-									who={who}
-									full={false}
-									busy={busy}
-									onApply={onApplyStarter}
-								/>
-							) : (
-								<p {...stylex.props(styles.fullNote)}>
-									<ProhibitIcon size={12} aria-hidden="true" />A blocked{" "}
-									{label.one} stays blocked, even under “Everything”.
-								</p>
-							)}
+							<StarterStrip
+								starters={starters}
+								applied={applied}
+								who={who}
+								full={false}
+								busy={busy}
+								onApply={onApplyStarter}
+							/>
 						</div>
 					) : null}
 					{catalogPending ? (
@@ -1941,8 +2415,7 @@ function AgentAccessView({
 										cell.own !== before.own;
 									const Icon = toolModeIcons[cell.effect];
 									const state = toolStateText(cell);
-									// Under “Everything” an unchanged allowed tool is plain text; the control
-									// shows on hover or focus. Exceptions keep their colour and chrome.
+									// Keep default permissions quiet while retaining the menu affordance.
 									const quietState =
 										fullOn &&
 										!changed &&
@@ -1969,12 +2442,23 @@ function AgentAccessView({
 													server={server.label}
 												/>
 											</div>
-											<IconActions
-												items={rowMenu(row)}
-												disabled={busy}
-												context={row.name}
-												reveal
-											/>
+											{phone ? (
+												<RowMenu
+													label={
+														"Change " + row.name + " for all listed agents"
+													}
+													disabled={busy}
+													size="small"
+													items={rowMenu(row)}
+												/>
+											) : (
+												<IconActions
+													items={rowMenu(row)}
+													disabled={busy}
+													context={row.name}
+													reveal
+												/>
+											)}
 											<Menu.Trigger
 												handle={modeMenu}
 												payload={{
@@ -1997,18 +2481,13 @@ function AgentAccessView({
 													quietState && styles.chipMuted,
 												)}
 											>
-												<Icon
-													size={12}
-													weight="bold"
-													aria-hidden="true"
-													{...stylex.props(quietState && styles.chipReveal)}
-												/>
-												{toolModeLabels[cell.effect]}
-												<CaretDownIcon
-													size={10}
-													aria-hidden="true"
-													{...stylex.props(quietState && styles.chipReveal)}
-												/>
+												<Icon size={12} weight="bold" aria-hidden="true" />
+												{cell.effect === "approval"
+													? "Ask"
+													: cell.effect === "off"
+														? "Off"
+														: toolModeLabels[cell.effect]}
+												<CaretDownIcon size={10} aria-hidden="true" />
 											</Menu.Trigger>
 										</li>
 									);
@@ -2096,11 +2575,13 @@ function AgentAccessView({
 						</ul>
 					) : (
 						<p {...stylex.props(styles.agentEmpty)}>
-							{needle
-								? `No ${label.many} match “${query.trim()}”.`
-								: failed
-									? `No saved ${label.one} names. Add one by name below.`
-									: `${server.label} offers no ${label.many}.`}
+							{filterActive
+								? "No tools match this filter."
+								: needle
+									? `No ${label.many} match “${query.trim()}”.`
+									: failed
+										? `No saved ${label.one} names. Add one by name below.`
+										: `${server.label} offers no ${label.many}.`}
 						</p>
 					)}
 					<div {...stylex.props(styles.moreOptions)}>
@@ -2121,7 +2602,7 @@ function AgentAccessView({
 							/>
 							More options
 							<span {...stylex.props(styles.moreSummary)}>
-								“{fullShort}” and adding a {label.one} by name
+								Add a {label.one} by name
 							</span>
 						</button>
 						<div
@@ -2132,29 +2613,15 @@ function AgentAccessView({
 								!optionsOpen && styles.collapsed,
 							)}
 						>
-							<label
-								title={
-									inheritedFull
-										? "Included through Everyone"
-										: `Allow every tool, resource and prompt on ${server.label} for ${who}, including ones added later`
-								}
-								{...stylex.props(styles.agentFull)}
-							>
-								<Checkbox
-									checked={rules.full || inheritedFull}
-									disabled={busy || inheritedFull}
-									inherited={inheritedFull}
-									// Starts with the visible text so voice control can still find it.
-									aria-label={`${fullLabel}: allow every tool, resource and prompt on ${server.label} for ${who}`}
-									onCheckedChange={(full) =>
-										onEdit((current) => setFull(current, full))
-									}
-								/>
-								{fullLabel}
-							</label>
 							{addForm}
 						</div>
 					</div>
+					{kind === "tools" ? (
+						<p {...stylex.props(styles.modeHelp)}>
+							Allow runs without review. Ask requires approval for each call.{" "}
+							{unsetText}
+						</p>
+					) : null}
 					{builtIns.length ? (
 						<section
 							aria-labelledby={`${id}-builtin`}
@@ -2191,7 +2658,6 @@ function AgentAccessView({
 					) : null}
 				</div>
 			</div>
-			{reachSlot ? createPortal(reachCard, reachSlot) : null}
 		</div>
 	);
 }
@@ -2631,7 +3097,7 @@ function RowName({ name, split }: { name: string; split: boolean }) {
 
 function cellTitle(state: ReturnType<typeof cellState>, column: string) {
 	if (state.blocked === "everyone")
-		return "Blocked for every agent. Change it in the Everyone column.";
+		return "Blocked for every agent. Select Everyone to change it.";
 	if (state.blocked) return `Blocked for ${column}. Check to allow it.`;
 	if (state.inherited === "all")
 		return `Allowed because everything is allowed for ${column}. Uncheck to block it.`;
@@ -2644,10 +3110,10 @@ function cellTitle(state: ReturnType<typeof cellState>, column: string) {
 
 const reducedMotion = "@media (prefers-reduced-motion: reduce)";
 const mobile = "@media (max-width: 760px)";
-const stacked = "@media (max-width: 1100px)";
+
 const coarse = "@media (pointer: coarse)";
 // The toolbar stacks the filter above the tabs when the panel itself is narrow.
-const toolbarNarrow = "@container (max-width: 479px)";
+const toolbarNarrow = "@container (max-width: 760px)";
 /** Inline padding of the panel's header, toolbar, notes and add row. */
 const panelInset = { default: space.s4, [mobile]: space.s3 };
 const spin = stylex.keyframes({
@@ -2673,95 +3139,93 @@ const pulse = stylex.keyframes({
 });
 
 const styles = stylex.create({
-	layout: {
-		display: "grid",
-		gridTemplateColumns: {
-			default: `${size.rail} minmax(0, 1fr)`,
-			[stacked]: "minmax(0, 1fr)",
-		},
-		gridTemplateRows: {
-			default: "minmax(0, 1fr)",
-			[stacked]: "auto minmax(0, 1fr)",
-			[mobile]: "auto auto",
-		},
-		// The connection rail, the tool panel and the agent rail are separate cards with gaps
-		// between them, rather than one shell divided by full-height rules.
-		gap: space.s4,
-		alignItems: { default: "stretch", [mobile]: "start" },
-		// Fills the rest of the page (see the dashboard's `contentFill`).
-		flex: "1 1 auto",
-		minHeight: 0,
-	},
-	// A rail on wide screens; a horizontal strip when the page narrows.
-	serverList: {
+	groupIcon: { flexShrink: 0 },
+	filters: {
 		display: "flex",
-		flexDirection: { default: "column", [stacked]: "row" },
-		gap: space.s0_5,
-		minWidth: 0,
-		maxHeight: { default: "100%", [stacked]: "none" },
-		overflowX: { default: "visible", [stacked]: "auto" },
-		overflowY: { default: "auto", [stacked]: "hidden" },
-		scrollbarWidth: "thin",
-		flex: "1 1 auto",
-		minHeight: 0,
-		padding: space.s2,
+		gap: 2,
+		padding: 2,
+		width: "fit-content",
+		maxWidth: "100%",
+		overflowX: "auto",
+		borderRadius: geometry.cornerRound,
+		backgroundColor: colors.insetTint,
+		scrollbarWidth: "none",
 	},
-	serverItem: {
-		textDecoration: "none",
+	segment: {
+		display: "inline-flex",
+		alignItems: "center",
+		gap: 6,
+		flexShrink: 0,
+		minHeight: { default: 28, "@media (pointer: coarse)": 44 },
+		paddingInline: { default: 10, [mobile]: 6 },
+		borderWidth: 0,
+		borderRadius: geometry.cornerRound,
+		backgroundColor: "transparent",
+		color: {
+			default: colors.muted,
+			":hover": colors.text,
+			":focus-visible": colors.text,
+		},
+		fontFamily: geometry.fontSans,
+		fontSize: text.body,
+		lineHeight: text.bodyLeading,
+		fontWeight: 500,
+		whiteSpace: "nowrap",
+		cursor: "pointer",
+		outline: "none",
+	},
+	segmentSelected: {
+		backgroundColor: colors.surface,
+		color: {
+			default: colors.text,
+			":hover": colors.text,
+			":focus-visible": colors.text,
+		},
+		boxShadow: elevation.low,
+	},
+
+	capabilities: { paddingInline: panelInset },
+	groupHeading: {
 		display: "flex",
 		alignItems: "center",
 		gap: space.s2,
-		minWidth: { default: 0, [stacked]: 200 },
-		minHeight: size.row,
-		padding: `6px ${space.s2}`,
-		borderWidth: 0,
+		flexWrap: "wrap",
+		backgroundColor: colors.band,
+		padding: space.s2,
 		borderRadius: geometry.cornerInset,
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.hoverOverlay,
-			":focus-visible": colors.hoverOverlay,
-		},
-		color: colors.text,
-		fontFamily: geometry.fontSans,
-		textAlign: "start",
-		cursor: "pointer",
-		flexShrink: 0,
-		transitionProperty: {
-			default: "background-color, color",
-			[reducedMotion]: "none",
-		},
-		transitionDuration: motion.base,
-		transitionTimingFunction: motion.easeOut,
-	},
-	// The same fill as the main navigation's selected item; no lifted card.
-	serverSelected: {
-		backgroundColor: {
-			default: colors.navSelected,
-			":hover": colors.navSelected,
-			":focus-visible": colors.navSelected,
-		},
-		color: colors.action,
-	},
-	serverText: { display: "grid", minWidth: 0 },
-	serverName: {
+		color: colors.muted,
 		fontSize: text.body,
-		lineHeight: typeScale.leading13,
-		fontWeight: 500,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 	},
-	serverSummary: {
+	defaultBand: {
+		display: "flex",
+		alignItems: "center",
+		justifyContent: "space-between",
+		flexWrap: "wrap",
+		gap: space.s2,
+		backgroundColor: colors.band,
+		marginInline: panelInset,
+		padding: space.s3,
+		borderRadius: geometry.cornerInset,
+		fontSize: text.body,
+	},
+	defaultHelp: {
+		margin: 0,
+		marginTop: 2,
 		color: colors.muted,
 		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontVariantNumeric: "tabular-nums",
-		// One line keeps every row the same height; the title shows the rest.
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
 	},
-	// At most the page's remaining height; the matrix scroll box absorbs the difference.
+
+	layout: {
+		display: "grid",
+		gridTemplateColumns: "minmax(0,1fr)",
+		flex: "1 1 auto",
+		minHeight: 0,
+	},
+	picker: {
+		maxWidth: "100%",
+		minWidth: 0,
+		width: { default: "fit-content", [mobile]: "100%" },
+	},
 	panel: {
 		display: "flex",
 		flexDirection: "column",
@@ -2774,8 +3238,7 @@ const styles = stylex.create({
 		boxShadow: elevation.low,
 		overflow: { default: "hidden", [mobile]: "visible" },
 	},
-	// A 44px header row, the same height as the connection rail's and the agent rail's
-	// headers, so the three cards start on one baseline.
+	// Keep the scope visible while scrolling through the catalog.
 	panelHeader: {
 		display: "grid",
 		gridTemplateColumns: "minmax(0, 1fr)",
@@ -2789,39 +3252,12 @@ const styles = stylex.create({
 		gap: `${space.s1} ${space.s2}`,
 		minWidth: 0,
 		minHeight: 44,
-		paddingBlock: 6,
+		paddingBlock: space.s3,
 		paddingInline: {
 			default: `${space.s4} ${space.s3}`,
 			[mobile]: `${space.s3} ${space.s2}`,
 		},
 	},
-	// Pane titles: the same quiet label in each column's header row.
-	paneHeader: {
-		display: "flex",
-		alignItems: "center",
-		margin: 0,
-		minHeight: 44,
-		paddingInline: space.s4,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 500,
-		flexShrink: 0,
-	},
-	serverPane: {
-		display: "flex",
-		flexDirection: "column",
-		minWidth: 0,
-		minHeight: 0,
-		backgroundColor: colors.surface,
-		borderRadius: geometry.cornerCard,
-		boxShadow: elevation.low,
-		overflow: "hidden",
-	},
-	serverPaneHeader: {
-		display: { default: "flex", [stacked]: "none" },
-	},
-	// The tool panel and, while an agent is open, the agents' reach card beside it.
 	access: {
 		display: "grid",
 		gridTemplateColumns: "minmax(0, 1fr)",
@@ -2830,58 +3266,6 @@ const styles = stylex.create({
 		minHeight: 0,
 		// Room under the last card on phones for the floating save bar.
 		paddingBottom: { default: 0, [mobile]: 64 },
-	},
-	accessSplit: {
-		gridTemplateColumns: {
-			default: "minmax(0, 1fr) 260px",
-			[stacked]: "minmax(0, 1fr)",
-		},
-	},
-	// Holds the reach card; it sizes to its content up to the panel's height and scrolls.
-	reachSlot: {
-		display: "flex",
-		flexDirection: "column",
-		minWidth: 0,
-		minHeight: 0,
-		maxHeight: { default: "100%", [mobile]: "none" },
-		alignSelf: "start",
-	},
-	panelTitle: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s2,
-		margin: 0,
-		minWidth: 0,
-		fontSize: text.body,
-		lineHeight: "24px",
-		fontWeight: 500,
-		outline: "none",
-		overflowWrap: "anywhere",
-	},
-	// The connection is context in the breadcrumb; the agent after the slash is the subject.
-	crumbServer: { color: colors.muted, fontWeight: 400 },
-	crumbSeparator: { color: colors.line, fontWeight: 400 },
-	crumbAgent: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: space.s2,
-		minWidth: 0,
-	},
-	crumbAgentName: {
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
-	},
-	crumbMark: { width: 20, height: 20 },
-	crumbDevice: {
-		minWidth: 0,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		whiteSpace: "nowrap",
-		overflow: "hidden",
-		textOverflow: "ellipsis",
 	},
 	// Empty while idle; it also pushes Refresh to the end of the header line.
 	panelMeta: {
@@ -2925,18 +3309,20 @@ const styles = stylex.create({
 	},
 	strong: { fontWeight: 600 },
 	inlineActions: { display: "flex", gap: space.s2, flexWrap: "wrap" },
-	// The tabs' own underline overlaps this row's bottom line, so there is one hairline.
+
 	toolbar: {
 		display: "grid",
 		gridTemplateColumns: {
-			default: "minmax(0, 1fr) minmax(160px, 240px)",
+			default: "minmax(0, 1fr) minmax(220px, 310px)",
 			[toolbarNarrow]: "minmax(0, 1fr)",
 		},
 		gridTemplateAreas: {
 			default: '"tabs search"',
 			[toolbarNarrow]: '"search" "tabs"',
 		},
-		alignItems: "end",
+		alignItems: "center",
+		paddingBlock: space.s2,
+		rowGap: space.s2,
 		minHeight: 44,
 		columnGap: space.s3,
 		paddingInline: panelInset,
@@ -2944,9 +3330,17 @@ const styles = stylex.create({
 		borderBottomStyle: "solid",
 		borderBottomColor: colors.line,
 	},
-	tabs: { gridArea: "tabs", minWidth: 0, marginBottom: -1 },
-	search: {
+	tabs: { gridArea: "tabs", minWidth: 0, marginBottom: 0 },
+	bulkSearch: { gridArea: "search", minWidth: 0, alignSelf: "center" },
+	searchGroup: {
 		gridArea: "search",
+		display: "flex",
+		alignItems: "center",
+		gap: space.s2,
+		minWidth: 0,
+	},
+	search: {
+		flex: "1 1 auto",
 		position: "relative",
 		display: "block",
 		minWidth: 0,
@@ -3013,7 +3407,7 @@ const styles = stylex.create({
 	},
 	rowDescription: {
 		display: "-webkit-box",
-		WebkitLineClamp: 1,
+		WebkitLineClamp: { default: 1, [mobile]: 2 },
 		WebkitBoxOrient: "vertical",
 		overflow: "hidden",
 		color: colors.muted,
@@ -3027,14 +3421,14 @@ const styles = stylex.create({
 		lineHeight: text.metaLeading,
 	},
 	rowWarning: { color: colors.warning },
-	// One agent: checklist beside the per-agent reach panel; phones stack them.
+	// Bound the list to the remaining height on desktop.
 	agentLayout: {
 		display: "grid",
 		gridTemplateColumns: "minmax(0, 1fr)",
 		flex: "1 1 auto",
 		minHeight: 0,
 	},
-	// The middle column: the pinned toolbar over the scrolling list, with a soft fade at the
+	// The pinned toolbar over the scrolling list, with a soft fade at the
 	// bottom edge so a row cut by the panel's end reads as "more below", not as clipped.
 	agentColumn: {
 		position: "relative",
@@ -3067,30 +3461,13 @@ const styles = stylex.create({
 		// Room under the last row so the fade sits over padding when scrolled to the end.
 		paddingBottom: space.s8,
 	},
-	// Applies to the Everything control above it: blocks win over “Everything”.
-	fullNote: {
-		display: "flex",
-		alignItems: "center",
-		gap: 6,
-		margin: 0,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-	},
-	// The band, bulk row and help line: one group, spaced like the column around it.
+	// Focus target and optional first-grant band.
+	emptyTop: { marginBottom: -12 },
 	agentTop: {
 		display: "flex",
 		flexDirection: "column",
 		gap: space.s3,
 		minWidth: 0,
-		outline: "none",
-	},
-	agentHead: {
-		display: "flex",
-		alignItems: "center",
-		justifyContent: "space-between",
-		flexWrap: "wrap",
-		gap: space.s3,
 		outline: "none",
 	},
 	// Bulk actions for the shown rows: a muted lead-in, then one joined button group.
@@ -3160,7 +3537,7 @@ const styles = stylex.create({
 		flex: "0 1 auto",
 		minWidth: 0,
 	},
-	// The starters and the block rule share one quiet line, closed by a hairline.
+
 	hintRow: {
 		display: "flex",
 		flexWrap: "wrap",
@@ -3270,16 +3647,6 @@ const styles = stylex.create({
 		fontSize: text.meta,
 		whiteSpace: "nowrap",
 	},
-	everyoneMark: {
-		display: "grid",
-		placeItems: "center",
-		width: 28,
-		height: 28,
-		flexShrink: 0,
-		borderRadius: geometry.cornerInset,
-		backgroundColor: colors.actionTint,
-		color: colors.action,
-	},
 	agentFull: {
 		display: "inline-flex",
 		alignItems: "center",
@@ -3292,13 +3659,12 @@ const styles = stylex.create({
 		// Phones wrap the label rather than push the row wider than the screen.
 		whiteSpace: { default: "nowrap", [mobile]: "normal" },
 	},
-	// Two columns of rows in one frame, like the demo's tool list.
+	// Use the full row for identifiers and descriptions.
 	checklist: {
 		listStyle: "none",
 		margin: 0,
 		display: "grid",
-		gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 320px), 1fr))",
-		columnGap: space.s6,
+		gridTemplateColumns: "minmax(0, 1fr)",
 		padding: 0,
 	},
 	checkRow: {
@@ -3313,9 +3679,7 @@ const styles = stylex.create({
 		paddingInlineStart: 0,
 		minWidth: 0,
 	},
-	// The same unsaved mark as a grid cell: a dashed action outline. It reaches 8px past the row
-	// on each side (into the list's padding and column gap), so names never touch it and nothing
-	// in the row moves when it appears.
+	// Highlight staged rows without changing their height.
 	checkRowChanged: {
 		"::before": {
 			content: '""',
@@ -3344,7 +3708,7 @@ const styles = stylex.create({
 		alignItems: "center",
 		gap: 4,
 		flexShrink: 0,
-		height: 22,
+		minHeight: { default: 28, [coarse]: 44 },
 		paddingInline: 8,
 		borderWidth: 0,
 		borderRadius: geometry.cornerRound,
@@ -3387,25 +3751,12 @@ const styles = stylex.create({
 		color: colors.muted,
 		backgroundColor: "transparent",
 		fontWeight: 400,
-		// At rest a quiet muted label, text only; the icon, caret and edge appear on row hover,
-		// keyboard focus and touch screens (chipReveal handles the icon and caret).
 		boxShadow: {
 			default: "none",
 			":focus-visible": `inset 0 0 0 1px ${colors.controlBorderHover}`,
 			[stylex.when.ancestor(":hover")]:
 				`inset 0 0 0 1px ${colors.controlBorder}`,
 		},
-	},
-	// The icon and caret of a quiet state appear with the row's hover or the trigger's focus.
-	chipReveal: {
-		opacity: {
-			default: 0,
-			[stylex.when.ancestor(":hover")]: 1,
-			[stylex.when.ancestor(":focus-within")]: 1,
-			[coarse]: 1,
-		},
-		transitionProperty: { default: "opacity", [reducedMotion]: "none" },
-		transitionDuration: motion.fast,
 	},
 	chipInherited: {
 		backgroundColor: "transparent",
@@ -3464,7 +3815,7 @@ const styles = stylex.create({
 	placeholderLine: { height: 10, maxWidth: "100%" },
 	placeholderWidth: (percent: number) => ({ width: `${percent}%` }),
 	placeholderChip: { width: 72, height: 22, flexShrink: 0 },
-	placeholderValue: { width: 40, height: 10, marginTop: 5 },
+
 	// Refreshing over a shown catalog: a thin moving bar instead of a layout change.
 	refreshBar: {
 		position: "absolute",
@@ -3493,150 +3844,6 @@ const styles = stylex.create({
 		textAlign: "center",
 		fontSize: text.body,
 	},
-	// The agents' reach: its own card beside the tool panel.
-	reachPanel: {
-		display: "flex",
-		flexDirection: "column",
-		gap: space.s3,
-		minWidth: 0,
-		minHeight: 0,
-		padding: space.s4,
-		paddingTop: space.s3,
-		backgroundColor: colors.surface,
-		borderRadius: geometry.cornerCard,
-		boxShadow: elevation.low,
-		overflowY: { default: "auto", [mobile]: "visible" },
-	},
-	reachTitle: {
-		display: "block",
-		margin: 0,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 500,
-	},
-	reachList: {
-		listStyle: "none",
-		margin: 0,
-		padding: 0,
-		display: "grid",
-		// Items may shrink, so long agent names truncate instead of pushing the counts out.
-		gridTemplateColumns: "minmax(0, 1fr)",
-		gap: 2,
-	},
-	reachGroup: {
-		display: "grid",
-		gridTemplateColumns: "minmax(0, 1fr)",
-		gap: space.s1,
-		marginTop: space.s2,
-	},
-	reachDeviceName: {
-		flex: "0 1 auto",
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
-	},
-	// Group band: the shared band fill, 32px, a 12px/500 muted label and a "· N" count.
-	reachDevice: {
-		display: "flex",
-		alignItems: "center",
-		gap: 6,
-		minHeight: 32,
-		paddingInlineStart: space.s3,
-		paddingInlineEnd: space.s1,
-		borderRadius: geometry.cornerInset,
-		backgroundColor: colors.band,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 500,
-	},
-	// Pushes the device menu to the band's end.
-	reachDeviceCount: {
-		flexShrink: 0,
-		marginInlineEnd: "auto",
-		fontWeight: 400,
-		fontVariantNumeric: "tabular-nums",
-	},
-	reachItem: {
-		display: "grid",
-		gridTemplateColumns: "minmax(0, 1fr)",
-		minWidth: 0,
-		gap: 6,
-		width: "100%",
-		padding: `${space.s2} ${space.s3} 10px`,
-		boxSizing: "border-box",
-		borderWidth: 0,
-		borderRadius: geometry.cornerInset,
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.hoverOverlay,
-			":focus-visible": colors.hoverOverlay,
-		},
-		color: colors.text,
-		fontFamily: geometry.fontSans,
-		textAlign: "start",
-		cursor: "pointer",
-		outline: "none",
-	},
-	reachSelected: {
-		backgroundColor: {
-			default: colors.navSelected,
-			":hover": colors.navSelected,
-			":focus-visible": colors.navSelected,
-		},
-	},
-	reachHead: {
-		display: "flex",
-		justifyContent: "space-between",
-		gap: space.s2,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-	},
-	reachName: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s2,
-		flex: "1 1 auto",
-		fontWeight: 500,
-		minWidth: 0,
-	},
-	reachNameText: {
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
-	},
-	reachValue: {
-		color: colors.muted,
-		fontSize: text.meta,
-		fontVariantNumeric: "tabular-nums",
-		whiteSpace: "nowrap",
-	},
-	reachMeta: {
-		color: colors.action,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-	},
-	// A 3px full-width track under the label; selection is the row fill alone.
-	meter: {
-		display: "block",
-		height: 3,
-		borderRadius: 999,
-		backgroundColor: colors.line,
-		overflow: "hidden",
-	},
-	meterFill: {
-		display: "block",
-		height: "100%",
-		borderRadius: 999,
-		backgroundColor: `color-mix(in srgb, ${colors.action} 70%, transparent)`,
-		transitionProperty: { default: "width", [reducedMotion]: "none" },
-		transitionDuration: motion.slow,
-	},
-	meterWidth: (percent: number) => ({ width: `${percent}%` }),
-
 	modeMenu: { maxWidth: "min(320px, var(--available-width))" },
 	modeMenuLabel: {
 		display: "block",
@@ -3699,8 +3906,7 @@ const styles = stylex.create({
 	addError: { color: colors.bad },
 	// Pinned to the panel's bottom while there are unsaved edits: in a bounded panel it closes
 	// the column, and where the page scrolls (phones) it sticks to the viewport's bottom edge.
-	// Sticky to the editor card's bottom edge. Phones stack the reach card below that card, so
-	// the bar floats at the viewport's bottom there and stays reachable from either card.
+
 	saveBar: {
 		position: { default: "sticky", [mobile]: "fixed" },
 		bottom: { default: 0, [mobile]: "max(12px, env(safe-area-inset-bottom))" },

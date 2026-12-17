@@ -22,6 +22,7 @@ import {
 	accountAuthContext,
 	accountAuthHref,
 } from "@toolstile/ui/account-navigation";
+import { accessDraftKey } from "@toolstile/ui/access-rules";
 import { AuthLoading } from "@toolstile/ui/auth-loading";
 import { useSetupProgress } from "@toolstile/ui/setup";
 import type { SetupState } from "@toolstile/ui/setup-contract";
@@ -121,6 +122,7 @@ const navigationGroups = [
 const accessSearch = (search?: AccessSearch) => ({
 	server: search?.server,
 	capability: search?.capability,
+	toolStatus: search?.toolStatus,
 	query: search?.query,
 	agent: search?.agent,
 	status: undefined,
@@ -151,15 +153,13 @@ export function DashboardApp({
 	const pathname = useLocation({ select: (location) => location.pathname });
 	const session = useAccountSession();
 	const [accessDirty, setAccessDirty] = useState(false);
-	const firstConnection = useRef<string | undefined>(undefined);
+	const accessConnections = useRef<Snapshot["connections"]>([]);
 	const accessBlocker = useBlocker({
 		shouldBlockFn: ({ current, next }) =>
 			accessDirty &&
 			(current.pathname !== next.pathname ||
-				(("server" in current.search ? current.search.server : undefined) ??
-					firstConnection.current) !==
-					(("server" in next.search ? next.search.server : undefined) ??
-						firstConnection.current)),
+				accessDraftKey(current.search, accessConnections.current) !==
+					accessDraftKey(next.search, accessConnections.current)),
 		enableBeforeUnload: accessDirty,
 		withResolver: true,
 	});
@@ -181,7 +181,7 @@ export function DashboardApp({
 	const shownData = useRef(data);
 	shownData.current = data;
 	const notify = useToastFeedback(session.userId ?? "anonymous");
-	firstConnection.current = data?.connections[0]?.id;
+	accessConnections.current = data?.connections ?? [];
 	const [loading, setLoading] = useState(true);
 	const activeIdentity = useRef(session.userId);
 	activeIdentity.current = session.userId;
@@ -381,6 +381,7 @@ export function DashboardApp({
 				accessView={{
 					server: search.server,
 					capability: search.capability,
+					toolStatus: search.toolStatus,
 					query: search.query,
 					agent: search.agent,
 				}}
