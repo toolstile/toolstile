@@ -1,0 +1,56 @@
+name: Executable
+
+# Builds the single executable on each platform, runs its lifecycle, attests it and
+# keeps it as a run artifact. Called by ci.yml (edge) and release.yml (tags).
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version the executable prints
+        required: true
+        type: string
+permissions: {}
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Keep the pnpm store in this job's temporary directory
+        run: echo "pnpm_config_store_dir=$RUNNER_TEMP/pnpm-store-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          version: 1.5.1
+          node-version: 26.13.1
+          run-install: false
+      - name: Install frozen dependencies
+        run: vp install --frozen-lockfile
+      - name: Build the executable and run its lifecycle
+        env:
+          TOOLSTILE_VERSION: ${{ inputs.version }}
+        run: |
+          vp run build:binary --compress
+          vp run test:binary
+      # toolstile-server-<os>-<arch>.br is what `npx toolstile server` downloads, and the
+      # .sha256 file holds the digest of the decompressed executable.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/toolstile-server-*.br
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: executable-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/toolstile-server-*.br
+            dist/toolstile-server-*.sha256
+          if-no-files-found: error
+          retention-days: 7
