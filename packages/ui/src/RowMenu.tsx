@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { DotsThreeIcon, type Icon } from "@phosphor-icons/react";
+import { CaretDownIcon, DotsThreeIcon, type Icon } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
 import { Fragment } from "react";
 import { controls } from "./Control.styles";
@@ -16,12 +16,14 @@ export type RowMenuItem = {
 /** Overflow menu for secondary row actions. Destructive items render last, after a separator. */
 export function RowMenu({
 	label,
+	triggerText,
 	items,
 	disabled,
 	size,
 }: {
 	/** Accessible name for the trigger, e.g. "More actions for Linear". */
 	label: string;
+	triggerText?: string;
 	items: RowMenuItem[];
 	disabled?: boolean;
 	/** `small` is a 28px trigger (44 on coarse pointers) for dense headers. */
@@ -39,15 +41,22 @@ export function RowMenu({
 					controls.button,
 					controls.quiet,
 					size === "small" && controls.small,
-					controls.iconOnly,
+					!triggerText && controls.iconOnly,
 					styles.trigger,
 				)}
 			>
-				<DotsThreeIcon
-					size={size === "small" ? 16 : 18}
-					weight="bold"
-					aria-hidden="true"
-				/>
+				{triggerText ? (
+					<>
+						{triggerText}
+						<CaretDownIcon size={14} aria-hidden="true" />
+					</>
+				) : (
+					<DotsThreeIcon
+						size={size === "small" ? 16 : 18}
+						weight="bold"
+						aria-hidden="true"
+					/>
+				)}
 			</Menu.Trigger>
 			<Menu.Portal>
 				<Menu.Positioner

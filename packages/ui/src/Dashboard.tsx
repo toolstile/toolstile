@@ -98,7 +98,7 @@ const descriptions: Record<string, string> = {
 	connections:
 		"Connect MCP servers once, then choose which agents can use each",
 	devices: "Agents grouped by the device they run on",
-	access: "What each agent may use on each MCP connection",
+	access: "Choose what agents can use on MCP connections.",
 	activity: "Recent requests through the gateway",
 };
 

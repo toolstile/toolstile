@@ -18,7 +18,6 @@ export function AccessPage() {
 		loadCatalog,
 		accessView,
 		onAccessViewChange,
-		renderAccessLink,
 		everyoneAccess,
 		loadStarters,
 		reportAccessDirty,
@@ -43,7 +42,6 @@ export function AccessPage() {
 			busy={busy}
 			save={run}
 			reload={reload}
-			renderLink={renderAccessLink}
 			onDirtyChange={reportAccessDirty}
 			onSignIn={(connectionId) =>
 				onDialogChange("upstream-oauth", { connectionId })

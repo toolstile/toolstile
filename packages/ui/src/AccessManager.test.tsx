@@ -150,7 +150,6 @@ describe("access grid tool cells", () => {
 				busy={false}
 				save={async () => true}
 				reload={async () => undefined}
-				renderLink={({ children }) => children}
 				onDirtyChange={() => undefined}
 				onSignIn={() => undefined}
 				onConnectAgent={() => undefined}
@@ -231,7 +230,6 @@ describe("access grid tool cells", () => {
 				busy={false}
 				save={async () => true}
 				reload={async () => undefined}
-				renderLink={({ children }) => children}
 				onDirtyChange={() => undefined}
 				onSignIn={() => undefined}
 				onConnectAgent={() => undefined}
@@ -261,7 +259,6 @@ describe("access grid tool cells", () => {
 				busy={false}
 				save={async () => true}
 				reload={async () => undefined}
-				renderLink={({ children }) => children}
 				onDirtyChange={() => undefined}
 				onSignIn={() => undefined}
 				onConnectAgent={() => undefined}
@@ -316,7 +313,6 @@ describe("access grid tool cells", () => {
 				busy={false}
 				save={async () => true}
 				reload={async () => undefined}
-				renderLink={({ children }) => children}
 				onDirtyChange={() => undefined}
 				onSignIn={() => undefined}
 				onConnectAgent={() => undefined}
@@ -336,7 +332,6 @@ describe("access grid tool cells", () => {
 				busy={false}
 				save={async () => true}
 				reload={async () => undefined}
-				renderLink={({ children }) => children}
 				onDirtyChange={() => undefined}
 				onSignIn={() => undefined}
 				onConnectAgent={() => undefined}
@@ -356,12 +351,10 @@ describe("access grid tool cells", () => {
 				{ agentId: "a1", connectionId: "c1", rules: rules({ full: true }) },
 			],
 		};
-		expect(render(ready, full)).toContain(
-			"“Everything” allows unset tools unless Everyone blocks them or requires approval.",
-		);
+		expect(render(ready, full)).toContain("“Everything” allows unset tools.");
 	});
 
-	it("keeps “Everything” and add-by-name under More options, open while in use", () => {
+	it("keeps manual entry collapsed until needed", () => {
 		const closed = render();
 		expect(closed).toMatch(/aria-expanded="false"[^>]*>.*More options/);
 		expect(closed).toMatch(/id="[^"]*-more" hidden=""/);
@@ -372,7 +365,7 @@ describe("access grid tool cells", () => {
 			],
 		};
 		expect(render(ready, full)).toMatch(
-			/aria-expanded="true"[^>]*>.*More options/,
+			/aria-expanded="false"[^>]*>.*More options/,
 		);
 		// Adding by name is the only way in while the list is not loaded.
 		expect(
@@ -392,7 +385,7 @@ describe("access grid tool cells", () => {
 		);
 		expect(html.match(/Always available/g)).toHaveLength(3);
 		// They are not counted with the connection's tools.
-		expect(html).toContain("Tools 3");
+		expect(html).toContain("All tools 3");
 		// They are not on the resources tab.
 		const resources = renderToStaticMarkup(
 			<AccessManager
@@ -405,7 +398,6 @@ describe("access grid tool cells", () => {
 				busy={false}
 				save={async () => true}
 				reload={async () => undefined}
-				renderLink={({ children }) => children}
 				onDirtyChange={() => undefined}
 				onSignIn={() => undefined}
 				onConnectAgent={() => undefined}

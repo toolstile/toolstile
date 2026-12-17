@@ -22,6 +22,10 @@ import {
 	accountAuthContext,
 	accountAuthHref,
 } from "@toolstile/ui/account-navigation";
+import {
+	accessDraftKey,
+	defaultAccessConnection,
+} from "@toolstile/ui/access-rules";
 import { AuthLoading } from "@toolstile/ui/auth-loading";
 import { useSetupProgress } from "@toolstile/ui/setup";
 import type { SetupState } from "@toolstile/ui/setup-contract";
@@ -121,6 +125,7 @@ const navigationGroups = [
 const accessSearch = (search?: AccessSearch) => ({
 	server: search?.server,
 	capability: search?.capability,
+	toolStatus: search?.toolStatus,
 	query: search?.query,
 	agent: search?.agent,
 	status: undefined,
@@ -156,10 +161,8 @@ export function DashboardApp({
 		shouldBlockFn: ({ current, next }) =>
 			accessDirty &&
 			(current.pathname !== next.pathname ||
-				(("server" in current.search ? current.search.server : undefined) ??
-					firstConnection.current) !==
-					(("server" in next.search ? next.search.server : undefined) ??
-						firstConnection.current)),
+				accessDraftKey(current.search, firstConnection.current) !==
+					accessDraftKey(next.search, firstConnection.current)),
 		enableBeforeUnload: accessDirty,
 		withResolver: true,
 	});
@@ -181,7 +184,9 @@ export function DashboardApp({
 	const shownData = useRef(data);
 	shownData.current = data;
 	const notify = useToastFeedback(session.userId ?? "anonymous");
-	firstConnection.current = data?.connections[0]?.id;
+	firstConnection.current = data
+		? defaultAccessConnection(data.connections)?.id
+		: undefined;
 	const [loading, setLoading] = useState(true);
 	const activeIdentity = useRef(session.userId);
 	activeIdentity.current = session.userId;
@@ -381,6 +386,7 @@ export function DashboardApp({
 				accessView={{
 					server: search.server,
 					capability: search.capability,
+					toolStatus: search.toolStatus,
 					query: search.query,
 					agent: search.agent,
 				}}
