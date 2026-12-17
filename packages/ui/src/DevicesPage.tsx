@@ -1,4 +1,7 @@
+import { Popover } from "@base-ui/react/popover";
 import {
+	CaretDownIcon,
+	CaretRightIcon,
 	DesktopTowerIcon,
 	HardDrivesIcon,
 	type Icon,
@@ -10,21 +13,28 @@ import {
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
 import type { Rules, Snapshot } from "@toolstile/api/contract";
-import { Fragment, type ReactNode, type SyntheticEvent, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useState } from "react";
 import { AgentMark } from "./AgentMark";
 import { agentAccessSummaries } from "./access-rules";
 import { ConnectionMark } from "./ConnectionMark";
 import { darkMonochrome } from "./ConnectorLogo";
 import { controls } from "./Control.styles";
-import { dashboardStyles as styles } from "./Dashboard.styles";
 import { type AccessLinkRenderer, useDashboard } from "./DashboardContext";
 import { formatExpiry, formatFullDate } from "./format";
 import { InlineRename } from "./InlineRename";
 import { layout } from "./Layout.styles";
+import { popupClassName, popupStyles } from "./Popup.styles";
 import { EmptyState } from "./Primitives";
 import { StatusBadge } from "./StatusBadge";
 import { Tooltip } from "./Tooltip";
-import { colors, geometry, space, text } from "./tokens.stylex";
+import {
+	colors,
+	elevation,
+	geometry,
+	size,
+	space,
+	text,
+} from "./tokens.stylex";
 
 /** A laptop, server or desktop glyph guessed from the device name; only decoration. */
 function deviceIcon(label: string): Icon {
@@ -35,8 +45,13 @@ function deviceIcon(label: string): Icon {
 }
 
 const week = 7 * 24 * 60 * 60 * 1000;
+const reducedMotion = "@media (prefers-reduced-motion: reduce)";
 
-/** The devices page: agents grouped by the device they run on. Every action is one click. */
+/**
+ * The devices page: each device is a heading over a grid of equal-height agent cards. A card
+ * shows the agent's name and its MCP connections as an avatar group; the group opens the
+ * connection list with each one's access summary. Every action is one click.
+ */
 export function DevicesPage() {
 	const {
 		data,
@@ -53,32 +68,33 @@ export function DevicesPage() {
 		renderAccessLink,
 		catalogs,
 	} = useDashboard();
+	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+	const toggle = (id: string) =>
+		setCollapsed((current) => {
+			const next = new Set(current);
+			if (!next.delete(id)) next.add(id);
+			return next;
+		});
 	return (
 		<>
 			{data.devices.length ? (
-				<div {...stylex.props(layout.list)}>
+				<div {...stylex.props(local.devices)}>
 					{data.devices.map((d) => {
 						const agents = data.agents.filter((a) => a.deviceId === d.id);
+						const open = !collapsed.has(d.id);
+						const gridId = `device-agents-${d.id}`;
+						const DeviceIcon = deviceIcon(d.label);
 						return (
-							<Fragment key={d.id}>
+							<section key={d.id} aria-label={d.label}>
 								<div
 									data-rename-anchor={d.id}
-									{...stylex.props(
-										stylex.defaultMarker(),
-										layout.listGroupHeader,
-										local.deviceHeader,
-									)}
+									{...stylex.props(stylex.defaultMarker(), local.deviceHeader)}
 								>
-									{(() => {
-										const DeviceIcon = deviceIcon(d.label);
-										return (
-											<DeviceIcon
-												size={16}
-												aria-hidden="true"
-												{...stylex.props(local.deviceIcon)}
-											/>
-										);
-									})()}
+									<DeviceIcon
+										size={16}
+										aria-hidden="true"
+										{...stylex.props(local.deviceIcon)}
+									/>
 									<h2 {...stylex.props(local.deviceTitle)}>
 										{renaming?.kind === "device" && renaming.id === d.id ? (
 											<InlineRename
@@ -90,7 +106,6 @@ export function DevicesPage() {
 											/>
 										) : (
 											<RenameTrigger
-												overlay
 												label={d.label}
 												disabled={busy}
 												onClick={() =>
@@ -99,74 +114,113 @@ export function DevicesPage() {
 											/>
 										)}
 									</h2>
-									<span {...stylex.props(local.deviceCount)}>
-										<span aria-hidden="true">· </span>
-										{agents.length === 1
-											? "1 agent"
-											: `${agents.length} agents`}
-									</span>
-									<IconAction
-										label="Create an agent token"
-										icon={TerminalWindowIcon}
-										disabled={busy}
-										onClick={() => createToken(d.id)}
-									/>
-									<IconAction
-										label="Remove device"
-										icon={TrashIcon}
-										danger
-										disabled={busy}
-										onClick={() => {
-											const count = agents.length;
-											confirm({
-												title: `Remove ${d.label}?`,
-												body: count
-													? `Removes this device and its ${count} ${count === 1 ? "agent" : "agents"}. Their access stops immediately.`
-													: "Removes this device.",
-												confirmLabel: "Remove device",
-												success: "Device removed",
-												work: () => api.revokeDevice({ id: d.id }),
-											});
-										}}
-									/>
-								</div>
-								{agents.map((a) => (
-									<div
-										data-rename-anchor={a.id}
+									<button
+										type="button"
+										aria-expanded={open}
+										aria-controls={gridId}
+										aria-label={`${open ? "Hide" : "Show"} agents on ${d.label}`}
+										title={open ? "Hide agents" : "Show agents"}
+										onClick={() => toggle(d.id)}
 										{...stylex.props(
-											stylex.defaultMarker(),
-											layout.listRow,
-											local.agentRow,
+											controls.button,
+											controls.quiet,
+											controls.small,
+											controls.iconOnly,
+											local.mutedIcon,
 										)}
-										key={a.id}
 									>
-										<AgentMark label={a.label} />
-										<div {...stylex.props(local.agentText)}>
-											<span {...stylex.props(local.agentTitle)}>
-												{renaming?.kind === "agent" && renaming.id === a.id ? (
-													<InlineRename
-														label={a.label}
-														fieldLabel="Agent name"
-														busy={busy}
-														onSave={(label) => rename("agent", a.id, label)}
-														onCancel={() => finishRename(a.id)}
-													/>
-												) : (
-													<RenameTrigger
-														label={a.label}
-														disabled={busy}
-														onClick={() =>
-															setRenaming({ kind: "agent", id: a.id })
-														}
-													/>
+										<CaretDownIcon
+											size={14}
+											aria-hidden="true"
+											{...stylex.props(local.caret, !open && local.caretClosed)}
+										/>
+									</button>
+									<span {...stylex.props(local.deviceActions)}>
+										<IconAction
+											label="Create an agent token"
+											icon={TerminalWindowIcon}
+											disabled={busy}
+											onClick={() => createToken(d.id)}
+										/>
+										<IconAction
+											label="Remove device"
+											icon={TrashIcon}
+											danger
+											disabled={busy}
+											onClick={() => {
+												const count = agents.length;
+												confirm({
+													title: `Remove ${d.label}?`,
+													body: count
+														? `Removes this device and its ${count} ${count === 1 ? "agent" : "agents"}. Their access stops immediately.`
+														: "Removes this device.",
+													confirmLabel: "Remove device",
+													success: "Device removed",
+													work: () => api.revokeDevice({ id: d.id }),
+												});
+											}}
+										/>
+									</span>
+								</div>
+								<div
+									id={gridId}
+									hidden={!open}
+									{...stylex.props(local.agentGrid)}
+								>
+									{agents.map((a) => {
+										const remove = () =>
+											confirm({
+												title: `Remove ${a.label}?`,
+												body: "Stops this agent's access immediately.",
+												confirmLabel: "Remove agent",
+												success: "Agent removed",
+												work: () => api.revokeAgent({ id: a.id }),
+											});
+										return (
+											<article
+												key={a.id}
+												aria-label={`${a.label} on ${d.label}`}
+												data-rename-anchor={a.id}
+												{...stylex.props(
+													stylex.defaultMarker(),
+													local.agentCard,
 												)}
-											</span>
-											<div {...stylex.props(local.meta)}>
+											>
+												<AgentMark label={a.label} size={28} />
+												<div {...stylex.props(local.agentText)}>
+													<h3 {...stylex.props(local.agentTitle)}>
+														{renaming?.kind === "agent" &&
+														renaming.id === a.id ? (
+															<InlineRename
+																label={a.label}
+																fieldLabel="Agent name"
+																busy={busy}
+																onSave={(label) => rename("agent", a.id, label)}
+																onCancel={() => finishRename(a.id)}
+															/>
+														) : (
+															<RenameTrigger
+																label={a.label}
+																truncate
+																disabled={busy}
+																onClick={() =>
+																	setRenaming({ kind: "agent", id: a.id })
+																}
+															/>
+														)}
+													</h3>
+													<AgentState
+														revoked={a.revoked}
+														expiresAt={a.expiresAt}
+													/>
+												</div>
 												<AgentAccess
 													data={data}
 													catalogs={catalogs}
 													agentId={a.id}
+													agentLabel={`${a.label} on ${d.label}`}
 													renderLink={renderAccessLink}
+													busy={busy}
 													onGrant={() =>
 														onAccessViewChange(
 															{ server: undefined },
@@ -174,39 +228,18 @@ export function DevicesPage() {
 															a.id,
 														)
 													}
+													onRemove={remove}
 												/>
-											</div>
-										</div>
-										<AgentState revoked={a.revoked} expiresAt={a.expiresAt} />
-										<IconAction
-											label="Remove agent"
-											icon={TrashIcon}
-											danger
-											disabled={busy}
-											onClick={() =>
-												confirm({
-													title: `Remove ${a.label}?`,
-													body: "Stops this agent's access immediately.",
-													confirmLabel: "Remove agent",
-													success: "Agent removed",
-													work: () => api.revokeAgent({ id: a.id }),
-												})
-											}
-										/>
-									</div>
-								))}
-								{!agents.length && (
-									<p
-										{...stylex.props(
-											layout.listRow,
-											local.agentRow,
-											local.empty,
-										)}
-									>
-										No agents connected yet
-									</p>
-								)}
-							</Fragment>
+											</article>
+										);
+									})}
+									{!agents.length && (
+										<p {...stylex.props(local.empty)}>
+											No agents connected yet
+										</p>
+									)}
+								</div>
+							</section>
 						);
 					})}
 				</div>
@@ -236,37 +269,39 @@ function RenameTrigger({
 	label,
 	disabled,
 	onClick,
-	overlay = false,
+	truncate = false,
 }: {
 	label: string;
 	disabled: boolean;
 	onClick(): void;
-	/** The pencil takes no room at rest, so text that follows the name sits close to it. */
-	overlay?: boolean;
+	/**
+	 * One line with an ellipsis for names inside a fixed-width card; the title keeps the rest.
+	 * The pencil would take the name's room, so a hover wash shows the name can be edited.
+	 */
+	truncate?: boolean;
 }) {
 	return (
 		<button
 			type="button"
-			title="Rename"
+			title={truncate ? `Rename ${label}` : "Rename"}
 			disabled={disabled}
 			onClick={onClick}
 			data-rename-trigger=""
-			{...stylex.props(
-				local.renameTrigger,
-				overlay && local.renameTriggerOverlay,
-			)}
+			{...stylex.props(local.renameTrigger, truncate && local.renameInCard)}
 		>
-			{label}
-			<PencilSimpleIcon
-				size={12}
-				aria-hidden="true"
-				{...stylex.props(local.renameIcon, overlay && local.renameIconOverlay)}
-			/>
+			<span {...stylex.props(truncate && local.truncate)}>{label}</span>
+			{truncate ? null : (
+				<PencilSimpleIcon
+					size={12}
+					aria-hidden="true"
+					{...stylex.props(local.renameIcon)}
+				/>
+			)}
 		</button>
 	);
 }
 
-/** A small icon-only row action labelled by a tooltip. */
+/** A small icon-only action labelled by a tooltip, shown while its row or card is pointed at. */
 function IconAction({
 	label,
 	icon: IconComponent,
@@ -303,7 +338,7 @@ function IconAction({
 }
 
 /**
- * The agent's authorization state, once, on the right: revoked, expired or expiring as a status,
+ * The agent's authorization state under its name: revoked, expired or expiring as a status,
  * with the full date in the title. Agents without an expiry show nothing.
  */
 function AgentState({
@@ -324,6 +359,7 @@ function AgentState({
 			/>
 		);
 	}
+	if (!badge) return null;
 	return (
 		<span
 			title={expiresAt && !revoked ? formatFullDate(expiresAt) : undefined}
@@ -334,38 +370,36 @@ function AgentState({
 	);
 }
 
-/** A chip's 14px logo drawn straight on the chip, or the letter mark when there is none. */
-function ChipLogo({
+/** A connection logo cropped to a circle for the avatar group, or the letter mark. */
+function ConnectionAvatar({
 	label,
 	url,
 	logoUrl,
+	size,
 }: {
 	label: string;
 	url: string;
 	logoUrl?: string | null;
+	size: number;
 }) {
 	const [mono, setMono] = useState(false);
 	if (!logoUrl?.startsWith("/connector-logos/"))
-		return <ConnectionMark label={label} url={url} size={14} />;
+		return <ConnectionMark label={label} url={url} size={size} />;
 	return (
 		<img
 			src={logoUrl}
 			alt=""
-			width={14}
-			height={14}
+			width={size}
+			height={size}
 			decoding="async"
 			onLoad={(event: SyntheticEvent<HTMLImageElement>) =>
 				setMono(darkMonochrome(event.currentTarget))
 			}
-			{...stylex.props(local.chipLogo, mono && local.chipLogoMono)}
+			{...stylex.props(local.logoImage, mono && local.logoMono)}
 		/>
 	);
 }
 
-/**
- * An agent's access as one scannable line: a logo per MCP connection, each linking to that
- * connection's access page with its exact summary as the label, then a short count.
- */
 /**
  * How many of a connection's tools a limited grant allows, as "13/31" when the catalog is
  * known in this browser, else "13". Undefined when the grant names no tools.
@@ -392,154 +426,249 @@ function allowedFraction(
 	return total ? `${allowed.size}/${total}` : String(allowed.size);
 }
 
+/** Circles in an avatar group: four connections, or three and "+N" for the rest. */
+const avatarSlots = 4;
+
+/**
+ * An agent's access as an avatar group of its MCP connections, so every card keeps one height.
+ * Hover, focus or a tap opens the list: each connection links to its access page with the
+ * exact summary and any tool limit, followed by the agent's own actions.
+ */
 function AgentAccess({
 	data,
 	catalogs,
 	agentId,
+	agentLabel,
 	renderLink,
+	busy,
 	onGrant,
+	onRemove,
 }: {
 	data: Snapshot;
 	catalogs: ReturnType<typeof useDashboard>["catalogs"];
 	agentId: string;
+	/** "Codex on Akshits-Mac-mini", naming the agent in the trigger and its actions. */
+	agentLabel: string;
 	renderLink: AccessLinkRenderer;
+	busy: boolean;
 	onGrant(): void;
+	onRemove(): void;
 }) {
 	const summaries = agentAccessSummaries(data, agentId);
 	if (!summaries.length) {
 		return (
-			<span {...stylex.props(local.accessLine)}>
-				No access yet<span aria-hidden="true"> · </span>
-				<button
-					type="button"
-					onClick={onGrant}
-					{...stylex.props(styles.agentAccessLink, local.grantAccess)}
-				>
+			<span {...stylex.props(local.access)}>
+				<button type="button" onClick={onGrant} {...stylex.props(local.grant)}>
 					Grant access
+					<span {...stylex.props(layout.visuallyHidden)}>
+						{` to ${agentLabel}`}
+					</span>
 				</button>
+				<span {...stylex.props(local.hoverOnly)}>
+					<IconAction
+						label="Remove agent"
+						icon={TrashIcon}
+						danger
+						disabled={busy}
+						onClick={onRemove}
+					/>
+				</span>
 			</span>
 		);
 	}
-	const className =
-		stylex.props(styles.agentAccessLink, local.logoLink).className ?? "";
+	const shown = summaries.slice(
+		0,
+		summaries.length > avatarSlots ? avatarSlots - 1 : avatarSlots,
+	);
+	const more = summaries.length - shown.length;
+	const linkClass = stylex.props(local.popupLink).className ?? "";
 	return (
-		<span {...stylex.props(local.accessLine)}>
-			<span {...stylex.props(local.logos)}>
-				{summaries.map(({ connection, summary }) => (
-					<Fragment key={connection.id}>
-						{renderLink({
-							server: connection.id,
-							agentId,
-							className,
-							children: (
-								<span
-									title={`${connection.label}: ${summary}`}
-									{...stylex.props(local.logo)}
-								>
-									<ChipLogo
-										label={connection.label}
-										url={connection.url}
-										logoUrl={connection.logoUrl}
-									/>
-									{connection.label}
-									<span {...stylex.props(layout.visuallyHidden)}>
-										{`: ${summary}`}
-									</span>
-									{summary === "full access"
-										? null
-										: (() => {
-												// Limited access: allowed of total tools; the exact limit is in the title.
-												const catalog = catalogs[connection.id];
-												const fraction = allowedFraction(
-													data,
-													agentId,
-													connection.id,
-													catalog?.status === "ready"
-														? catalog.data.tools.length
-														: undefined,
-												);
-												return fraction ? (
-													<span
-														aria-hidden="true"
-														{...stylex.props(local.limited)}
-													>
-														{fraction}
+		<Popover.Root>
+			<Popover.Trigger
+				openOnHover
+				delay={150}
+				closeDelay={150}
+				aria-label={`MCP connections for ${agentLabel}`}
+				{...stylex.props(local.access, local.stackTrigger)}
+			>
+				<span aria-hidden="true" {...stylex.props(local.stack)}>
+					{shown.map(({ connection }) => (
+						<span key={connection.id} {...stylex.props(local.avatar)}>
+							<ConnectionAvatar
+								label={connection.label}
+								url={connection.url}
+								logoUrl={connection.logoUrl}
+								size={18}
+							/>
+						</span>
+					))}
+					{more > 0 ? (
+						<span {...stylex.props(local.avatar, local.avatarMore)}>
+							+{more}
+						</span>
+					) : null}
+				</span>
+				<CaretRightIcon
+					size={12}
+					aria-hidden="true"
+					{...stylex.props(local.stackCaret)}
+				/>
+			</Popover.Trigger>
+			<Popover.Portal>
+				<Popover.Positioner
+					side="bottom"
+					align="end"
+					sideOffset={4}
+					collisionPadding={8}
+					{...stylex.props(popupStyles.positioner)}
+				>
+					<Popover.Popup
+						className={popupClassName(popupStyles.menu, local.popup)}
+					>
+						<Popover.Title {...stylex.props(layout.visuallyHidden)}>
+							{`MCP connections for ${agentLabel}`}
+						</Popover.Title>
+						<ul {...stylex.props(local.popupList)}>
+							{summaries.map(({ connection, summary }) => {
+								const catalog = catalogs[connection.id];
+								const fraction =
+									summary === "full access"
+										? undefined
+										: allowedFraction(
+												data,
+												agentId,
+												connection.id,
+												catalog?.status === "ready"
+													? catalog.data.tools.length
+													: undefined,
+											);
+								return (
+									<li key={connection.id}>
+										{renderLink({
+											server: connection.id,
+											agentId,
+											className: linkClass,
+											children: (
+												<>
+													<span {...stylex.props(local.popupAvatar)}>
+														<ConnectionAvatar
+															label={connection.label}
+															url={connection.url}
+															logoUrl={connection.logoUrl}
+															size={20}
+														/>
 													</span>
-												) : null;
-											})()}
-								</span>
-							),
-						})}
-					</Fragment>
-				))}
-			</span>
-		</span>
+													<span {...stylex.props(local.popupName)}>
+														{connection.label}
+													</span>
+													<span
+														title={summary}
+														{...stylex.props(local.popupMeta)}
+													>
+														{fraction ? `${fraction} tools` : summary}
+													</span>
+												</>
+											),
+										})}
+									</li>
+								);
+							})}
+						</ul>
+						<div {...stylex.props(popupStyles.separator)} />
+						<button
+							type="button"
+							disabled={busy}
+							onClick={onRemove}
+							{...stylex.props(
+								popupStyles.item,
+								local.popupAction,
+								popupStyles.danger,
+							)}
+						>
+							<TrashIcon size={16} aria-hidden="true" />
+							Remove agent
+						</button>
+					</Popover.Popup>
+				</Popover.Positioner>
+			</Popover.Portal>
+		</Popover.Root>
 	);
 }
 
 const mobile = "@media (max-width: 760px)";
+const coarse = "@media (pointer: coarse)";
 
 const local = stylex.create({
-	// The shared group band (colors.band), so each device reads as a label over its agents.
+	devices: { display: "flex", flexDirection: "column", gap: space.s5 },
+	// A flat heading on the page: the device icon, its name and the fold toggle; the device's
+	// own actions show on hover or focus.
 	deviceHeader: {
+		display: "flex",
+		alignItems: "center",
+		gap: space.s2,
 		minHeight: 32,
-		paddingBlock: 0,
-		backgroundColor: colors.band,
-		marginTop: { default: space.s1, ":first-child": 0 },
+		marginBottom: space.s2,
+		minWidth: 0,
 	},
 	deviceIcon: { flexShrink: 0, color: colors.muted },
 	deviceTitle: {
 		minWidth: 0,
 		margin: 0,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
+		fontSize: text.sectionTitle,
+		lineHeight: text.sectionTitleLeading,
 		fontWeight: 500,
 		overflowWrap: "anywhere",
 	},
-	// Follows the name; slides aside while the overlaid rename pencil shows.
-	deviceCount: {
-		flex: "1 1 auto",
-		transform: {
-			default: "none",
-			[stylex.when.ancestor(":hover")]: "translateX(20px)",
-			[stylex.when.ancestor(":focus-within")]: "translateX(20px)",
-		},
-		transitionProperty: {
-			default: "transform",
-			"@media (prefers-reduced-motion: reduce)": "none",
-		},
+	deviceActions: { display: "flex", alignItems: "center", gap: 2 },
+	caret: {
+		transitionProperty: { default: "transform", [reducedMotion]: "none" },
 		transitionDuration: "120ms",
-		minWidth: 0,
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 400,
-		fontVariantNumeric: "tabular-nums",
 	},
-	// Agent icons share the device icon's 16px edge; the band above already groups them.
-	agentRow: {
-		minHeight: 56,
-		paddingBlock: 6,
-		paddingInlineStart: { default: space.s4, [mobile]: space.s3 },
+	caretClosed: { transform: "rotate(-90deg)" },
+	// Equal columns that keep each card at least 200px wide; five across a wide page.
+	agentGrid: {
+		display: { default: "grid", ":is([hidden])": "none" },
+		gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 200px), 1fr))",
+		gap: { default: space.s3, [mobile]: space.s2 },
 	},
-	agentText: { flex: "1 1 auto", minWidth: 0 },
-	// The name, then any expiry or revocation right after the rename pencil's slot.
-	agentTitle: {
+	// One height for every agent, however many connections it has.
+	agentCard: {
+		position: "relative",
 		display: "flex",
 		alignItems: "center",
-		flexWrap: "wrap",
-		columnGap: space.s1,
-		fontWeight: 500,
-		overflowWrap: "anywhere",
+		gap: space.s1,
+		boxSizing: "border-box",
+		height: { default: 60, [coarse]: 64 },
+		minWidth: 0,
+		paddingInlineStart: 10,
+		paddingInlineEnd: space.s1,
+		backgroundColor: colors.surface,
+		borderRadius: geometry.cornerCard,
+		boxShadow: elevation.low,
 	},
-	// Looks like the plain name; the pencil and a faint wash show it can be edited.
+	agentText: {
+		flex: "1 1 auto",
+		display: "flex",
+		flexDirection: "column",
+		minWidth: 0,
+		marginInlineStart: 6,
+	},
+	agentTitle: {
+		display: "flex",
+		minWidth: 0,
+		margin: 0,
+		fontSize: text.body,
+		lineHeight: "20px",
+		fontWeight: 500,
+	},
+	// Looks like the plain name; the pencil shows it can be edited.
 	renameTrigger: {
 		display: "inline-flex",
 		alignItems: "center",
 		// 12px, so the save button that replaces the pencil sits clear of the edit field.
-		gap: space.s3,
+		gap: space.s2,
 		maxWidth: "100%",
+		minWidth: 0,
 		padding: 0,
 		borderStyle: "none",
 		borderRadius: geometry.cornerSmall,
@@ -553,17 +682,27 @@ const local = stylex.create({
 		overflowWrap: "anywhere",
 		cursor: { default: "pointer", ":disabled": "not-allowed" },
 	},
-	renameTriggerOverlay: { position: "relative" },
-	renameIconOverlay: {
-		position: "absolute",
-		insetInlineStart: "calc(100% + 8px)",
-		top: "50%",
-		marginTop: -6,
+	renameInCard: {
+		marginInline: -4,
+		paddingInline: 4,
+		borderRadius: geometry.cornerSmall,
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-visible": colors.hoverOverlay,
+		},
+		outline: "none",
+	},
+	truncate: {
+		minWidth: 0,
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+		whiteSpace: "nowrap",
 	},
 	renameIcon: {
 		flexShrink: 0,
 		color: colors.muted,
-		// Shown while the row is hovered or focused; always faintly visible without hover.
+		// Shown while the name is hovered or focused; faintly visible without hover.
 		opacity: {
 			default: 0,
 			"@media (hover: none)": 0.6,
@@ -571,7 +710,7 @@ const local = stylex.create({
 			[stylex.when.ancestor(":focus-within")]: 1,
 		},
 	},
-	// Row action colours; `revealed` hides them until the row is pointed at or focused.
+	// Action colours; `revealed` hides them until the card or heading is pointed at or focused.
 	mutedIcon: {
 		color: {
 			default: colors.muted,
@@ -586,108 +725,184 @@ const local = stylex.create({
 			":focus-visible": colors.bad,
 		},
 	},
-	accessLine: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s2,
-		minWidth: 0,
-	},
-	logos: {
-		display: "inline-flex",
-		alignItems: "center",
-		flexWrap: "wrap",
-		columnGap: space.s2,
-		rowGap: space.s1,
-		minWidth: 0,
-	},
-	// A borderless tinted chip per connection, linking to its access page: logo, name and any
-	// limit in muted text. The tint shifts to the accent on hover instead of drawing an edge.
-	logoLink: {
-		display: "inline-flex",
-		alignItems: "center",
-		height: 22,
-		paddingInline: 7,
-		borderRadius: geometry.cornerSmall,
-		backgroundColor: {
-			default: `color-mix(in srgb, ${colors.text} 5%, transparent)`,
-			":hover": `color-mix(in srgb, ${colors.action} 12%, transparent)`,
-			":focus-visible": `color-mix(in srgb, ${colors.action} 12%, transparent)`,
-		},
-		textDecoration: "none",
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		color: {
-			default: colors.text,
-			":hover": colors.action,
-			":focus-visible": colors.action,
-		},
-	},
-	logo: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: 6,
-		whiteSpace: "nowrap",
-	},
-	chipLogo: {
-		display: "block",
-		flexShrink: 0,
-		width: 14,
-		height: 14,
-		objectFit: "contain",
-	},
-	// --theme-dark is 0 or 1, so dark marks invert only in dark mode.
-	chipLogoMono: { filter: "invert(calc(var(--theme-dark) * 0.92))" },
-	// Meta: 12px muted sans with tabular numerals, quieter than the connection name.
-	limited: {
-		flexShrink: 0,
-		color: colors.muted,
-		fontFamily: geometry.fontSans,
-		fontSize: 12,
-		lineHeight: "16px",
-		fontVariantNumeric: "tabular-nums",
-	},
-	// Hidden until the row is pointed at or holds focus; touch screens always show them.
+	// Hidden until the card is pointed at or holds focus; touch screens always show them.
 	revealed: {
 		opacity: {
 			default: 0,
 			[stylex.when.ancestor(":hover")]: 1,
 			[stylex.when.ancestor(":focus-within")]: 1,
 			":focus-visible": 1,
-			"@media (pointer: coarse)": 1,
+			[coarse]: 1,
 		},
-		transitionProperty: {
-			default: "opacity",
-			"@media (prefers-reduced-motion: reduce)": "none",
-		},
+		transitionProperty: { default: "opacity", [reducedMotion]: "none" },
 		transitionDuration: "120ms",
 	},
 	term: {
-		flexShrink: 0,
-		minWidth: 120,
-		textAlign: "end",
+		display: "flex",
+		minWidth: 0,
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
 		fontVariantNumeric: "tabular-nums",
 		whiteSpace: "nowrap",
 	},
-	grantAccess: {
-		color: colors.action,
-		padding: 0,
-		borderStyle: "none",
-		backgroundColor: "transparent",
-		fontFamily: "inherit",
-		fontSize: "inherit",
-		fontWeight: "inherit",
-		lineHeight: "inherit",
-		cursor: "pointer",
+	access: {
+		flexShrink: 0,
+		display: "flex",
+		alignItems: "center",
+		gap: 2,
 	},
-	meta: {
-		marginTop: 2,
+	// A text action, so a card without access keeps room for the agent's name.
+	grant: {
+		minHeight: { default: 32, [coarse]: 44 },
+		paddingInline: 4,
+		borderStyle: "none",
+		borderRadius: geometry.cornerInset,
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-visible": colors.hoverOverlay,
+		},
+		color: colors.action,
+		fontFamily: "inherit",
+		fontSize: 12,
+		lineHeight: "16px",
+		fontWeight: 500,
+		whiteSpace: "nowrap",
+		cursor: "pointer",
+		outline: "none",
+	},
+	// Takes no room until the card is pointed at or focused; touch screens always show it.
+	hoverOnly: {
+		display: {
+			default: "none",
+			[stylex.when.ancestor(":hover")]: "flex",
+			[stylex.when.ancestor(":focus-within")]: "flex",
+			[coarse]: "flex",
+		},
+	},
+	// The avatar group and its chevron as one quiet button.
+	stackTrigger: {
+		gap: 4,
+		height: { default: 36, [coarse]: 44 },
+		paddingInline: 3,
+		borderStyle: "none",
+		borderRadius: geometry.cornerInset,
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-visible": colors.hoverOverlay,
+			":is([data-popup-open])": colors.hoverOverlay,
+		},
+		color: colors.muted,
+		cursor: "pointer",
+		outline: "none",
+	},
+	stack: { display: "flex", alignItems: "center", paddingInlineStart: 6 },
+	// 18px circles overlapping by 6px; a ring in the card colour keeps each edge crisp, and a
+	// hairline drawn over the logo lets white marks read on a white card.
+	avatar: {
+		position: "relative",
+		display: "inline-grid",
+		placeItems: "center",
+		flexShrink: 0,
+		width: 18,
+		height: 18,
+		marginInlineStart: -6,
+		borderRadius: "50%",
+		overflow: "hidden",
+		boxShadow: `0 0 0 2px ${colors.surface}`,
+		backgroundColor:
+			"color-mix(in srgb, #1c2029 calc(var(--theme-dark) * 100%), #fff)",
+		"::after": {
+			content: '""',
+			position: "absolute",
+			inset: 0,
+			borderRadius: "50%",
+			boxShadow: `inset 0 0 0 1px ${colors.line}`,
+			pointerEvents: "none",
+		},
+	},
+	avatarMore: {
+		backgroundColor: colors.band,
+		color: colors.muted,
+		fontSize: 9,
+		lineHeight: 1,
+		fontWeight: 500,
+		fontVariantNumeric: "tabular-nums",
+	},
+	stackCaret: { flexShrink: 0, color: colors.muted },
+	logoImage: {
+		display: "block",
+		flexShrink: 0,
+		objectFit: "contain",
+	},
+	// --theme-dark is 0 or 1, so dark marks invert only in dark mode.
+	logoMono: { filter: "invert(calc(var(--theme-dark) * 0.92))" },
+	popup: { minWidth: 248 },
+	popupList: { listStyle: "none", margin: 0, padding: 0 },
+	// Each connection is a menu-like row linking to its access page.
+	popupLink: {
+		display: "flex",
+		alignItems: "center",
+		gap: space.s2,
+		minHeight: size.control,
+		paddingInline: 10,
+		borderRadius: geometry.cornerInset,
+		color: colors.text,
+		textDecoration: "none",
+		outline: "none",
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.hoverOverlay,
+			":focus-visible": colors.hoverOverlay,
+		},
+	},
+	popupAvatar: {
+		display: "inline-grid",
+		placeItems: "center",
+		flexShrink: 0,
+		width: 20,
+		height: 20,
+		borderRadius: "50%",
+		overflow: "hidden",
+	},
+	popupName: {
+		flex: "1 1 auto",
+		minWidth: 0,
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+		whiteSpace: "nowrap",
+	},
+	popupMeta: {
+		flexShrink: 0,
+		maxWidth: 120,
+		overflow: "hidden",
+		textOverflow: "ellipsis",
+		whiteSpace: "nowrap",
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
-		minWidth: 0,
+		fontVariantNumeric: "tabular-nums",
 	},
-	empty: { margin: 0, color: colors.muted },
+	popupAction: {
+		width: "100%",
+		borderStyle: "none",
+		backgroundColor: {
+			default: "transparent",
+			":hover": colors.badTint,
+			":focus-visible": colors.badTint,
+		},
+		fontFamily: "inherit",
+		fontSize: "inherit",
+		lineHeight: "inherit",
+		textAlign: "start",
+	},
+	empty: {
+		gridColumn: "1 / -1",
+		margin: 0,
+		paddingBlock: space.s2,
+		color: colors.muted,
+		fontSize: text.body,
+	},
 });
