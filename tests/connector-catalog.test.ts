@@ -7,15 +7,14 @@ import {
 	RPCHandler,
 	RPCLink,
 } from "../apps/web/test-support/setup-rpc";
-import bundledCatalog from "../packages/api/catalog/v1.json" with {
-	type: "json",
-};
+import bundledCatalog from "../packages/api/catalog/v1.json" with { type: "json" };
 import { parseCatalog } from "../packages/api/src/catalog-source";
 import { createConnectorService } from "../packages/api/src/connector-server";
 import { secretBox } from "../packages/auth/src/index";
 import { withConnectorRequest } from "../packages/database/src/connector-catalog";
 import { migrateDatabase } from "../packages/database/src/index";
 import { createAccountTestDatabase } from "./account-database";
+import { capturedLogs } from "./assertions";
 import { startFixture } from "./fixture";
 
 // A synthetic host that resolves to the local fixture until `down` is set, counting every
@@ -153,6 +152,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
 			).toEqual([]);
 		});
 		it("previews an address without saving anything, including the /mcp probe", async () => {
+			const warnings = capturedLogs("warn");
 			const service = createConnectorService({
 				source: {
 					read: async () => ({
@@ -201,8 +201,14 @@ describe.skipIf(!process.env.DATABASE_URL)(
 					)
 				).rows[0].n,
 			).toBe(0);
+			// The bare origin's failed probes log their reasons, never the URL.
+			expect(warnings()).toEqual([
+				["MCP connection probe failed", "SdkHttpError"],
+				["MCP connection probe failed", "Error"],
+			]);
 		});
 		it("checks and saves exactly the confirmed URL, never another path", async () => {
+			const warnings = capturedLogs("warn");
 			// Answers 404 everywhere and records every path it was asked for.
 			const server = await pathServer(() => 404);
 			try {
@@ -229,8 +235,13 @@ describe.skipIf(!process.env.DATABASE_URL)(
 					)
 				).rows[0].n,
 			).toBe(0);
+			// One probe of the confirmed URL, logged by reason only.
+			expect(warnings()).toEqual([
+				["MCP connection probe failed", "SdkHttpError"],
+			]);
 		});
 		it("creates one encrypted connection for concurrent retries, without granting any agent access", async () => {
+			const warnings = capturedLogs("warn");
 			const request = {
 				requestId: randomUUID(),
 				url: fixture.url,
@@ -308,8 +319,11 @@ describe.skipIf(!process.env.DATABASE_URL)(
 			await expect(api.connectConnector(confirmed)).rejects.toMatchObject({
 				code: "CONFLICT",
 			});
+			// Only the SSE check against the HTTP-only fixture failed.
+			expect(warnings()).toEqual([["MCP connection probe failed", "Error"]]);
 		});
 		it("replays a created connection even when the server no longer answers", async () => {
+			const warnings = capturedLogs("warn");
 			const server = await startFixture();
 			const request = {
 				requestId: randomUUID(),
@@ -324,6 +338,11 @@ describe.skipIf(!process.env.DATABASE_URL)(
 				api.connectConnector({ ...request, requestId: randomUUID() }),
 			).rejects.toMatchObject({ code: "BAD_GATEWAY" });
 			await runtime.services.removeConnection(actor, created.id);
+			// The stopped server refuses the new request's check.
+			expect(warnings()).toEqual([
+				["MCP connection probe failed", "ECONNREFUSED"],
+				["MCP connection probe failed", "Error"],
+			]);
 		});
 		it("replays a created connection before any check, with no DNS or server request", async () => {
 			const server = await pathServer(() => 0);

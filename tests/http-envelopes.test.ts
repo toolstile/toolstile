@@ -17,6 +17,7 @@ import {
 	type Runtime,
 	UpstreamUnavailableError,
 } from "../packages/gateway/src/index";
+import { capturedLogs } from "./assertions";
 
 const origin = "https://example.invalid";
 const session = { user: { id: "user" }, session: { id: "session" } };
@@ -227,6 +228,7 @@ it.each([
 	).toBe(413);
 });
 it("preserves upstream callback identity, private cache headers and injected restoration", async () => {
+	const warnings = capturedLogs("warn");
 	const finish = vi.fn(async () => ({ reference: "selected" }));
 	const handlers = createUpstreamOAuthHttpHandlers({
 		session: async () => session,
@@ -257,6 +259,8 @@ it("preserves upstream callback identity, private cache headers and injected res
 			"location",
 		),
 	).toBe("/app/connections?oauth=failed");
+	// Only the failure class is logged; state and code never are.
+	expect(warnings()).toEqual([["MCP sign-in callback failed", "Error"]]);
 });
 it("rejects expired bearer credentials before runtime or ingress and maps token dispatch failures", async () => {
 	const row = {

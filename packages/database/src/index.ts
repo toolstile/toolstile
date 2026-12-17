@@ -2,13 +2,14 @@ import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import pg from "pg";
+import { migrateDatabaseWithLock } from "./migrate";
 import { ownedPGlite } from "./pglite";
 import { baseSchema } from "./schema";
 import type { Pool, PoolClient } from "./sql";
 import { databaseIdentity, heldConnection, transaction } from "./transaction";
 
 export * from "./columns";
-export { migrateDatabaseWithLock } from "./migrate";
+export { migrateDatabaseWithLock };
 export * from "./namespaces";
 export * from "./schema";
 export type DatabasePoolOptions = Pick<
@@ -65,6 +66,14 @@ export function openDatabase(url: string, options: DatabasePoolOptions = {}) {
 			connectionString: url,
 		});
 		native.on("error", () => console.error("Database pool connection failed"));
+		// pg resolves end() once clients are removed, before their sockets close.
+		// Track open clients so end() means closed, and a following DROP DATABASE
+		// or shutdown does not terminate connections still in flight.
+		const open = new Set<pg.PoolClient>();
+		native.on("connect", (client) => {
+			open.add(client);
+			client.once("end", () => open.delete(client));
+		});
 		let ending: Promise<void> | undefined;
 		const wrap = (
 			executor: Pick<pg.PoolClient, "query">,
@@ -125,7 +134,14 @@ export function openDatabase(url: string, options: DatabasePoolOptions = {}) {
 				const client = await native.connect();
 				return wrap(client, (e) => client.release(e));
 			},
-			end: () => (ending ??= native.end()),
+			end: () =>
+				(ending ??= native.end().then(async () => {
+					await Promise.all(
+						[...open].map(
+							(client) => new Promise((closed) => client.once("end", closed)),
+						),
+					);
+				})),
 		};
 	} else {
 		const directory = url.replace(/^pglite:/, "").replace(/^file:/, "");
@@ -289,7 +305,6 @@ export async function migrateDatabase(
 	db: unknown,
 	config: { migrationsFolder: string },
 ) {
-	const { migrateDatabaseWithLock } = await import("./migrate");
 	const pool = databasePools.get(db as object);
 	if (!pool) throw new Error("Migration requires an owned database");
 	return migrateDatabaseWithLock(pool, config);

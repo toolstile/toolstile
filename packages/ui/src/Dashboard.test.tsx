@@ -115,7 +115,10 @@ describe("tools of new connections", () => {
 		await render(snapshot([existing]));
 		await render(snapshot([existing, connection("approval pending")]));
 		expect(verify).not.toHaveBeenCalled();
-		await render(snapshot([existing, connection("reachable")]));
+		// The async act also settles the tool load this render starts.
+		await act(async () => {
+			await render(snapshot([existing, connection("reachable")]));
+		});
 		await render(snapshot([existing, connection("reachable")]));
 		expect(verify).toHaveBeenCalledTimes(1);
 		expect(verify).toHaveBeenCalledWith({ id: "c-new" });
