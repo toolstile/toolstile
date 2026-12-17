@@ -1,6 +1,6 @@
 # Local PGlite instance
 
-A local instance runs the production server with PGlite, which embeds PostgreSQL in the server process: no Docker, PostgreSQL server, Redis or hosted account. Run it as the single executable `toolstile-server` or from a source checkout; both run the same commands on the same data directory. The executable is built and its lifecycle tested in CI on macOS arm64, Linux x64 and Linux arm64. Windows is not supported.
+A local instance runs the production server with PGlite, which embeds PostgreSQL in the server process: no Docker, PostgreSQL server, Redis or hosted account. Run it as the single executable `toolstile-server` or from a source checkout; both run the same commands on the same data directory. The executables are built with Bun on Linux in CI, and each one's lifecycle is tested on its own platform: macOS arm64, Linux x64 and Linux arm64. Windows is not supported.
 
 ## With npx
 
@@ -12,7 +12,7 @@ The `toolstile` CLI downloads `toolstile-server` for your platform from the late
 
 ## Single executable
 
-`toolstile-server` is a Node.js 26 single executable application: Node.js, the server, its static assets, PGlite's WebAssembly and the migrations in one file, with nothing else to install. Each [release](https://github.com/toolstile/toolstile/releases) publishes `toolstile-server-<os>-<arch>.br`, the Brotli-compressed executable for `darwin-arm64`, `linux-x64` and `linux-arm64`, and `toolstile-server-<os>-<arch>.sha256`, the checksum of the decompressed executable. Each `.br` file carries a GitHub build provenance attestation; check one with `gh attestation verify toolstile-server-linux-x64.br --repo toolstile/toolstile`.
+`toolstile-server` is a Bun single-file executable: the Bun runtime, the server, its static assets, PGlite's WebAssembly and the migrations in one file, with nothing else to install. It runs with Bun's `--smol` memory setting and never reads `.env` or `bunfig.toml` from the directory it starts in. Each [release](https://github.com/toolstile/toolstile/releases) publishes `toolstile-server-<os>-<arch>.br`, the Brotli-compressed executable for `darwin-arm64`, `linux-x64` and `linux-arm64`, and `toolstile-server-<os>-<arch>.sha256`, the checksum of the decompressed executable. Each `.br` file carries a GitHub build provenance attestation; check one with `gh attestation verify toolstile-server-linux-x64.br --repo toolstile/toolstile`.
 
 To build it for the current platform from a source checkout (below):
 
@@ -20,7 +20,7 @@ To build it for the current platform from a source checkout (below):
 vp run build:binary
 ```
 
-This writes `dist/toolstile-server-<os>-<arch>` and its SHA-256 checksum (`--compress` also writes the `.br` file). Install it on your `PATH` under the name `toolstile-server`, for example on macOS on Apple silicon:
+This writes `dist/toolstile-server-<os>-<arch>` and its SHA-256 checksum (`--compress` also writes the `.br` file). Bun cross-compiles: `--target linux-x64` builds for another published platform, and `--target all` builds all three. Install it on your `PATH` under the name `toolstile-server`, for example on macOS on Apple silicon:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -30,17 +30,17 @@ toolstile-server init
 toolstile-server start
 ```
 
-`toolstile-server version` prints the release it was built from. The commands and options are those of `node scripts/local.mjs` described below.
+`toolstile-server version` prints the release it was built from. The commands and options are those of `vp run local` described below.
 
 ## Source checkout
 
-The source checkout uses [Vite+](https://viteplus.dev) (`vp`) with Node.js 26 (`.node-version` selects the latest installed 26) and pnpm 11.20.0; CI is verified on 26.13.1. From the repository root:
+The source checkout uses [Vite+](https://viteplus.dev) (`vp`) with Node.js 26 for the build (`.node-version` selects the latest installed 26; CI is verified on 26.13.1) and pnpm 11.20.0. `vp run local` runs the commands on Bun 1.4.5, which `vp install` installs. From the repository root:
 
 ```sh
 vp install --frozen-lockfile
 vp run build
-node scripts/local.mjs init
-node scripts/local.mjs start
+vp run local init
+vp run local start
 ```
 
 ## The first account
@@ -64,8 +64,8 @@ The setup request must come from the instance's own origin. An instance on a pla
 An instance with an HTTPS origin, one listening beyond loopback, or one that already has accounts invites its first or next account with `bootstrap` instead, which also works on every instance:
 
 ```sh
-node scripts/local.mjs bootstrap you@example.com
-node scripts/local.mjs start
+vp run local bootstrap you@example.com
+vp run local start
 ```
 
 While `start` is running, open the printed invitation URL (valid for 24 hours) and register. That account can add connections, connect agents and set access straight away.
@@ -73,8 +73,8 @@ While `start` is running, open the printed invitation URL (valid for 24 hours) a
 To invite other people or change instance settings, the account needs operator access. The setup-link account already has it. For an invited account, stop the server (Ctrl-C) first, because the administrative commands open the same PGlite directory, then start it again:
 
 ```sh
-node scripts/local.mjs operator you@example.com
-node scripts/local.mjs start
+vp run local operator you@example.com
+vp run local start
 ```
 
 Operators manage registration and users without viewing another user's connections, credentials or activity. Registration defaults to invitations. Each person remains independent; this installation does not add team collaboration.
@@ -91,7 +91,7 @@ A local command is an MCP server that talks over standard input and output, such
 
 ```sh
 TOOLSTILE_STDIO=on toolstile-server start
-TOOLSTILE_STDIO=on node scripts/local.mjs start
+TOOLSTILE_STDIO=on vp run local start
 ```
 
 Only `on` and `off` (the default) are accepted. A server on a PostgreSQL database, which includes the container and Kubernetes packaging, refuses to start with `on`. It is a server setting, never a dashboard or instance setting.
@@ -121,10 +121,10 @@ The link it prints opens `/auth/device` on the instance; sign in there, check th
 
 Register a separate device and agent for each client in the dashboard (or sign each machine's CLI in as above), copy its endpoint/credential configuration and grant only the connections/capabilities it needs. Revoking one agent removes that agent's access without reviving or changing another agent. Credentials belong to this instance's issuer and audience; do not reuse credentials from another installation.
 
-For other devices, choose a stable HTTPS hostname and configure a TLS reverse proxy to this instance. Prefer keeping Node on loopback and exposing only the proxy. Initialize a new directory with that public origin:
+For other devices, choose a stable HTTPS hostname and configure a TLS reverse proxy to this instance. Prefer keeping the server on loopback and exposing only the proxy. Initialize a new directory with that public origin:
 
 ```sh
-node scripts/local.mjs init --data-dir /srv/toolstile --origin https://gateway.example.com
+vp run local init --data-dir /srv/toolstile --origin https://gateway.example.com
 ```
 
 If the proxy is on another machine, explicitly bind with `--listen <private-interface-address>` and restrict that port to the proxy with the host firewall. The public origin must still use HTTPS. `init` rejects plain HTTP LAN origins. Trust the proxy's certificate on every client; do not disable TLS verification. Configure upstream OAuth applications with the exact callback `https://gateway.example.com/oauth/upstream/callback`. Dashboard sign-in OAuth callbacks are under `/api/auth/callback/<provider>`. Provider-specific registrations may reject private hostnames; validate them before relying on that provider. A tunnel or proxy supplies reachability; all clients still need application authentication and individual grants.
@@ -134,7 +134,7 @@ If the proxy is on another machine, explicitly bind with `--listen <private-inte
 Before upgrading, stop the instance and take a manual backup, then retain the exact old executable or application commit alongside it. Backup requires the instance to be stopped. An ownership lock prevents another process from opening its PGlite directory. The backup command uses PGlite's data-directory archive. No scheduled backup service is installed.
 
 ```sh
-node scripts/local.mjs backup /safe/new-backup-directory --data-dir /srv/toolstile
+vp run local backup /safe/new-backup-directory --data-dir /srv/toolstile
 ```
 
 The command refuses an existing destination. It copies the database and stable key/configuration, then writes checksums. Protect the backup as sensitive data: it contains both ciphertext and its decryption key. Losing the key makes stored credentials unrecoverable.
@@ -144,8 +144,8 @@ Replace the executable with the newer release, or check out the newer source rel
 To restore, stop the old instance and use a new, absent target directory:
 
 ```sh
-node scripts/local.mjs restore /safe/new-backup-directory --data-dir /srv/toolstile-restored
-node scripts/local.mjs start --data-dir /srv/toolstile-restored
+vp run local restore /safe/new-backup-directory --data-dir /srv/toolstile-restored
+vp run local start --data-dir /srv/toolstile-restored
 ```
 
 Restore verifies checksums, validates the saved configuration and opens the archived PostgreSQL cluster, and refuses to overwrite any existing instance. Start with the application release that created the backup before attempting another upgrade. Restoring an older snapshot discards later application writes; do not start both restored and original instances against the same public endpoint. Reverting the executable or source alone after a schema upgrade is not a database rollback. Retain the original directory until the restored service is verified, then retire it explicitly.

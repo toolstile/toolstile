@@ -19,6 +19,7 @@ import {
 } from "../apps/web/src/server/telemetry";
 import type { Actor } from "../packages/api/src/contract";
 import { createAccountTestDatabase } from "./account-database";
+import { recordPinnedConnections, runsOnBun } from "./pinned-connections";
 
 const rebinding = vi.hoisted(() => ({ preflight: 0, connected: 0 }));
 vi.mock("node:dns/promises", async (original) => {
@@ -437,18 +438,33 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				allowPrivateNetwork: false,
 			});
 			const policy = createInstanceDestinationPolicy(database.pool);
-			await expect(
-				policy.fetch("https://rebind.fixture.invalid"),
-			).rejects.toThrow("fetch failed");
-			expect(rebinding.preflight).toBe(1);
-			expect(rebinding.connected).toBe(1);
-			// Plain HTTP admitted for a private preflight answer is refused when the
-			// connection-time answer turns public.
-			await operator.saveSettings(admin, defaultOperatorSettings);
-			await expect(
-				policy.fetch("http://rebind-public.fixture.invalid"),
-			).rejects.toThrow("fetch failed");
-			expect(rebinding.connected).toBe(2);
+			// Bun connects only to the preflight's addresses and never resolves again.
+			const pinned = runsOnBun ? recordPinnedConnections() : undefined;
+			try {
+				await expect(
+					policy.fetch("https://rebind.fixture.invalid"),
+				).rejects.toThrow("fetch failed");
+				expect(rebinding.preflight).toBe(1);
+				expect(rebinding.connected).toBe(pinned ? 0 : 1);
+				// Plain HTTP admitted for a private preflight answer is refused when the
+				// connection-time answer turns public; Bun sends it to the private address.
+				await operator.saveSettings(admin, defaultOperatorSettings);
+				await expect(
+					policy.fetch("http://rebind-public.fixture.invalid"),
+				).rejects.toThrow("fetch failed");
+				expect(rebinding.connected).toBe(pinned ? 0 : 2);
+				if (pinned)
+					expect(pinned.connections).toEqual([
+						{
+							url: "https://1.1.1.1/",
+							host: "rebind.fixture.invalid",
+							serverName: "rebind.fixture.invalid",
+						},
+						{ url: "http://10.0.0.1/", host: "rebind-public.fixture.invalid" },
+					]);
+			} finally {
+				pinned?.restore();
+			}
 		});
 		it("enforces network settings live for saved destinations and actual connections", async () => {
 			const server = createServer((_req, res) => res.end("local fixture"));

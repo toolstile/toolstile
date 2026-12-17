@@ -162,7 +162,8 @@ describe("modern subscriptions over HTTP", () => {
 				await s.fixture.publish({ kind: "resources_list_changed" });
 				await vi.waitFor(() => {
 					expect(new Set(updates)).toEqual(new Set([uri, expanded]));
-					expect(changes).toEqual(["tools", "resources"]);
+					// Each kind has its own upstream stream, so their order is not fixed.
+					expect([...changes].sort()).toEqual(["resources", "tools"]);
 				});
 				expect(s.operations.every((operation) => operation.maintenance)).toBe(
 					true,

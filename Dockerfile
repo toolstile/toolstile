@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS node
+# The application runs on Bun; its version matches the bun package in package.json.
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun
 
 # Vite+ builds the application: its digest-pinned image provides vp, which installs the
 # pinned Node.js and the pnpm from packageManager. The image's vp user owns /app.
@@ -21,17 +22,17 @@ COPY --chown=vp:vp . .
 RUN vp run build
 RUN vp exec esbuild apps/web/scripts/container-admin.ts --bundle --platform=node --format=esm --target=node26 --banner:js='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' --outfile=commands/admin.mjs
 
-FROM node AS runtime
+FROM bun AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 SERVER_SHUTDOWN_TIMEOUT=20
 WORKDIR /app
-COPY --chown=node:node LICENSE NOTICE ./
-COPY --from=build --chown=node:node /app/apps/web/.output/ .output/
-COPY --from=build --chown=node:node /app/commands/ commands/
-COPY --from=build --chown=node:node /app/apps/web/postgres-migrations/ postgres-migrations/
-COPY --chown=node:node --chmod=0555 deploy/container/entrypoint.sh /app/entrypoint.sh
-USER node
+COPY --chown=bun:bun LICENSE NOTICE ./
+COPY --from=build --chown=bun:bun /app/apps/web/.output/ .output/
+COPY --from=build --chown=bun:bun /app/commands/ commands/
+COPY --from=build --chown=bun:bun /app/apps/web/postgres-migrations/ postgres-migrations/
+COPY --chown=bun:bun --chmod=0555 deploy/container/entrypoint.sh /app/entrypoint.sh
+USER bun
 EXPOSE 3000
 STOPSIGNAL SIGTERM
-HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:3000/health',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 CMD ["bun", "--no-env-file", "-e", "fetch('http://127.0.0.1:3000/health',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["serve"]
