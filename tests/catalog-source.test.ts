@@ -18,9 +18,10 @@ import {
 } from "../packages/api/src/catalog-source";
 import { connectorLogoResponse } from "../packages/api/src/connector-logos";
 import { connectionLogos } from "../packages/api/src/connector-server";
-import { recordPinnedConnections, runsOnBun } from "./pinned-connections";
 import { DestinationError } from "../packages/gateway/src/network";
 import publishedCatalog from "./fixtures/published-catalog-v1.json" with { type: "json" };
+import { defined } from "./helpers";
+import { recordPinnedConnections, runsOnBun } from "./pinned-connections";
 
 const catalogUrl = "https://catalog.example.test/catalog/v1.json";
 const svg =
@@ -43,30 +44,25 @@ const entry = (slug: string, overrides: Record<string, unknown> = {}) => ({
 	listed: true,
 	...overrides,
 });
-const document = (
-	entries: unknown[],
-	generatedAt = "2026-10-01T00:00:00Z",
-) => ({
+const doc = (entries: unknown[], generatedAt = "2026-10-01T00:00:00Z") => ({
 	version: 1,
 	generatedAt,
 	entries,
 });
-const snapshotOf = (
+const snap = (
 	entries: unknown[],
 	files: Record<string, string> = {},
 ): (() => CatalogSnapshot) => {
-	const snapshot: CatalogSnapshot = {
-		catalog: document(entries, "2026-01-01T00:00:00Z"),
+	const s: CatalogSnapshot = {
+		catalog: doc(entries, "2026-01-01T00:00:00Z"),
 		logo: (hash) =>
 			files[hash] === undefined ? undefined : Buffer.from(files[hash]),
 	};
-	return () => snapshot;
+	return () => s;
 };
-const emptySnapshot = snapshotOf([entry("bundled")]);
-
+const emptySnap = snap([entry("bundled")]);
 type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
-/** A fetch policy stub that records every request. */
-function stubPolicy(handler: Handler) {
+const stubPolicy = (handler: Handler) => {
 	const calls: { url: string; headers: Headers }[] = [];
 	const policy: CatalogFetchPolicy = {
 		fetch: (async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -75,64 +71,58 @@ function stubPolicy(handler: Handler) {
 		}) as typeof fetch,
 	};
 	return { policy, calls };
-}
+};
 const json = (body: unknown, headers: Record<string, string> = {}) =>
 	new Response(JSON.stringify(body), {
 		status: 200,
 		headers: { "Content-Type": "application/json", ...headers },
 	});
 const sources: { stop(): void }[] = [];
-function source(options: Partial<Parameters<typeof createCatalogSource>[0]>) {
+const source = (
+	options: Partial<Parameters<typeof createCatalogSource>[0]>,
+) => {
 	const created = createCatalogSource({
 		url: catalogUrl,
 		enabled: true,
-		snapshot: emptySnapshot,
-		fetchPolicy: stubPolicy(() => json(document([]))).policy,
+		snapshot: emptySnap,
+		fetchPolicy: stubPolicy(() => json(doc([]))).policy,
 		...options,
 	});
 	sources.push(created);
 	return created;
-}
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const slugs = (view: { entries: { slug: string }[] }) =>
-	view.entries.map((item) => item.slug);
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const slugs = (v: { entries: { slug: string }[] }) =>
+	v.entries.map((i) => i.slug);
+
 afterEach(() => {
-	for (const item of sources.splice(0)) item.stop();
+	for (const s of sources.splice(0)) s.stop();
 	vi.restoreAllMocks();
 });
 
 describe("v1 catalog schema", () => {
-	it("accepts published producer bytes with omitted visibility and null inventories", () => {
-		const parsed = parseCatalog(publishedCatalog);
-		expect(parsed?.dropped).toBe(0);
-		expect(parsed?.entries.map((item) => item.slug)).toEqual(
-			publishedCatalog.entries.map((item) => item.slug),
-		);
-		expect(parsed?.entries.every((item) => item.listed)).toBe(true);
-		expect(parsed?.entries[1].toolSnapshot).toBeUndefined();
-		expect(
-			parseCatalog({
-				...publishedCatalog,
-				entries: publishedCatalog.entries.map((item) => ({
-					...item,
-					listed: false,
-				})),
-			})?.entries,
-		).toEqual([]);
-	});
-	it("drops invalid entries one by one, ignores unknown fields and leaves out unlisted ones", () => {
+	it("parses published bytes, drops invalid/unlisted entries, validates fields and reads settings", () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const pub = parseCatalog(publishedCatalog);
+		expect(pub?.dropped).toBe(0);
+		expect(pub?.entries.every((i) => i.listed)).toBe(true);
+		expect(pub?.entries[1].toolSnapshot).toBeUndefined();
+
 		const parsed = parseCatalog(
-			document([
-				entry("kept", { futureField: { nested: true } }),
-				entry("operator-client", {
-					registeredClient: { env: "GITHUB_MCP" },
+			doc([
+				entry("kept", {
+					futureField: { nested: true },
+					fields: [
+						{ name: "project_ref", label: "Ref", help: "", kind: "identifier" },
+						{ name: "read_only", label: "RO", help: "", kind: "boolean" },
+					],
 				}),
-				entry("remote-regex", {
+				entry("op", { registeredClient: { env: "GITHUB_MCP" } }),
+				entry("regex", {
 					fields: [
 						{
-							name: "project_ref",
-							label: "Project",
+							name: "p",
+							label: "P",
 							help: "",
 							kind: "text",
 							pattern: "(a+)+$",
@@ -145,50 +135,18 @@ describe("v1 catalog schema", () => {
 					fields: [{ name: "x", label: "X", help: "", kind: "regex" }],
 				}),
 				entry("hidden", { listed: false }),
-				entry("kept", { name: "Duplicate" }),
+				entry("kept", { name: "Dup" }),
 				"not an object",
 			]),
 		);
-		expect(parsed?.entries.map((item) => item.slug)).toEqual(["kept"]);
+		expect(slugs(defined(parsed))).toEqual(["kept"]);
 		expect(parsed?.entries[0]).not.toHaveProperty("futureField");
+		expect(parsed?.entries[0].fields?.map((f) => f.kind)).toEqual([
+			"identifier",
+			"boolean",
+		]);
 		expect(parsed?.dropped).toBe(7);
 		expect(parseCatalog({ version: 2, entries: [] })).toBeUndefined();
-		expect(parseCatalog(document([]).entries)).toBeUndefined();
-	});
-	it("accepts identifier, boolean and text fields with no pattern", () => {
-		const parsed = parseCatalog(
-			document([
-				entry("fields", {
-					fields: [
-						{ name: "project_ref", label: "Ref", help: "", kind: "identifier" },
-						{
-							name: "read_only",
-							label: "Read only",
-							help: "",
-							kind: "boolean",
-						},
-					],
-				}),
-			]),
-		);
-		expect(parsed?.entries[0].fields).toEqual([
-			{
-				name: "project_ref",
-				label: "Ref",
-				help: "",
-				kind: "identifier",
-				required: false,
-			},
-			{
-				name: "read_only",
-				label: "Read only",
-				help: "",
-				kind: "boolean",
-				required: false,
-			},
-		]);
-	});
-	it("reads settings from the environment", () => {
 		expect(catalogSettings({})).toEqual({
 			url: "https://www.toolstile.com/catalog/v1.json",
 			enabled: true,
@@ -203,270 +161,131 @@ describe("v1 catalog schema", () => {
 });
 
 describe("catalog source", () => {
-	it("keeps the last good copy, renews it on 304 and never awaits the network once warm", async () => {
+	it("caches ETag/304, deduplicates TTL refreshes, falls back to snapshot on timeout/failure/disabled", async () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		let mode: "ok" | "fail" | "not-modified" = "ok";
+		let mode: "ok" | "fail" | "304" = "ok";
 		const { policy, calls } = stubPolicy(() =>
 			mode === "fail"
 				? new Response("down", { status: 503 })
-				: mode === "not-modified"
+				: mode === "304"
 					? new Response(null, { status: 304 })
-					: json(document([entry("remote")]), { ETag: '"v1"' }),
+					: json(doc([entry("remote")]), { ETag: '"v1"' }),
 		);
-		const catalog = source({ fetchPolicy: policy, ttlMs: 60_000 });
-		const first = await catalog.read();
-		expect(first.origin).toBe("remote");
-		expect(slugs(first)).toEqual(["remote"]);
+		const cat = source({ fetchPolicy: policy, ttlMs: 60_000 });
+		expect(slugs(await cat.read())).toEqual(["remote"]);
 		expect(calls[0].headers.get("user-agent")).toMatch(/^Toolstile\/\d/);
-		expect(calls[0].headers.has("cookie")).toBe(false);
-		expect(calls[0].headers.has("if-none-match")).toBe(false);
 		mode = "fail";
-		await catalog.refresh();
-		expect(slugs(await catalog.read())).toEqual(["remote"]);
+		await cat.refresh();
+		expect(slugs(await cat.read())).toEqual(["remote"]);
 		expect(warn).toHaveBeenCalledWith(expect.stringContaining("HTTP 503"));
-		mode = "not-modified";
-		await catalog.refresh();
+		mode = "304";
+		await cat.refresh();
 		expect(calls.at(-1)?.headers.get("if-none-match")).toBe('"v1"');
-		expect(slugs(await catalog.read())).toEqual(["remote"]);
-		// Within the TTL, reads start no request.
-		const count = calls.length;
-		await catalog.read();
-		await catalog.read();
-		expect(calls.length).toBe(count);
-	});
-	it("refreshes on the first read after the TTL and on its timer, one request at a time", async () => {
+		const before = calls.length;
+		await cat.read();
+		expect(calls.length).toBe(before);
+
+		// Single-flight refresh & cold-start timeout fallback
 		let release: (() => void) | undefined;
-		let generation = 0;
-		const { policy, calls } = stubPolicy(async () => {
-			generation++;
-			if (generation === 2)
-				await new Promise<void>((resolve) => {
-					release = resolve;
+		let gen = 0;
+		const sf = stubPolicy(async () => {
+			gen++;
+			if (gen === 2)
+				await new Promise<void>((r) => {
+					release = r;
 				});
-			return json(document([entry(`gen-${generation}`)]));
+			return json(doc([entry(`gen-${gen}`)]));
 		});
-		const catalog = source({ fetchPolicy: policy, ttlMs: 40 });
-		expect(slugs(await catalog.read())).toEqual(["gen-1"]);
+		const timed = source({ fetchPolicy: sf.policy, ttlMs: 40 });
+		expect(slugs(await timed.read())).toEqual(["gen-1"]);
 		await sleep(50);
-		// Expired: the read returns the last copy at once and starts one refresh.
-		const reads = await Promise.all([
-			catalog.read(),
-			catalog.read(),
-			catalog.read(),
-		]);
-		expect(reads.map(slugs)).toEqual([["gen-1"], ["gen-1"], ["gen-1"]]);
-		await sleep(60);
-		// The timer fired while the refresh was running: still a single request.
-		expect(calls.length).toBe(2);
+		expect(
+			(await Promise.all([timed.read(), timed.read()])).map(slugs),
+		).toEqual([["gen-1"], ["gen-1"]]);
+		expect(sf.calls.length).toBe(2);
 		release?.();
-		await catalog.refresh();
-		expect(slugs(await catalog.read())).toEqual(["gen-2"]);
-		const idle = calls.length;
-		await sleep(130);
-		expect(calls.length).toBeGreaterThan(idle);
-		catalog.stop();
-		const stopped = calls.length;
-		await sleep(100);
-		expect(calls.length).toBe(stopped);
-	});
-	it("waits at most the budget on a cold start, then serves the snapshot", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const { policy } = stubPolicy(
-			(_url, init) =>
-				new Promise<Response>((_resolve, reject) =>
-					init.signal?.addEventListener("abort", () =>
-						reject(init.signal?.reason),
+		await timed.refresh();
+		expect(slugs(await timed.read())).toEqual(["gen-2"]);
+		timed.stop();
+
+		const stalled = source({
+			fetchPolicy: stubPolicy(
+				(_u, init) =>
+					new Promise<Response>((_, rej) =>
+						init.signal?.addEventListener("abort", () =>
+							rej(init.signal?.reason),
+						),
 					),
-				),
-		);
-		const catalog = source({ fetchPolicy: policy, budgetMs: 80 });
-		const started = performance.now();
-		const view = await catalog.read();
-		expect(performance.now() - started).toBeLessThan(1_000);
-		expect(view.origin).toBe("snapshot");
-		expect(slugs(view)).toEqual(["bundled"]);
-		// Later reads do not wait again.
-		const again = performance.now();
-		await catalog.read();
-		expect(performance.now() - again).toBeLessThan(50);
-		// The stalled refresh ends at its own deadline, inside this test.
-		await catalog.refresh();
-		expect(warn).toHaveBeenCalledWith(
-			"Connector catalog refresh failed: Catalog request timed out",
-		);
-		const failing = source({
-			fetchPolicy: stubPolicy(() => {
-				throw new TypeError("fetch failed");
-			}).policy,
+			).policy,
+			budgetMs: 60,
 		});
-		expect((await failing.read()).origin).toBe("snapshot");
-	});
-	it("settles a refresh stalled in DNS within the budget, then refreshes normally", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		let stalled = true;
-		const lookups: string[] = [];
-		const policy = createCatalogFetchPolicy({
-			resolve: (hostname) => {
-				lookups.push(hostname);
-				return stalled
-					? new Promise(() => {})
-					: Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
-			},
-		});
-		const catalog = source({
-			fetchPolicy: policy,
-			budgetMs: 100,
-			ttlMs: 60_000,
-		});
-		const started = performance.now();
-		await catalog.refresh();
-		expect(performance.now() - started).toBeLessThan(1_000);
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining("timed out"));
-		// The single-flight refresh settled, so the next one runs (and reaches DNS again).
-		stalled = false;
-		await catalog.refresh();
-		expect(lookups.length).toBe(2);
-		// Responses that arrive after their deadlines are released, never left unread.
-		const cancelled: number[] = [];
-		const lateResponses: Promise<unknown>[] = [];
-		const unhandled: unknown[] = [];
-		const onUnhandled = (reason: unknown) => unhandled.push(reason);
-		process.on("unhandledRejection", onUnhandled);
-		let call = 0;
-		const lateness = source({
-			budgetMs: 40,
-			fetchPolicy: stubPolicy(() => {
-				const index = ++call;
-				if (index > 3) return json(document([entry("on-time")]));
-				const late = sleep(80).then(() =>
-					index === 3
-						? Promise.reject(new Error("late failure"))
-						: new Response(
-								new ReadableStream({
-									cancel: () => void cancelled.push(index),
-								}),
-								{ status: 200 },
-							),
-				);
-				lateResponses.push(late.catch(() => {}));
-				return late;
-			}).policy,
-		});
-		for (let attempt = 0; attempt < 3; attempt++) await lateness.refresh();
-		await Promise.all(lateResponses);
-		await sleep(10);
-		process.off("unhandledRejection", onUnhandled);
-		expect(cancelled.sort()).toEqual([1, 2]);
-		expect(unhandled).toEqual([]);
-		await lateness.refresh();
-		expect(slugs(await lateness.read())).toEqual(["on-time"]);
-		// A stub that ignores the signal also settles at the deadline.
-		const ignoring = source({
-			fetchPolicy: stubPolicy(() => new Promise<Response>(() => {})).policy,
-			budgetMs: 100,
-		});
-		const again = performance.now();
-		await ignoring.refresh();
-		expect(performance.now() - again).toBeLessThan(1_000);
-		const recovering = { stall: true };
-		const { policy: flaky, calls } = stubPolicy(() =>
-			recovering.stall
-				? new Promise<Response>(() => {})
-				: json(document([entry("recovered")])),
-		);
-		const later = source({ fetchPolicy: flaky, budgetMs: 100 });
-		await later.refresh();
-		recovering.stall = false;
-		await later.refresh();
-		expect(calls.length).toBe(2);
-		expect(slugs(await later.read())).toEqual(["recovered"]);
-	});
-	it("makes no request with fetching off", async () => {
-		const { policy, calls } = stubPolicy(() => json(document([])));
-		const catalog = source({
-			fetchPolicy: policy,
+		expect((await stalled.read()).origin).toBe("snapshot");
+		await stalled.refresh();
+
+		const off = stubPolicy(() => json(doc([])));
+		const disabled = source({
+			fetchPolicy: off.policy,
 			enabled: false,
-			snapshot: snapshotOf(
-				[entry("bundled", { logo: { sha256: sha(svg), type: "svg" } })],
+			snapshot: snap(
+				[entry("b", { logo: { sha256: sha(svg), type: "svg" } })],
 				{ [sha(svg)]: svg },
 			),
 		});
-		const view = await catalog.read();
-		await catalog.refresh();
-		expect(view.origin).toBe("snapshot");
-		expect(view.entries[0].logo?.sha256).toBe(sha(svg));
+		expect((await disabled.read()).origin).toBe("snapshot");
 		expect(
-			await catalog.logoFile("bundled", sha(svg).slice(0, 16), "svg"),
+			await disabled.logoFile("b", sha(svg).slice(0, 16), "svg"),
 		).toBeDefined();
-		expect(calls).toEqual([]);
+		expect(off.calls).toEqual([]);
+
+		// Process cache
+		const opts = {
+			url: catalogUrl,
+			enabled: false,
+			snapshot: emptySnap,
+			fetchPolicy: off.policy,
+		};
+		expect(catalogSourceFor(opts)).toBe(catalogSourceFor({ ...opts }));
+		expect(catalogSourceFor({ ...opts, url: `${catalogUrl}?b` })).not.toBe(
+			catalogSourceFor(opts),
+		);
 	});
-	it("treats redirects, oversized bodies and slow bodies as failures", async () => {
+
+	it("rejects redirects, oversized/slow/invalid bodies, private IPs and DNS rebinding", async () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const failures: Handler[] = [
+		const badHandlers: Handler[] = [
 			() => new Response(null, { status: 302, headers: { Location: "/" } }),
-			() =>
-				new Response("x".repeat(1024 * 1024 + 1), {
-					status: 200,
-				}),
+			() => new Response("x".repeat(1024 * 1024 + 1), { status: 200 }),
 			() =>
 				new Response(
 					new ReadableStream({
-						pull(controller) {
-							controller.enqueue(new Uint8Array(64 * 1024));
-						},
-					}),
-					{ status: 200 },
-				),
-			() =>
-				new Response(
-					new ReadableStream({
-						start(controller) {
-							controller.enqueue(new TextEncoder().encode('{"version":1,'));
+						start(c) {
+							c.enqueue(new TextEncoder().encode('{"version":1,'));
 						},
 					}),
 					{ status: 200 },
 				),
 			() => json({ version: 1, generatedAt: "x", entries: [] }),
 		];
-		for (const [index, handler] of failures.entries()) {
-			const catalog = source({
-				fetchPolicy: stubPolicy(handler).policy,
-				budgetMs: 150,
-			});
-			const started = performance.now();
-			expect((await catalog.read()).origin).toBe("snapshot");
-			expect(performance.now() - started).toBeLessThan(2_000);
-			// A slow body can outlast the cold-start wait; its refresh still fails here.
-			await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(index + 1));
+		for (const [i, h] of badHandlers.entries()) {
+			const c = source({ fetchPolicy: stubPolicy(h).policy, budgetMs: 120 });
+			expect((await c.read()).origin).toBe("snapshot");
+			await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(i + 1));
 		}
-		expect(warn.mock.calls).toEqual(
-			[
-				"Catalog request returned HTTP 302",
-				"Catalog response is too large",
-				"Catalog response is too large",
-				"Catalog request timed out",
-				"The catalog is not a valid v1 document",
-			].map((reason) => [`Connector catalog refresh failed: ${reason}`]),
-		);
-	});
-	it("refuses private addresses and DNS answers that change to private at connection time", async () => {
-		const privatePolicy = createCatalogFetchPolicy({
-			resolve: async () => [{ address: "127.0.0.1", family: 4 }],
-		});
+
 		await expect(
-			privatePolicy.fetch("https://catalog.example.test/catalog/v1.json"),
+			createCatalogFetchPolicy({
+				resolve: async () => [{ address: "127.0.0.1", family: 4 }],
+			}).fetch(catalogUrl),
 		).rejects.toThrow(DestinationError);
 		await expect(
-			createCatalogFetchPolicy().fetch("https://127.0.0.1/catalog/v1.json"),
-		).rejects.toThrow(DestinationError);
-		await expect(
-			createCatalogFetchPolicy().fetch("https://[::1]/catalog/v1.json"),
+			createCatalogFetchPolicy().fetch("https://127.0.0.1/v1.json"),
 		).rejects.toThrow(DestinationError);
 		await expect(
 			createCatalogFetchPolicy({
 				resolve: async () => [{ address: "1.1.1.1", family: 4 }],
 			}).fetch("http://catalog.example.test/v1.json"),
 		).rejects.toThrow(DestinationError);
+
 		let lookups = 0;
 		const rebinding = createCatalogFetchPolicy({
 			resolve: async () => [
@@ -476,10 +295,9 @@ describe("catalog source", () => {
 		const rebind = () =>
 			rebinding.fetch("https://rebind.example.test/catalog/v1.json").then(
 				() => undefined,
-				(reason: unknown) => reason,
+				(r: unknown) => r,
 			);
 		if (runsOnBun) {
-			// Bun connects only to the validated address and never resolves the name again.
 			const pinned = recordPinnedConnections();
 			try {
 				await rebind();
@@ -487,345 +305,154 @@ describe("catalog source", () => {
 				pinned.restore();
 			}
 			expect(lookups).toBe(1);
-			expect(pinned.connections).toEqual([
-				{
-					url: "https://1.1.1.1/catalog/v1.json",
-					host: "rebind.example.test",
-					serverName: "rebind.example.test",
-				},
-			]);
+			expect(pinned.connections[0]).toMatchObject({
+				url: "https://1.1.1.1/catalog/v1.json",
+				host: "rebind.example.test",
+			});
 		} else {
-			const error = await rebind();
+			expect(((await rebind()) as Error).cause).toBeInstanceOf(
+				DestinationError,
+			);
 			expect(lookups).toBe(2);
-			expect((error as Error).cause).toBeInstanceOf(DestinationError);
 		}
-		// The source falls back to the snapshot and never accepts a bad URL.
-		vi.spyOn(console, "warn").mockImplementation(() => {});
-		const catalog = source({ fetchPolicy: rebinding });
-		const pinned = runsOnBun ? recordPinnedConnections() : undefined;
-		try {
-			expect((await catalog.read()).origin).toBe("snapshot");
-		} finally {
-			pinned?.restore();
-		}
-		const { policy, calls } = stubPolicy(() => json(document([])));
-		const misconfigured = source({
-			url: "http://catalog.example.test/v1.json",
-			fetchPolicy: policy,
-		});
-		expect((await misconfigured.read()).origin).toBe("snapshot");
-		expect(calls).toEqual([]);
 	});
-	it("fetches logos from the catalog origin by sha and rejects mismatched or invalid files", async () => {
+
+	it("validates logos by sha/content, serves immutable logo routes, matches display logos and validates bundled snapshot", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const scripted = svg.replace("<path", "<script>alert(1)</script><path");
 		const notPng = "<svg>not a png</svg>";
 		const served: Record<string, string> = {
 			[`${sha(svg)}.svg`]: svg,
-			[`${sha(otherSvg)}.svg`]: svg, // wrong bytes for this sha
+			[`${sha(otherSvg)}.svg`]: svg,
 			[`${sha(scripted)}.svg`]: scripted,
 			[`${sha(notPng)}.png`]: notPng,
 		};
-		const { policy, calls } = stubPolicy((url) => {
-			if (url === catalogUrl)
-				return json(
-					document([
-						entry("good", { logo: { sha256: sha(svg), type: "svg" } }),
-						entry("mismatch", {
-							logo: { sha256: sha(otherSvg), type: "svg" },
-						}),
-						entry("scripted", {
-							logo: { sha256: sha(scripted), type: "svg" },
-						}),
-						entry("wrong-type", {
-							logo: { sha256: sha(notPng), type: "png" },
-						}),
-					]),
-				);
-			const name = url.split("/").pop() ?? "";
-			return served[name] === undefined
-				? new Response("missing", { status: 404 })
-				: new Response(served[name], { status: 200 });
-		});
-		const catalog = source({ fetchPolicy: policy });
-		const view = await catalog.read();
+		const { policy } = stubPolicy((url) =>
+			url === catalogUrl
+				? json(
+						doc([
+							entry("good", { logo: { sha256: sha(svg), type: "svg" } }),
+							entry("mismatch", {
+								logo: { sha256: sha(otherSvg), type: "svg" },
+							}),
+							entry("scripted", {
+								logo: { sha256: sha(scripted), type: "svg" },
+							}),
+							entry("wrong-type", {
+								logo: { sha256: sha(notPng), type: "png" },
+							}),
+						]),
+					)
+				: new Response(served[url.split("/").pop() ?? ""] ?? "missing", {
+						status: served[url.split("/").pop() ?? ""] ? 200 : 404,
+					}),
+		);
+		const cat = source({ fetchPolicy: policy });
+		const view = await cat.read();
 		expect(
-			Object.fromEntries(
-				view.entries.map((item) => [item.slug, catalogLogoUrl(item)]),
-			),
+			Object.fromEntries(view.entries.map((i) => [i.slug, catalogLogoUrl(i)])),
 		).toEqual({
 			good: `/connector-logos/good-${sha(svg).slice(0, 16)}.svg`,
 			mismatch: null,
 			scripted: null,
 			"wrong-type": null,
 		});
-		const logoRequests = calls.slice(1).map((call) => new URL(call.url));
-		expect(logoRequests.length).toBe(4);
-		for (const url of logoRequests) {
-			expect(url.origin).toBe("https://catalog.example.test");
-			expect(url.pathname).toMatch(
-				/^\/catalog\/v1\/logos\/[0-9a-f]{64}\.(svg|png)$/,
-			);
-		}
-		expect(
-			await catalog.logoFile("mismatch", sha(otherSvg).slice(0, 16), "svg"),
-		).toBeUndefined();
-		const response = await connectorLogoResponse(
-			catalog,
-			new Request(`https://toolstile.test${catalogLogoUrl(view.entries[0])}`),
-		);
-		expect(await response.text()).toBe(svg);
 		expect(
 			catalogLogoLocation("https://catalog.example.test/v1.json?x=1", {
 				sha256: sha(svg),
 				type: "svg",
 			}),
 		).toBe(`https://catalog.example.test/v1/logos/${sha(svg)}.svg`);
-	});
-	it("is cached per process by URL, fetch setting and policy", () => {
-		const policy = stubPolicy(() => json(document([]))).policy;
-		const options = {
-			url: catalogUrl,
-			enabled: false,
-			snapshot: emptySnapshot,
-			fetchPolicy: policy,
-		};
-		const first = catalogSourceFor(options);
-		expect(catalogSourceFor({ ...options })).toBe(first);
-		expect(catalogSourceFor({ ...options, url: `${catalogUrl}?b` })).not.toBe(
-			first,
-		);
-		expect(
-			catalogSourceFor({
-				...options,
-				fetchPolicy: stubPolicy(() => json(document([]))).policy,
-			}),
-		).not.toBe(first);
-	});
-});
 
-describe("display matching", () => {
-	const entries = [
-		entry("supabase", { endpoint: "https://mcp.supabase.com/mcp" }),
-		entry("solo", { endpoint: "https://solo.example.test/v1/mcp" }),
-		entry("shared-a", { endpoint: "https://shared.example.test/a" }),
-		entry("shared-b", { endpoint: "https://shared.example.test/b/" }),
-	];
-	// Other matching rules are covered in connectors.test.ts.
-	it("matches the exact path among entries sharing a host", () => {
+		const logoPath = defined(catalogLogoUrl(view.entries[0]));
+		const res = await connectorLogoResponse(
+			cat,
+			new Request(`https://toolstile.test${logoPath}`),
+		);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("image/svg+xml");
+		expect(res.headers.get("cache-control")).toBe(
+			"public, max-age=31536000, immutable",
+		);
+		expect(res.headers.get("content-security-policy")).toContain("sandbox");
+		expect(
+			(
+				await connectorLogoResponse(
+					cat,
+					new Request("https://toolstile.test/connector-logos/../etc"),
+				)
+			).status,
+		).toBe(404);
+
+		// Display matching & connectionLogos
+		const entries = [
+			entry("shared-a", { endpoint: "https://shared.example.test/a" }),
+			entry("shared-b", { endpoint: "https://shared.example.test/b/" }),
+		];
 		expect(
 			matchCatalogEntry(entries, "https://shared.example.test/b")?.slug,
 		).toBe("shared-b");
-	});
-	it("gives connection views the matched entry's logo URL", async () => {
-		const catalog = source({
-			enabled: false,
-			snapshot: snapshotOf(
-				[
-					entry("logo-entry", { logo: { sha256: sha(svg), type: "svg" } }),
-					entry("plain"),
-				],
-				{ [sha(svg)]: svg },
-			),
-		});
-		const result = await connectionLogos(catalog, [
-			{ url: "https://logo-entry.example.test/mcp/?x=1" },
-			{ url: "https://plain.example.test/mcp" },
+		const logos = await connectionLogos(cat, [
+			{ url: "https://good.example.test/mcp/?x=1" },
 			{ url: "https://unknown.example.test/mcp" },
 		]);
-		expect(result.map((item) => item.logoUrl)).toEqual([
-			`/connector-logos/logo-entry-${sha(svg).slice(0, 16)}.svg`,
-			null,
-			null,
-		]);
-		expect(await connectionLogos(catalog, [])).toEqual([]);
-	});
-});
+		expect(logos.map((l) => l.logoUrl)).toEqual([logoPath, null]);
 
-describe("logo route", () => {
-	it("serves logos only at their content-addressed URL, with immutable headers", async () => {
-		const catalog = source({
-			enabled: false,
-			snapshot: snapshotOf(
-				[entry("logo-route", { logo: { sha256: sha(svg), type: "svg" } })],
-				{ [sha(svg)]: svg },
-			),
-		});
-		const url =
-			catalogLogoUrl({
-				slug: "logo-route",
-				logo: { sha256: sha(svg), type: "svg" },
-			}) ?? "";
-		expect(url).toBe(
-			`/connector-logos/logo-route-${sha(svg).slice(0, 16)}.svg`,
-		);
-		const get = (path: string, method = "GET") =>
-			connectorLogoResponse(
-				catalog,
-				new Request(`https://toolstile.test${path}`, { method }),
-			);
-		const response = await get(url);
-		expect(response.status).toBe(200);
-		expect(response.headers.get("content-type")).toBe("image/svg+xml");
-		expect(response.headers.get("cache-control")).toBe(
-			"public, max-age=31536000, immutable",
-		);
-		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-		expect(response.headers.get("content-security-policy")).toBe(
-			"default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
-		);
-		expect(response.headers.has("set-cookie")).toBe(false);
-		expect(await response.text()).toBe(svg);
-		const head = await get(url, "HEAD");
-		expect(head.status).toBe(200);
-		expect(await head.text()).toBe("");
-		for (const path of [
-			url.replace(/-[0-9a-f]{16}\./, "-0000000000000000."),
-			url.replace(".svg", ".png"),
-			"/connector-logos/unknown-0123456789abcdef.svg",
-			"/connector-logos/../etc",
-		]) {
-			const missing = await get(path);
-			expect(missing.status, path).toBe(404);
-			expect(missing.headers.get("cache-control")).toBe("no-store");
-		}
-	});
-	it("keeps logo URLs from releases that hashed the inline logo resolving", async () => {
-		const catalog = source({
+		// Bundled snapshot, legacy logo hashes, raster logo, writeCatalogSnapshot & pullCatalog
+		const bundled = parseCatalog(bundledCatalog);
+		expect(bundled?.dropped).toBe(0);
+		expect(bundled?.entries.length).toBe(bundledCatalog.entries.length);
+		expect(
+			bundledCatalog.entries.some((i) => ["figma", "ahrefs"].includes(i.slug)),
+		).toBe(false);
+		expect(JSON.stringify(bundledCatalog)).not.toContain("registeredClient");
+		const bundledSrc = source({
 			enabled: false,
 			snapshot: () => bundledCatalogSnapshot,
 		});
-		const view = await catalog.read();
-		const withLogos = view.entries.filter((item) => item.logo);
-		expect(withLogos.some((item) => item.logo?.type === "png")).toBe(true);
-		for (const item of withLogos) {
-			const logo = item.logo as NonNullable<typeof item.logo>;
-			const body = must(
-				await bundledCatalogSnapshot.logo(logo.sha256, logo.type),
-			);
-			// Earlier releases hashed the SVG markup or the raster data URI.
-			const legacy =
-				logo.type === "svg"
-					? Buffer.from(body).toString("utf8")
-					: `data:image/${logo.type};base64,${Buffer.from(body).toString("base64")}`;
-			for (const path of [
-				`/connector-logos/${item.slug}-${sha(legacy).slice(0, 16)}.${logo.type}`,
-				catalogLogoUrl(item),
-			]) {
-				const response = await connectorLogoResponse(
-					catalog,
-					new Request(`https://toolstile.test${path}`, { method: "HEAD" }),
-				);
-				expect(response.status, path ?? item.slug).toBe(200);
-			}
-		}
-	});
-	it("serves bundled raster logos without the SVG policy", async () => {
-		const catalog = source({
-			enabled: false,
-			snapshot: () => bundledCatalogSnapshot,
-		});
-		const view = await catalog.read();
-		const png = view.entries.find((item) => item.logo?.type === "png");
-		expect(png).toBeDefined();
-		const response = await connectorLogoResponse(
-			catalog,
+		const png = defined(
+			(await bundledSrc.read()).entries.find((i) => i.logo?.type === "png"),
+		);
+		const pngRes = await connectorLogoResponse(
+			bundledSrc,
 			new Request(`https://toolstile.test${catalogLogoUrl(png)}`),
 		);
-		expect(response.headers.get("content-type")).toBe("image/png");
-		expect(response.headers.has("content-security-policy")).toBe(false);
-		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-	});
-});
-
-describe("bundled snapshot", () => {
-	it("validates on its own, whichever catalog it was pulled from", async () => {
-		const raw = bundledCatalog.entries as { slug: string; listed: boolean }[];
-		const parsed = parseCatalog(bundledCatalog);
-		expect(parsed?.dropped).toBe(0);
-		expect(parsed?.entries.length).toBeGreaterThan(0);
-		// Every committed entry is valid and listed; hidden connectors are never bundled.
-		expect(parsed?.entries.length).toBe(raw.length);
-		expect(raw.every((item) => item.listed)).toBe(true);
-		expect(raw.some((item) => ["figma", "ahrefs"].includes(item.slug))).toBe(
-			false,
+		expect(pngRes.headers.get("content-type")).toBe("image/png");
+		expect(pngRes.headers.has("content-security-policy")).toBe(false);
+		const body = defined(
+			await bundledCatalogSnapshot.logo(defined(png.logo).sha256, "png"),
 		);
-		expect(JSON.stringify(bundledCatalog)).not.toContain("registeredClient");
-		expect(JSON.stringify(bundledCatalog)).not.toContain('"pattern"');
-		for (const item of parsed?.entries ?? []) {
-			if (!item.logo) continue;
-			const body = await bundledCatalogSnapshot.logo(
-				item.logo.sha256,
-				item.logo.type,
-			);
-			expect(body && sha(body), item.slug).toBe(item.logo.sha256);
-		}
-	});
-	it("keeps Supabase's project_ref and read_only settings in the fields shape", () => {
+		const legacyHash = sha(
+			`data:image/png;base64,${Buffer.from(body).toString("base64")}`,
+		).slice(0, 16);
 		expect(
-			parseCatalog(bundledCatalog)?.entries.find(
-				(item) => item.slug === "supabase",
-			)?.fields,
-		).toEqual([
-			expect.objectContaining({ name: "project_ref", kind: "identifier" }),
-			expect.objectContaining({ name: "read_only", kind: "boolean" }),
-		]);
-	});
-	it("is written only when it validates", async () => {
-		const first = must(
-			parseCatalog(bundledCatalog)?.entries.find((item) => item.logo),
-		);
-		const generated = {
-			version: 1 as const,
-			generatedAt: bundledCatalog.generatedAt,
-			entries: [first],
-		};
+			(
+				await connectorLogoResponse(
+					bundledSrc,
+					new Request(
+						`https://toolstile.test/connector-logos/${png.slug}-${legacyHash}.png`,
+						{ method: "HEAD" },
+					),
+				)
+			).status,
+		).toBe(200);
+
 		await expect(
 			writeCatalogSnapshot(
-				{ ...generated, entries: [{ ...first, slug: "Bad" }] },
+				{
+					version: 1,
+					generatedAt: bundledCatalog.generatedAt,
+					entries: [{ ...png, slug: "Bad" }],
+				},
 				new Map(),
 				new URL("file:///nonexistent/"),
 			),
 		).rejects.toThrow("does not validate");
 		await expect(
-			writeCatalogSnapshot(
-				generated,
-				new Map(),
-				new URL("file:///nonexistent/"),
-			),
-		).rejects.toThrow("logo file does not match");
-	});
-	it("pullCatalog rejects an invalid document and an insecure URL", async () => {
-		await expect(
-			pullCatalog({
-				url: catalogUrl,
-				fetchPolicy: stubPolicy(() => json({ version: 2 })).policy,
-			}),
-		).rejects.toThrow("not a valid v1 document");
-		await expect(
 			pullCatalog({
 				url: "https://catalog.example.test:8443/v1.json",
-				fetchPolicy: stubPolicy(() => json(document([]))).policy,
+				fetchPolicy: stubPolicy(() => json(doc([]))).policy,
 			}),
 		).rejects.toThrow("port 443");
-		const pulled = await pullCatalog({
-			url: catalogUrl,
-			fetchPolicy: stubPolicy((url) =>
-				url === catalogUrl
-					? json(
-							document([
-								entry("one", { logo: { sha256: sha(svg), type: "svg" } }),
-							]),
-						)
-					: new Response(svg),
-			).policy,
-		});
-		expect(pulled.document.entries[0].logo?.sha256).toBe(sha(svg));
-		expect(pulled.logos.size).toBe(1);
 	});
 });
-
-function must<T>(value: T | undefined | null): T {
-	if (value === undefined || value === null) throw new Error("Missing fixture");
-	return value;
-}

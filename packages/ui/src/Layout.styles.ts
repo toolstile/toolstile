@@ -24,6 +24,15 @@ const shimmer = stylex.keyframes({
 	to: { backgroundPosition: "-100% 0" },
 });
 
+export const spin = stylex.keyframes({
+	to: { transform: "rotate(360deg)" },
+});
+
+export const pulse = stylex.keyframes({
+	"0%, 100%": { opacity: 0.45 },
+	"50%": { opacity: 0.9 },
+});
+
 /** Common section layout and typography used by the UI primitives. */
 export const layout = stylex.create({
 	visuallyHidden: {
@@ -235,14 +244,6 @@ export const layout = stylex.create({
 		lineHeight: text.metaLeading,
 		fontWeight: 400,
 	},
-	pageBarTitle: {
-		margin: 0,
-		fontSize: text.pageTitle,
-		lineHeight: text.pageTitleLeading,
-		fontWeight: 600,
-		letterSpacing: typeScale.trackingTight,
-		overflowWrap: "anywhere",
-	},
 	pageBarDescription: {
 		margin: 0,
 		maxWidth: "75ch",
@@ -251,14 +252,6 @@ export const layout = stylex.create({
 		fontSize: text.body,
 		lineHeight: text.bodyLeading,
 		overflowWrap: "anywhere",
-	},
-	pageHeaderRow: {
-		display: "flex",
-		alignItems: "center",
-		justifyContent: "space-between",
-		gap: space.s4,
-		flexWrap: "wrap",
-		minWidth: 0,
 	},
 	pageHeaderText: {
 		display: "flex",
@@ -412,4 +405,11 @@ export const layout = stylex.create({
 		lineHeight: typeScale.leading13,
 		fontWeight: 600,
 	},
+	spinning: {
+		animationName: { default: spin, [reducedMotion]: "none" },
+		animationDuration: "900ms",
+		animationTimingFunction: "linear",
+		animationIterationCount: "infinite",
+	},
+	monochromeInvert: { filter: "invert(calc(var(--theme-dark) * 0.92))" },
 });

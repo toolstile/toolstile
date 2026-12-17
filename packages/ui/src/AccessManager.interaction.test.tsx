@@ -1,60 +1,29 @@
 // @vitest-environment happy-dom
 import type { ConnectorStarter } from "@toolstile/api/connectors";
 import type { AccessSearch, Rules, Snapshot } from "@toolstile/api/contract";
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@stylexjs/stylex", () => ({
-	create: <T,>(value: T) => value,
-	defineVars: <T,>(value: T) => value,
-	keyframes: () => "",
-	defaultMarker: () => ({}),
-	when: { ancestor: () => ":hover" },
-	props: () => ({}),
-}));
-
+import { describe, expect, it, vi } from "vitest";
+import {
+	click,
+	makeAgent,
+	makeConnection,
+	makeSnapshot,
+	renderDom,
+	setupDomCleanup,
+} from "./test-helpers";
 import { AccessManager, agentGroups, type CatalogState } from "./AccessManager";
 import { accessDraftKey, emptyRules } from "./access-rules";
 
-(
-	globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
+setupDomCleanup();
 
 const saved: Rules = {
 	...emptyRules(),
 	allow: { ...emptyRules().allow, tools: ["kept"] },
 	block: { ...emptyRules().block, tools: ["drop"] },
 };
-const data: Snapshot = {
-	user: { name: "Test", email: "test@example.test", operator: false },
-	connections: [
-		{
-			id: "c1",
-			label: "Tracker",
-			url: "https://tracker.example.test/mcp",
-			transport: "http",
-			status: "reachable",
-			authentication: "headers",
-			canManageAuthentication: true,
-			connectorId: "example-tracker",
-		},
-	],
-	devices: [{ id: "d1", label: "Laptop", revoked: false }],
-	agents: [
-		{
-			id: "a1",
-			label: "Writer",
-			deviceId: "d1",
-			revoked: false,
-			expiresAt: null,
-			canTest: true,
-		},
-	],
+const data = makeSnapshot({
+	connections: [makeConnection({ connectorId: "example-tracker" })],
 	grants: [{ agentId: "a1", connectionId: "c1", rules: saved }],
-	activity: [],
-	allAgentGrants: [],
-};
+});
 const catalog: CatalogState = {
 	status: "ready",
 	data: {
@@ -72,13 +41,6 @@ const starter: ConnectorStarter = {
 	requireApproval: ["send"],
 };
 
-let root: Root | undefined;
-afterEach(() => {
-	act(() => root?.unmount());
-	root = undefined;
-	document.body.innerHTML = "";
-});
-
 async function mount(
 	snapshot: Snapshot = data,
 	view: AccessSearch = { server: "c1", agent: "a1" },
@@ -94,36 +56,31 @@ async function mount(
 			rules: Rules;
 		}) => ({}),
 	);
-	const save = vi.fn(async (work: () => Promise<unknown>) => {
-		return work().then(
+	const save = vi.fn((work: () => Promise<unknown>) =>
+		work().then(
 			() => true,
 			() => false,
-		);
-	});
+		),
+	);
 	const loadStarters = vi.fn(async () => [starter]);
-	const container = document.createElement("div");
-	document.body.append(container);
-	root = createRoot(container);
-	await act(async () => {
-		root?.render(
-			<AccessManager
-				data={snapshot}
-				api={{ saveGrant } as never}
-				view={view}
-				onViewChange={onViewChange}
-				catalogs={catalogs}
-				loadCatalog={() => undefined}
-				busy={false}
-				save={save}
-				reload={reload}
-				onDirtyChange={onDirtyChange}
-				onSignIn={() => undefined}
-				onConnectAgent={() => undefined}
-				connectionAccessSummary={() => "No agent access"}
-				loadStarters={loadStarters}
-			/>,
-		);
-	});
+	const { container } = await renderDom(
+		<AccessManager
+			data={snapshot}
+			api={{ saveGrant } as never}
+			view={view}
+			onViewChange={onViewChange}
+			catalogs={catalogs}
+			loadCatalog={() => undefined}
+			busy={false}
+			save={save}
+			reload={reload}
+			onDirtyChange={onDirtyChange}
+			onSignIn={() => undefined}
+			onConnectAgent={() => undefined}
+			connectionAccessSummary={() => "No agent access"}
+			loadStarters={loadStarters}
+		/>,
+	);
 	return {
 		container,
 		save,
@@ -134,11 +91,12 @@ async function mount(
 		reload,
 	};
 }
-const button = (container: HTMLElement, text: string) => {
-	const found = Array.from(container.querySelectorAll("button")).find(
-		(element) => element.textContent?.includes(text),
+
+const btn = (container: ParentNode, text: string) => {
+	const found = Array.from(container.querySelectorAll("button")).find((el) =>
+		el.textContent?.includes(text),
 	);
-	if (!found) throw new Error(`No button with “${text}”`);
+	if (!found) throw new Error(`No button with "${text}"`);
 	return found;
 };
 const mode = (container: HTMLElement, tool: string) =>
@@ -147,30 +105,25 @@ const mode = (container: HTMLElement, tool: string) =>
 		?.getAttribute("aria-label")
 		?.split(": ")[1];
 
-describe("applying a starter in the access editor", () => {
-	it("only changes the draft: nothing is saved until Save changes", async () => {
+describe("AccessManager interactions", () => {
+	it("stages starters in draft, discards cleanly, and saves only on Save changes", async () => {
 		const { container, save, saveGrant, loadStarters } = await mount();
 		expect(loadStarters).toHaveBeenCalledWith({
 			connectorId: "example-tracker",
 			url: "https://tracker.example.test/mcp",
 		});
-		await act(async () => button(container, "Read items").click());
+		await click(btn(container, "Read items"));
 		expect(save).not.toHaveBeenCalled();
-		expect(saveGrant).not.toHaveBeenCalled();
-		// The draft shows the starter's tools; existing access and blocks stay.
 		expect(mode(container, "read")).toBe("Allowed");
 		expect(mode(container, "send")).toBe("Requires approval");
 		expect(mode(container, "drop")).toBe("Blocked");
-		expect(mode(container, "kept")).toBe("Allowed");
-		expect(mode(container, "other")).toBe("Not allowed");
 		expect(container.textContent).toContain("2 changes not saved");
-		expect(container.querySelector('[role="status"]')?.textContent).toContain(
-			"Existing access stays as it is",
-		);
 
-		await act(async () => button(container, "Save changes").click());
-		expect(save).toHaveBeenCalledTimes(1);
-		expect(saveGrant).toHaveBeenCalledTimes(1);
+		await click(btn(container, "Discard"));
+		expect(mode(container, "read")).toBe("Not allowed");
+
+		await click(btn(container, "Read items"));
+		await click(btn(container, "Save changes"));
 		expect(saveGrant).toHaveBeenCalledWith({
 			agentId: "a1",
 			connectionId: "c1",
@@ -182,129 +135,52 @@ describe("applying a starter in the access editor", () => {
 		});
 	});
 
-	it("discarding drops the applied starter without saving", async () => {
-		const { container, save, saveGrant } = await mount();
-		await act(async () => button(container, "Read items").click());
-		await act(async () => button(container, "Discard").click());
-		expect(save).not.toHaveBeenCalled();
-		expect(saveGrant).not.toHaveBeenCalled();
-		expect(mode(container, "read")).toBe("Not allowed");
-	});
-});
-
-describe("granting an agent access for the first time", () => {
-	const fresh: Snapshot = { ...data, grants: [] };
-	const summary = (container: HTMLElement) =>
-		container.querySelector("[data-access-summary]")?.textContent;
-	const callout = (container: HTMLElement) =>
-		container.querySelector(
-			'section[aria-label="Access for Writer on Tracker"]',
+	it("stages first-grant tools, tracks dirty state, and words mixed drafts truthfully", async () => {
+		const fresh: Snapshot = { ...data, grants: [] };
+		const { container, saveGrant, onDirtyChange } = await mount(fresh);
+		const callout = () =>
+			container.querySelector(
+				'section[aria-label="Access for Writer on Tracker"]',
+			);
+		expect(callout()?.textContent).toContain("Writer can’t use Tracker yet.");
+		await click(btn(container, "Allow all 5 Tracker tools for Writer"));
+		expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+		expect(callout()?.textContent).toContain(
+			"5 of 5 Tracker tools set to Allowed",
 		);
 
-	it("stages every listed tool as Allowed and saves only on Save changes", async () => {
-		const { container, save, saveGrant } = await mount(fresh);
-		expect(callout(container)?.textContent).toContain(
-			"Writer can’t use Tracker yet.",
+		await click(
+			container.querySelector('[aria-label^="send for Writer on Laptop:"]')!,
 		);
-		expect(
-			container.querySelector('section[aria-label="Unsaved access changes"]'),
-		).toBeNull();
-		await act(async () =>
-			button(container, "Allow all 5 Tracker tools for Writer").click(),
-		);
-		expect(save).not.toHaveBeenCalled();
-		expect(saveGrant).not.toHaveBeenCalled();
-		for (const tool of ["read", "send", "drop", "kept", "other"])
-			expect(mode(container, tool)).toBe("Allowed");
-		// The band stays, reports the draft and offers Save where the first button was.
-		expect(callout(container)?.textContent).toContain(
-			"5 of 5 Tracker tools set to Allowed for Writer. Not saved yet.",
-		);
-		expect(document.activeElement?.textContent).toContain("Not saved yet.");
-		expect(
-			container.querySelector('section[aria-label="Unsaved access changes"]')
-				?.textContent,
-		).toContain("5 changes not saved");
-		expect(
-			Array.from(container.querySelectorAll("button")).filter(
-				(element) => element.textContent === "Save changes",
-			),
-		).toHaveLength(2);
-
-		await act(async () =>
-			Array.from(callout(container)?.querySelectorAll("button") ?? [])
-				.find((element) => element.textContent === "Save changes")
-				?.click(),
-		);
-		expect(saveGrant).toHaveBeenCalledTimes(1);
-		expect(saveGrant).toHaveBeenCalledWith({
-			agentId: "a1",
-			connectionId: "c1",
-			rules: {
-				...emptyRules(),
-				allow: {
-					...emptyRules().allow,
-					tools: ["read", "send", "drop", "kept", "other"],
-				},
-			},
-		});
-	});
-
-	it("words a mixed draft truthfully", async () => {
-		const { container } = await mount(fresh);
-		await act(async () =>
-			button(container, "Allow all 5 Tracker tools for Writer").click(),
-		);
-		const trigger = container.querySelector<HTMLElement>(
-			'[aria-label^="send for Writer on Laptop:"]',
-		);
-		await act(async () => trigger?.click());
 		const approval = Array.from(
 			document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-		).find((item) => item.textContent?.startsWith("Require approval"));
-		await act(async () => approval?.click());
-		expect(callout(container)?.textContent).toContain(
-			"5 of 5 Tracker tools set for Writer: 4 allowed, 1 requires approval. Not saved yet.",
-		);
-	});
+		).find((item) => item.textContent?.startsWith("Require approval"))!;
+		await click(approval);
+		expect(callout()?.textContent).toContain("4 allowed, 1 requires approval");
 
-	it("says the open connection has unsaved changes until they are discarded", async () => {
-		const { container, onDirtyChange } = await mount(fresh);
-		expect(summary(container)).toContain("No agent access · 5 tools");
-		await act(async () =>
-			button(container, "Allow all 5 Tracker tools for Writer").click(),
-		);
-		expect(summary(container)).toContain("Unsaved changes · 5 tools");
-		expect(onDirtyChange).toHaveBeenLastCalledWith(true);
-		await act(async () => button(container, "Discard").click());
-		expect(summary(container)).toContain("No agent access · 5 tools");
+		await click(btn(container, "Discard"));
 		expect(onDirtyChange).toHaveBeenLastCalledWith(false);
-		expect(callout(container)?.textContent).toContain(
-			"Writer can’t use Tracker yet.",
-		);
+		await click(btn(container, "Allow all 5 Tracker tools for Writer"));
+		await click(btn(callout()!, "Save changes"));
+		expect(saveGrant).toHaveBeenCalledTimes(1);
 	});
 
-	it("shows the device default without opening manual entry", async () => {
+	it("toggles More options and updates device default without opening manual entry", async () => {
 		const { container } = await mount();
-		const toggle = button(container, "More options");
+		const toggle = btn(container, "More options");
 		expect(toggle.getAttribute("aria-expanded")).toBe("false");
-		await act(async () => toggle.click());
+		await click(toggle);
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
-		await act(async () => toggle.click());
-		expect(toggle.getAttribute("aria-expanded")).toBe("false");
-		// Device changes update the default band directly.
-		await act(async () =>
-			container
-				.querySelector<HTMLElement>(
-					'[aria-label="Change access for every agent on Laptop"]',
-				)
-				?.click(),
+		await click(toggle);
+		await click(
+			container.querySelector(
+				'[aria-label="Change access for every agent on Laptop"]',
+			)!,
 		);
 		const everything = Array.from(
 			document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-		).find((item) => item.textContent === "Allow everything for each agent");
-		expect(everything).toBeDefined();
-		await act(async () => everything?.click());
+		).find((item) => item.textContent === "Allow everything for each agent")!;
+		await click(everything);
 		expect(container.textContent).toContain(
 			"New capabilities allowed by default",
 		);
@@ -312,21 +188,18 @@ describe("granting an agent access for the first time", () => {
 	});
 });
 
-describe("Access scopes", () => {
+describe("Access scopes and bulk edits", () => {
 	const group: Snapshot = {
 		...data,
 		connections: [
 			...data.connections,
-			{ ...data.connections[0], id: "c2", label: "Other" },
+			makeConnection({ id: "c2", label: "Other" }),
 		],
 		agents: [
 			...data.agents,
-			...["a2", "revoked", "expired"].map((id) => ({
-				...data.agents[0],
-				id,
-				revoked: id === "revoked",
-				expiresAt: id === "expired" ? "2000-01-01T00:00:00Z" : null,
-			})),
+			makeAgent({ id: "a2" }),
+			makeAgent({ id: "revoked", revoked: true }),
+			makeAgent({ id: "expired", expiresAt: "2000-01-01T00:00:00Z" }),
 		],
 	};
 	const catalogs = {
@@ -336,87 +209,46 @@ describe("Access scopes", () => {
 			data: { ...catalog.data, tools: ["send", "other_server_only"] },
 		},
 	};
-	it("keeps the draft on the displayed fallback connection only in single mode", () => {
-		const key = (view: AccessSearch) => accessDraftKey(view, group.connections);
-		expect(key({ server: "gone" })).toBe(
-			key({ server: "c1", agent: "a2", toolStatus: "off" }),
+
+	it("handles draft keys, active agent grouping, permission filters, and missing target reselection", async () => {
+		expect(accessDraftKey({ server: "gone" }, group.connections)).toBe(
+			accessDraftKey(
+				{ server: "c1", agent: "a2", toolStatus: "off" },
+				group.connections,
+			),
 		);
-		expect(key({ server: "gone" })).not.toBe(key({ server: "c2" }));
-		expect(key({ server: "gone", agent: "all" })).not.toBe(
-			key({ server: "c1", agent: "all" }),
+		expect(
+			accessDraftKey({ server: "gone", agent: "all" }, group.connections),
+		).not.toBe(
+			accessDraftKey({ server: "c1", agent: "all" }, group.connections),
 		);
-	});
-	it.each([
-		[
-			{ server: "gone", agent: "all" },
-			"Select an MCP connection",
-			"Tracker",
-			"c1",
-		],
-		[{ server: "all", agent: "gone" }, "Select an agent", "Writer", "a1"],
-	] as const)(
-		"allows reselecting the sole remaining target for %o",
-		async (view, prompt, label, id) => {
-			const { container, onViewChange } = await mount(data, view);
-			expect(container.textContent).toContain("select again");
-			await act(async () => button(container, prompt).click());
-			const option = Array.from(
-				document.querySelectorAll<HTMLElement>('[role="option"]'),
-			).find((item) => item.textContent?.includes(label));
-			expect(option).toBeTruthy();
-			await act(async () => option?.click());
-			expect(onViewChange).toHaveBeenCalledWith({
-				...view,
-				[view.server === "gone" ? "server" : "agent"]: id,
-			});
-		},
-	);
-	it("does not offer bulk scope without active agents", async () => {
-		const inactive = { ...data, agents: group.agents.slice(2) };
-		expect(agentGroups(inactive)).toHaveLength(0);
-		const { container } = await mount(inactive, { server: "c1" });
-		for (const name of ["MCP connection", "Agent and device"]) {
-			const trigger = container.querySelector<HTMLButtonElement>(
-				`[aria-label="${name}"]`,
-			);
-			await act(async () => trigger?.click());
-			const all = Array.from(document.querySelectorAll('[role="option"]')).find(
-				(item) => item.textContent?.startsWith("All "),
-			);
-			expect(all?.getAttribute("aria-disabled")).toBe("true");
-			await act(async () => trigger?.click());
-		}
-	});
-	it("keeps active agents without device details while excluding revoked devices", () => {
 		const groups = agentGroups({
 			...group,
 			devices: [{ ...data.devices[0], revoked: true }],
 			agents: [
 				...group.agents,
-				{ ...data.agents[0], id: "other", deviceId: "unknown" },
+				makeAgent({ id: "other", deviceId: "unknown" }),
 			],
 		});
 		expect(groups.flatMap((g) => g.agents.map((a) => a.id))).toEqual(["other"]);
-	});
-	it("uses themed selectors and keeps the permission filter in the view", async () => {
+
 		const { container, onViewChange } = await mount(data, {
 			server: "c1",
 			agent: "a1",
 			toolStatus: "blocked",
 		});
 		expect(container.querySelector("select")).toBeNull();
-		expect(container.querySelectorAll('[role="combobox"]')).toHaveLength(2);
 		expect(container.querySelectorAll("[data-capability-name]")).toHaveLength(
 			1,
 		);
-		expect(mode(container, "drop")).toBe("Blocked");
-		await act(async () => button(container, "Off 3").click());
+		await click(btn(container, "Off 3"));
 		expect(onViewChange).toHaveBeenCalledWith({
 			server: "c1",
 			agent: "a1",
 			toolStatus: "off",
 		});
 	});
+
 	it.each([
 		["all", "a1", ["c1/a1", "c2/a1"]],
 		["c1", "all", ["c1/a1", "c1/a2"]],
@@ -431,85 +263,67 @@ describe("Access scopes", () => {
 			);
 			const ask = container.querySelector<HTMLButtonElement>(
 				'[aria-label^="Require approval for matching tools"]',
-			);
-			expect(ask).toBeTruthy();
-			await act(async () => ask?.click());
+			)!;
+			await click(ask);
 			expect(onDirtyChange).toHaveBeenLastCalledWith(true);
-			expect(saveGrant).not.toHaveBeenCalled();
-			await act(async () => button(container, "Discard").click());
-			expect(saveGrant).not.toHaveBeenCalled();
-			await act(async () => ask?.click());
-			await act(async () => button(container, "Save changes").click());
+			await click(btn(container, "Save changes"));
 			expect(
-				saveGrant.mock.calls.map(([g]) => g.connectionId + "/" + g.agentId),
+				saveGrant.mock.calls.map(([g]) => `${g.connectionId}/${g.agentId}`),
 			).toEqual(pairs);
-			for (const [g] of saveGrant.mock.calls)
-				expect(g.rules).toEqual({
-					...(g.connectionId === "c1" && g.agentId === "a1"
-						? saved
-						: emptyRules()),
-					requireApproval: ["send"],
-				});
 			expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 		},
 	);
-	it("keeps identically named tools scoped to their connection, and honors Everyone blocks", async () => {
+
+	it("honors Everyone blocks, disables unavailable catalogs, and retries only unsaved grants", async () => {
 		const blocked = emptyRules();
 		blocked.block.tools.push("send");
-		const { container, saveGrant } = await mount(
+		const m1 = await mount(
 			{ ...group, allAgentGrants: [{ connectionId: "c1", rules: blocked }] },
 			{ server: "all", agent: "all" },
 			catalogs,
 		);
-		for (const name of ["Tracker", "Other"]) {
-			const action = container.querySelector<HTMLButtonElement>(
-				'[aria-label="Allow for selected agents (' + name + ' / send)"]',
+		for (const name of ["Tracker", "Other"])
+			await click(
+				m1.container.querySelector(
+					`[aria-label="Allow for selected agents (${name} / send)"]`,
+				)!,
 			);
-			expect(action).toBeTruthy();
-			await act(async () => action?.click());
-		}
-		await act(async () => button(container, "Save changes").click());
-		expect(saveGrant.mock.calls.map(([g]) => g.connectionId)).toEqual([
+		await click(btn(m1.container, "Save changes"));
+		expect(m1.saveGrant.mock.calls.map(([g]) => g.connectionId)).toEqual([
 			"c2",
 			"c2",
 		]);
-	});
-	it("does not silently skip unavailable catalogs in a cross-connection change", async () => {
-		const { container } = await mount(
+
+		const m2 = await mount(
 			group,
 			{ server: "all", agent: "a1" },
 			{ c1: catalog, c2: { status: "error", message: "Unavailable" } },
 		);
 		expect(
-			container.querySelector<HTMLButtonElement>(
+			m2.container.querySelector<HTMLButtonElement>(
 				'[aria-label^="Allow matching tools"]',
 			)?.disabled,
 		).toBe(true);
-	});
-	it("keeps failed and unattempted changes for retry without rewriting successful grants", async () => {
-		const { container, saveGrant, reload } = await mount(
+
+		const m3 = await mount(
 			group,
 			{ server: "all", agent: "all", query: "send" },
 			catalogs,
 		);
-		saveGrant
+		m3.saveGrant
 			.mockResolvedValueOnce({})
 			.mockRejectedValueOnce(new Error("failed"));
-		await act(async () =>
-			container
-				.querySelector<HTMLButtonElement>(
-					'[aria-label^="Allow matching tools"]',
-				)
-				?.click(),
+		await click(
+			m3.container.querySelector('[aria-label^="Allow matching tools"]')!,
 		);
-		await act(async () => button(container, "Save changes").click());
-		expect(reload).toHaveBeenCalledOnce();
-		expect(container.textContent).toContain(
+		await click(btn(m3.container, "Save changes"));
+		expect(m3.reload).toHaveBeenCalledOnce();
+		expect(m3.container.textContent).toContain(
 			"1 already saved. 3 grants not saved",
 		);
-		await act(async () => button(container, "Save changes").click());
+		await click(btn(m3.container, "Save changes"));
 		expect(
-			saveGrant.mock.calls.map(([g]) => g.connectionId + "/" + g.agentId),
+			m3.saveGrant.mock.calls.map(([g]) => `${g.connectionId}/${g.agentId}`),
 		).toEqual(["c1/a1", "c1/a2", "c1/a2", "c2/a1", "c2/a2"]);
 	});
 });

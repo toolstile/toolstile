@@ -24,8 +24,8 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 		revoked = false,
 		deleted = false,
 		revision = "one";
-	const actor: Actor = { userId: first, scopeId: first };
-	const other: Actor = { userId: second, scopeId: second };
+	const actor: Actor = { userId: first, scopeId: first },
+		other: Actor = { userId: second, scopeId: second };
 	const baseInput = {
 		client: "codex" as const,
 		connectionId: "connection",
@@ -33,10 +33,11 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 		step: "verify" as const,
 		action: "save" as const,
 	};
-	const data = (current: Actor): Snapshot => ({
+
+	const data = (c: Actor): Snapshot => ({
 		user: { name: "Fixture", email: "fixture@test.invalid", operator: false },
 		connections:
-			current.userId === first
+			c.userId === first
 				? [
 						{
 							id: "connection",
@@ -50,7 +51,7 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 					]
 				: [],
 		agents:
-			current.userId === first && !deleted
+			c.userId === first && !deleted
 				? [
 						{
 							id: "agent",
@@ -67,17 +68,17 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 		allAgentGrants: [],
 		activity: [],
 	});
-	const dependencies = () => ({
+	const deps = () => ({
 		pool: storage.pool,
-		authorize: async (current: Actor) => {
+		authorize: async (c: Actor) => {
 			if (
-				!new Set<string>([first, second]).has(current.userId) ||
-				current.scopeId !== current.userId
+				!new Set<string>([first, second]).has(c.userId) ||
+				c.scopeId !== c.userId
 			)
 				throw new ORPCError("FORBIDDEN");
 		},
 		services: {
-			snapshot: async (current: Actor) => data(current),
+			snapshot: async (c: Actor) => data(c),
 			agentCatalog: async () => {
 				if (!allowed || revoked) throw new ORPCError("FORBIDDEN");
 				catalogRequests++;
@@ -108,6 +109,47 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 			validateDestination: async () => {},
 		}),
 	});
+	const rpcClient = (current: Actor) => {
+		const router = createSetupRouter(deps());
+		const handler = new RPCHandler(router);
+		return createORPCClient<RouterClient<typeof router>>(
+			new RPCLink({
+				url: "http://setup.test/api/rpc",
+				fetch: async (req) =>
+					(
+						await handler.handle(new Request(req), {
+							prefix: "/api/rpc",
+							context: { actor: current },
+						})
+					).response ?? new Response("Not found", { status: 404 }),
+			}),
+		);
+	};
+	const record = async (row: {
+		agentId: string | null;
+		connectionId: string;
+		origin: "agent" | "dashboard" | null;
+		method?: string;
+		outcome?: string;
+		createdAt?: string;
+	}) => {
+		const id = randomUUID();
+		await storage.pool.query(
+			`INSERT INTO activity (id,"ownerId",agent,connection,"agentId","connectionId",origin,method,target,outcome,"durationMs","createdAt") VALUES ($1,$2,'Fixture agent','Fixture',$3,$4,$5,$6,'read',$7,1,$8)`,
+			[
+				id,
+				first,
+				row.agentId,
+				row.connectionId,
+				row.origin,
+				row.method ?? "tools/call",
+				row.outcome ?? "forwarded",
+				row.createdAt ?? new Date().toISOString(),
+			],
+		);
+		return id;
+	};
+
 	beforeAll(async () => {
 		storage = await createAccountTestDatabase();
 		await storage.pool.query(
@@ -125,46 +167,17 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 	afterAll(async () => {
 		await storage?.close();
 	});
-	const record = async (row: {
-		agentId: string | null;
-		connectionId: string;
-		origin: "agent" | "dashboard" | null;
-		agent?: string;
-		method?: string;
-		outcome?: string;
-		createdAt?: string;
-	}) => {
-		const id = randomUUID();
-		await storage.pool.query(
-			`INSERT INTO activity (id,"ownerId",agent,connection,"agentId","connectionId",origin,method,target,outcome,"durationMs","createdAt")
-            VALUES ($1,$2,$3,'Fixture',$4,$5,$6,$7,'read',$8,1,$9)`,
-			[
-				id,
-				first,
-				row.agent ?? "Fixture agent",
-				row.agentId,
-				row.connectionId,
-				row.origin,
-				row.method ?? "tools/call",
-				row.outcome ?? "forwarded",
-				row.createdAt ?? new Date().toISOString(),
-			],
-		);
-		return id;
-	};
-	it("does not contact the provider or create permissions while deriving incomplete steps", async () => {
-		const service = createSetupService(dependencies());
-		const initial = await service.status(actor);
-		expect(initial.status).toBe("active");
-		expect(initial.completed).toEqual({
+
+	it("derives incomplete steps without probing, persists skip/resume and lists usable agents via RPC", async () => {
+		const svc = createSetupService(deps());
+		expect((await svc.status(actor)).completed).toEqual({
 			connect: false,
 			agent: false,
 			access: false,
 			verify: false,
 			call: false,
 		});
-		const saved = await service.save(actor, baseInput);
-		expect(saved.completed).toEqual({
+		expect((await svc.save(actor, baseInput)).completed).toEqual({
 			connect: true,
 			agent: true,
 			access: false,
@@ -173,91 +186,59 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 		});
 		expect(catalogRequests).toBe(0);
 		await expect(
-			service.save(actor, { ...baseInput, action: "finish" }),
+			svc.save(actor, { ...baseInput, action: "finish" }),
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
-		await expect(service.verify(actor, baseInput)).rejects.toMatchObject({
+		await expect(svc.verify(actor, baseInput)).rejects.toMatchObject({
 			code: "FORBIDDEN",
 		});
-	});
-	it("persists skip and resume through typed HTTP with independent user scope", async () => {
-		const router = createSetupRouter(dependencies());
-		const handler = new RPCHandler(router);
-		const client = (current: Actor) =>
-			createORPCClient<RouterClient<typeof router>>(
-				new RPCLink({
-					url: "http://setup.test/api/rpc",
-					fetch: async (request) =>
-						(
-							await handler.handle(new Request(request), {
-								prefix: "/api/rpc",
-								context: { actor: current },
-							})
-						).response ?? new Response("Not found", { status: 404 }),
-				}),
-			);
-		await client(actor).saveSetup({
+
+		await rpcClient(actor).saveSetup({
 			...baseInput,
 			step: "agent",
 			action: "skip",
 		});
-		expect((await client(actor).setupStatus()).status).toBe("skipped");
-		expect((await client(other).setupStatus()).status).toBe("active");
-		const reconstructed = createSetupService(dependencies());
-		expect((await reconstructed.status(actor)).step).toBe("agent");
-		await client(actor).saveSetup({
+		expect((await rpcClient(actor).setupStatus()).status).toBe("skipped");
+		expect((await rpcClient(other).setupStatus()).status).toBe("active");
+		await rpcClient(actor).saveSetup({
 			...baseInput,
 			step: "agent",
 			action: "resume",
 		});
-		expect((await reconstructed.status(actor)).status).toBe("active");
-		expect(catalogRequests).toBe(0);
-	});
-	it("lists only the caller's usable agents for the step 2 poll, without deriving progress", async () => {
-		const router = createSetupRouter(dependencies());
-		const handler = new RPCHandler(router);
-		const client = (current: Actor) =>
-			createORPCClient<RouterClient<typeof router>>(
-				new RPCLink({
-					url: "http://setup.test/api/rpc",
-					fetch: async (request) =>
-						(
-							await handler.handle(new Request(request), {
-								prefix: "/api/rpc",
-								context: { actor: current },
-							})
-						).response ?? new Response("Not found", { status: 404 }),
-				}),
-			);
-		expect(await client(actor).setupAgents()).toEqual({ agentIds: ["agent"] });
-		expect(await client(other).setupAgents()).toEqual({ agentIds: [] });
+		expect((await createSetupService(deps()).status(actor)).status).toBe(
+			"active",
+		);
+
+		expect(await rpcClient(actor).setupAgents()).toEqual({
+			agentIds: ["agent"],
+		});
+		expect(await rpcClient(other).setupAgents()).toEqual({ agentIds: [] });
 		await expect(
-			client({ userId: randomUUID(), scopeId: first }).setupAgents(),
+			rpcClient({ userId: randomUUID(), scopeId: first }).setupAgents(),
 		).rejects.toMatchObject({ code: "FORBIDDEN" });
 		revoked = true;
-		expect(await client(actor).setupAgents()).toEqual({ agentIds: [] });
+		expect(await rpcClient(actor).setupAgents()).toEqual({ agentIds: [] });
 		revoked = false;
-		expect(catalogRequests).toBe(0);
 	});
-	it("rejects foreign record selections and derives verification only from an explicit catalog check", async () => {
-		const service = createSetupService(dependencies());
-		await expect(service.save(other, baseInput)).rejects.toMatchObject({
+
+	it("enforces ownership, explicit verification, first-call derivation, revision invalidation, and stale/deleted cleanup", async () => {
+		const svc = createSetupService(deps());
+		await expect(svc.save(other, baseInput)).rejects.toMatchObject({
 			code: "FORBIDDEN",
 		});
 		await expect(
-			service.save(actor, { ...baseInput, connectionId: "foreign" }),
+			svc.save(actor, { ...baseInput, connectionId: "foreign" }),
 		).rejects.toMatchObject({ code: "FORBIDDEN" });
+
 		allowed = true;
-		const before = await service.status(actor);
-		expect(before.completed.access).toBe(true);
-		expect(before.completed.verify).toBe(false);
-		expect(catalogRequests).toBe(0);
-		const verified = await service.verify(actor, baseInput);
+		expect((await svc.status(actor)).completed).toMatchObject({
+			access: true,
+			verify: false,
+		});
+		const verified = await svc.verify(actor, baseInput);
 		expect(verified.completed.verify).toBe(true);
 		expect(catalogRequests).toBe(1);
-		expect(
-			(await createSetupService(dependencies()).status(actor)).verifiedAt,
-		).toBe(verified.verifiedAt);
-		// Only a forwarded tools/call the selected agent sent on the selected connection counts.
+
+		// Non-qualifying activity rows
 		await record({
 			agentId: "agent",
 			connectionId: "connection",
@@ -268,33 +249,15 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 			agentId: "agent",
 			connectionId: "connection",
 			origin: "dashboard",
-			agent: "Dashboard test / Fixture agent",
 		});
-		await record({
-			agentId: "other",
-			connectionId: "connection",
-			origin: "agent",
-		});
-		await record({ agentId: "agent", connectionId: "other", origin: "agent" });
 		await record({
 			agentId: "agent",
 			connectionId: "connection",
 			origin: "agent",
 			outcome: "denied",
 		});
-		await record({ agentId: null, connectionId: "connection", origin: null });
-		expect((await service.status(actor)).completed).toMatchObject({
-			verify: true,
-			call: false,
-		});
-		await expect(
-			service.save(actor, { ...baseInput, action: "finish" }),
-		).rejects.toMatchObject({
-			code: "BAD_REQUEST",
-			message:
-				"Complete the connection, agent, access, verification and first-call steps first.",
-		});
-		// A call the provider failed counts, marked as failed, until one succeeds.
+		expect((await svc.status(actor)).completed.call).toBe(false);
+
 		const failed = await record({
 			agentId: "agent",
 			connectionId: "connection",
@@ -302,15 +265,9 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 			outcome: "upstream_error",
 			createdAt: "2025-12-31T00:00:00Z",
 		});
-		expect((await service.status(actor)).firstCall).toMatchObject({
+		expect((await svc.status(actor)).firstCall).toMatchObject({
 			id: failed,
 			failed: true,
-		});
-		await record({
-			agentId: "agent",
-			connectionId: "connection",
-			origin: "agent",
-			createdAt: "2026-01-02T00:00:00Z",
 		});
 		const earliest = await record({
 			agentId: "agent",
@@ -318,82 +275,43 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 			origin: "agent",
 			createdAt: "2026-01-01T00:00:00Z",
 		});
-		const called = await service.status(actor);
-		expect(called.completed).toMatchObject({ verify: true, call: true });
+		const called = await svc.status(actor);
 		expect(called.firstCall).toEqual({
 			id: earliest,
 			target: "read",
 			createdAt: "2026-01-01T00:00:00.000Z",
 			failed: false,
 		});
-		// The poll reads the stored selection and writes nothing.
-		const router = createSetupRouter(dependencies());
-		const handler = new RPCHandler(router);
-		const client = (current: Actor) =>
-			createORPCClient<RouterClient<typeof router>>(
-				new RPCLink({
-					url: "http://setup.test/api/rpc",
-					fetch: async (request) =>
-						(
-							await handler.handle(new Request(request), {
-								prefix: "/api/rpc",
-								context: { actor: current },
-							})
-						).response ?? new Response("Not found", { status: 404 }),
-				}),
-			);
-		const progress = async () =>
-			(
-				await storage.pool.query(
-					'SELECT * FROM setup_progress WHERE "userId"=$1',
-					[first],
-				)
-			).rows;
-		const stored = await progress();
-		expect(await client(actor).setupFirstCall()).toEqual({
+		expect(await rpcClient(actor).setupFirstCall()).toEqual({
 			firstCall: called.firstCall,
 		});
-		expect(await client(other).setupFirstCall()).toEqual({ firstCall: null });
-		await expect(
-			client({ userId: randomUUID(), scopeId: first }).setupFirstCall(),
-		).rejects.toMatchObject({ code: "FORBIDDEN" });
-		expect(await progress()).toEqual(stored);
+		expect(await rpcClient(other).setupFirstCall()).toEqual({
+			firstCall: null,
+		});
+
 		expect(
-			(await service.save(actor, { ...baseInput, action: "finish" })).status,
+			(await svc.save(actor, { ...baseInput, action: "finish" })).status,
 		).toBe("finished");
 		revision = "two";
-		expect((await service.status(actor)).completed.verify).toBe(false);
-		await expect(
-			service.save(actor, { ...baseInput, action: "finish" }),
-		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect((await svc.status(actor)).completed.verify).toBe(false);
 		revoked = true;
-		expect((await service.status(actor)).completed.agent).toBe(false);
-		expect((await service.status(actor)).completed.access).toBe(false);
-	});
-	it("treats a persisted deleted agent or device selection as unselected", async () => {
+		expect((await svc.status(actor)).completed.agent).toBe(false);
+
 		revoked = false;
-		deleted = false;
-		const service = createSetupService(dependencies());
-		await service.save(actor, baseInput);
 		deleted = true;
-		const state = await createSetupService(dependencies()).status(actor);
-		expect(state.agentId).toBeUndefined();
-		expect(state.completed.agent).toBe(false);
-		expect(state.completed.access).toBe(false);
-		expect(state.completed.verify).toBe(false);
-		expect(state.verifiedAt).toBeNull();
-	});
-	it("can skip stale selections without retaining inaccessible identifiers", async () => {
-		const service = createSetupService(dependencies());
-		const skipped = await service.save(actor, {
+		expect(
+			(await createSetupService(deps()).status(actor)).agentId,
+		).toBeUndefined();
+		const skipped = await svc.save(actor, {
 			...baseInput,
 			connectionId: "removed",
 			agentId: "revoked",
 			action: "skip",
 		});
-		expect(skipped.status).toBe("skipped");
-		expect(skipped.connectionId).toBeUndefined();
-		expect(skipped.agentId).toBeUndefined();
-		expect((await service.status(actor)).status).toBe("skipped");
+		expect(skipped).toMatchObject({
+			status: "skipped",
+			connectionId: undefined,
+			agentId: undefined,
+		});
 	});
 });

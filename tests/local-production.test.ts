@@ -14,7 +14,7 @@ import {
 
 async function stop(server: ChildProcess) {
 	if (server.exitCode !== null) return;
-	const exited = new Promise<void>((done) => server.once("exit", () => done()));
+	const exited = new Promise<void>((r) => server.once("exit", () => r()));
 	server.kill("SIGTERM");
 	const force = setTimeout(() => server.kill("SIGKILL"), 10_000);
 	try {
@@ -25,36 +25,30 @@ async function stop(server: ChildProcess) {
 }
 
 test("standalone production output opens persistent PGlite and authenticates after restart", async () => {
-	const directory = await mkdtemp(
-		join(tmpdir(), "toolstile-pglite-production-"),
-	);
+	const dir = await mkdtemp(join(tmpdir(), "toolstile-pglite-production-"));
 	let server: ChildProcess | undefined;
 	try {
-		// Run outside the repository so missing traced dependencies cannot resolve from
-		// the development node_modules directory and hide an incomplete artifact.
-		await cp(resolve("apps/web/.output"), join(directory, ".output"), {
+		await cp(resolve("apps/web/.output"), join(dir, ".output"), {
 			recursive: true,
 		});
-		const reservation = createServer();
-		await new Promise<void>((done) => reservation.listen(0, "127.0.0.1", done));
-		const address = reservation.address();
-		if (!address || typeof address === "string")
-			throw new Error("No test port");
-		const port = address.port;
-		await new Promise<void>((done, reject) =>
-			reservation.close((error) => (error ? reject(error) : done())),
+		const r = createServer();
+		await new Promise<void>((done) => r.listen(0, "127.0.0.1", done));
+		const port = (r.address() as { port: number }).port;
+		await new Promise<void>((done, rej) =>
+			r.close((e) => (e ? rej(e) : done())),
 		);
-		const origin = `http://127.0.0.1:${port}`;
-		const secret = randomBytes(32).toString("hex");
-		const encryptionKey = randomBytes(32).toString("hex");
-		const databaseUrl = `pglite:${join(directory, "database")}`;
-		const database = openDatabase(databaseUrl);
+		const origin = `http://127.0.0.1:${port}`,
+			secret = randomBytes(32).toString("hex"),
+			encryptionKey = randomBytes(32).toString("hex"),
+			databaseUrl = `pglite:${join(dir, "database")}`;
+
+		const db = openDatabase(databaseUrl);
 		try {
-			await migrateDatabase(database.db, {
+			await migrateDatabase(db.db, {
 				migrationsFolder: "apps/web/postgres-migrations",
 			});
 			const auth = createAuth({
-				database: database.db,
+				database: db.db,
 				schema: authSchema,
 				baseURL: origin,
 				secret,
@@ -62,21 +56,22 @@ test("standalone production output opens persistent PGlite and authenticates aft
 			});
 			await auth.api.signUpEmail({
 				body: {
-					name: "Persisted Local User",
+					name: "Persisted",
 					email: "persisted@test.invalid",
 					password: "persistent-production-password",
 				},
 			});
 		} finally {
-			await database.pool.end();
+			await db.pool.end();
 		}
-		for (let restart = 0; restart < 2; restart++) {
+
+		for (let i = 0; i < 2; i++) {
 			let errors = "";
 			server = spawn(
 				process.execPath,
-				[join(directory, ".output/server/index.mjs")],
+				[join(dir, ".output/server/index.mjs")],
 				{
-					cwd: directory,
+					cwd: dir,
 					env: {
 						...process.env,
 						DATABASE_URL: databaseUrl,
@@ -91,29 +86,21 @@ test("standalone production output opens persistent PGlite and authenticates aft
 					stdio: ["ignore", "ignore", "pipe"],
 				},
 			);
-			server.stderr?.on("data", (chunk) => {
-				errors += String(chunk);
+			server.stderr?.on("data", (c) => {
+				errors += String(c);
 			});
 			const deadline = Date.now() + 15000;
-			for (;;) {
-				if (server.exitCode !== null)
-					throw new Error(
-						`Production server exited before readiness: ${errors}`,
-					);
-				if (
-					await fetch(`${origin}/health`).then(
-						(response) => response.ok,
-						() => false,
-					)
-				)
-					break;
-				if (Date.now() > deadline)
-					throw new Error(
-						`Production PGlite did not become healthy: ${errors}`,
-					);
+			while (
+				!(await fetch(`${origin}/health`).then(
+					(res) => res.ok,
+					() => false,
+				))
+			) {
+				if (server.exitCode !== null || Date.now() > deadline)
+					throw new Error(`Not ready: ${errors}`);
 				await new Promise((done) => setTimeout(done, 50));
 			}
-			const response = await fetch(`${origin}/api/auth/sign-in/email`, {
+			const res = await fetch(`${origin}/api/auth/sign-in/email`, {
 				method: "POST",
 				headers: { Origin: origin, "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -121,13 +108,13 @@ test("standalone production output opens persistent PGlite and authenticates aft
 					password: "persistent-production-password",
 				}),
 			});
-			expect(response.status).toBe(200);
-			expect((await response.json()).user.email).toBe("persisted@test.invalid");
+			expect(res.status).toBe(200);
+			expect((await res.json()).user.email).toBe("persisted@test.invalid");
 			await stop(server);
 			server = undefined;
 		}
 	} finally {
 		if (server) await stop(server);
-		await rm(directory, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true });
 	}
 }, 120_000);

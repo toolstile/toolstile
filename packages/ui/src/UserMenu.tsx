@@ -9,7 +9,8 @@ import {
 	SignOutIcon,
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
-import { type ReactNode, useContext, useSyncExternalStore } from "react";
+import { type ReactNode, useContext } from "react";
+import { useMediaQuery } from "./hooks";
 import { popupClassName, popupStyles } from "./Popup.styles";
 import { SidebarCompact } from "./SidebarMode";
 import { ThemeSwitcher } from "./ThemeSwitcher";
@@ -22,19 +23,8 @@ import {
 	text,
 } from "./tokens.stylex";
 
-const mobileQuery = "(max-width: 760px)";
-function subscribeMobile(change: () => void) {
-	const query = matchMedia(mobileQuery);
-	query.addEventListener("change", change);
-	return () => query.removeEventListener("change", change);
-}
-/** Settings, Docs and Help live in the sidebar's bottom row on wide screens and also sit in this menu on mobile. */
 function useMobile() {
-	return useSyncExternalStore(
-		subscribeMobile,
-		() => matchMedia(mobileQuery).matches,
-		() => false,
-	);
+	return useMediaQuery("(max-width: 760px)");
 }
 
 /** One rhythm for every row: 32px (44px on touch and phones), 13/20 text, 16px leading slot. */

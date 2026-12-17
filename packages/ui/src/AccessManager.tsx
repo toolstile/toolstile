@@ -7,7 +7,6 @@ import {
 	CheckSquareIcon,
 	HandIcon,
 	ListChecksIcon,
-	MagnifyingGlassIcon,
 	MinusIcon,
 	PlusIcon,
 	ProhibitIcon,
@@ -64,11 +63,14 @@ import { SelectField } from "./SelectField";
 import { Checkbox } from "./Checkbox";
 import { ConnectionMark } from "./ConnectionMark";
 import { controls } from "./Control.styles";
+import { useMediaQuery } from "./hooks";
 import { layout } from "./Layout.styles";
 import { MarkdownPreview } from "./MarkdownContent";
 import { popupClassName, popupStyles } from "./Popup.styles";
 import { Notice, RelativeTime, Tabs } from "./Primitives";
+import { reviewPane } from "./ReviewPane.styles";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
+import { SearchField } from "./SearchField";
 import { StatusBadge } from "./StatusBadge";
 import { defaultAccessConnection, statusTone } from "./status";
 import { Tooltip } from "./Tooltip";
@@ -629,17 +631,7 @@ export function AccessManager({
 }
 
 /** Whether the phone layout (760px and narrower) is active; false until mounted. */
-function usePhone() {
-	const [phone, setPhone] = useState(false);
-	useEffect(() => {
-		const query = matchMedia("(max-width: 760px)");
-		const update = () => setPhone(query.matches);
-		update();
-		query.addEventListener("change", update);
-		return () => query.removeEventListener("change", update);
-	}, []);
-	return phone;
-}
+const usePhone = () => useMediaQuery("(max-width: 760px)");
 
 /**
  * Allows or clears several rows. Tools keep their approval and block exceptions: allowing
@@ -1702,7 +1694,7 @@ function ServerAccess({
 						<div
 							role="group"
 							aria-label="Filter tool permissions"
-							{...stylex.props(styles.filters)}
+							{...stylex.props(reviewPane.filters)}
 						>
 							{statuses.map((status) => (
 								<button
@@ -1710,8 +1702,9 @@ function ServerAccess({
 									type="button"
 									aria-pressed={toolStatus === status}
 									{...stylex.props(
-										styles.segment,
-										toolStatus === status && styles.segmentSelected,
+										reviewPane.segment,
+										styles.segmentMobile,
+										toolStatus === status && reviewPane.segmentSelected,
 									)}
 									onClick={() =>
 										onViewChange({
@@ -1749,33 +1742,25 @@ function ServerAccess({
 							items={columnMenu(selected)}
 						/>
 					) : null}
-					<label {...stylex.props(styles.search)}>
-						<span {...stylex.props(layout.visuallyHidden)}>
-							Filter {label.many}
-						</span>
-						<MagnifyingGlassIcon
-							size={16}
-							aria-hidden="true"
-							{...stylex.props(styles.searchIcon)}
-						/>
-						<input
-							type="search"
-							value={query}
-							placeholder={"Filter " + label.many}
-							maxLength={100}
-							{...stylex.props(controls.input, styles.searchInput)}
-							onChange={(event) =>
-								onViewChange(
-									{
-										...view,
-										server: server.id,
-										query: event.target.value || undefined,
-									},
-									true,
-								)
-							}
-						/>
-					</label>
+					<SearchField
+						label={`Filter ${label.many}`}
+						iconSize={16}
+						containerStyle={styles.search}
+						inputStyle={styles.searchInput}
+						value={query}
+						placeholder={"Filter " + label.many}
+						maxLength={100}
+						onChange={(event) =>
+							onViewChange(
+								{
+									...view,
+									server: server.id,
+									query: event.target.value || undefined,
+								},
+								true,
+							)
+						}
+					/>
 				</div>
 			</div>
 			{kind !== "tools" ||
@@ -1895,7 +1880,7 @@ function ServerAccess({
 									<ArrowsClockwiseIcon
 										size={14}
 										aria-hidden="true"
-										{...stylex.props(styles.spinning)}
+										{...stylex.props(layout.spinning)}
 									/>
 									{/* The server's name is the heading beside it, so one short line is enough. */}
 									<span {...stylex.props(styles.loadingText)}>
@@ -1940,7 +1925,7 @@ function ServerAccess({
 									<ArrowsClockwiseIcon
 										size={16}
 										aria-hidden="true"
-										{...stylex.props(loading && styles.spinning)}
+										{...stylex.props(loading && layout.spinning)}
 									/>
 								</button>
 							</Tooltip>
@@ -2286,7 +2271,7 @@ function AgentAccessView({
 				)
 			: [];
 	return (
-		<div {...stylex.props(styles.agentLayout)}>
+		<div {...stylex.props(styles.layout)}>
 			<div {...stylex.props(styles.agentColumn)}>
 				<div {...stylex.props(styles.defaultBand)}>
 					<div>
@@ -3116,10 +3101,6 @@ const coarse = "@media (pointer: coarse)";
 const toolbarNarrow = "@container (max-width: 760px)";
 /** Inline padding of the panel's header, toolbar, notes and add row. */
 const panelInset = { default: space.s4, [mobile]: space.s3 };
-const spin = stylex.keyframes({
-	from: { transform: "rotate(0deg)" },
-	to: { transform: "rotate(360deg)" },
-});
 const slide = stylex.keyframes({
 	from: { left: "-30%" },
 	to: { left: "100%" },
@@ -3128,61 +3109,18 @@ const saveBarIn = stylex.keyframes({
 	from: { opacity: 0, transform: "translateY(4px)" },
 	to: { opacity: 1, transform: "none" },
 });
+const pulse = stylex.keyframes({
+	"0%, 100%": { opacity: 0.45 },
+	"50%": { opacity: 1 },
+});
 const fadeIn = stylex.keyframes({
 	from: { opacity: 0 },
 	to: { opacity: 1 },
 });
-const pulse = stylex.keyframes({
-	"0%": { opacity: 0.55 },
-	"50%": { opacity: 1 },
-	"100%": { opacity: 0.55 },
-});
 
 const styles = stylex.create({
 	groupIcon: { flexShrink: 0 },
-	filters: {
-		display: "flex",
-		gap: 2,
-		padding: 2,
-		width: "fit-content",
-		maxWidth: "100%",
-		overflowX: "auto",
-		borderRadius: geometry.cornerRound,
-		backgroundColor: colors.insetTint,
-		scrollbarWidth: "none",
-	},
-	segment: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: 6,
-		flexShrink: 0,
-		minHeight: { default: 28, "@media (pointer: coarse)": 44 },
-		paddingInline: { default: 10, [mobile]: 6 },
-		borderWidth: 0,
-		borderRadius: geometry.cornerRound,
-		backgroundColor: "transparent",
-		color: {
-			default: colors.muted,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		fontFamily: geometry.fontSans,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-		fontWeight: 500,
-		whiteSpace: "nowrap",
-		cursor: "pointer",
-		outline: "none",
-	},
-	segmentSelected: {
-		backgroundColor: colors.surface,
-		color: {
-			default: colors.text,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		boxShadow: elevation.low,
-	},
+	segmentMobile: { paddingInline: { default: 10, [mobile]: 6 } },
 
 	capabilities: { paddingInline: panelInset },
 	groupHeading: {
@@ -3285,12 +3223,6 @@ const styles = stylex.create({
 		minHeight: { default: size.controlSm, [mobile]: 44 },
 		marginBlock: { default: 0, [mobile]: -8 },
 	},
-	spinning: {
-		animationName: { default: spin, [reducedMotion]: "none" },
-		animationDuration: "900ms",
-		animationTimingFunction: "linear",
-		animationIterationCount: "infinite",
-	},
 	catalogError: {
 		marginBlock: `${space.s1} ${space.s2}`,
 		marginInline: panelInset,
@@ -3341,19 +3273,10 @@ const styles = stylex.create({
 	},
 	search: {
 		flex: "1 1 auto",
-		position: "relative",
 		display: "block",
 		minWidth: 0,
 		alignSelf: "center",
 		marginBlock: 0,
-	},
-	searchIcon: {
-		position: "absolute",
-		insetInlineStart: 12,
-		top: "50%",
-		transform: "translateY(-50%)",
-		color: colors.muted,
-		pointerEvents: "none",
 	},
 	searchInput: {
 		height: size.control,
@@ -3421,13 +3344,6 @@ const styles = stylex.create({
 		lineHeight: text.metaLeading,
 	},
 	rowWarning: { color: colors.warning },
-	// Bound the list to the remaining height on desktop.
-	agentLayout: {
-		display: "grid",
-		gridTemplateColumns: "minmax(0, 1fr)",
-		flex: "1 1 auto",
-		minHeight: 0,
-	},
 	// The pinned toolbar over the scrolling list, with a soft fade at the
 	// bottom edge so a row cut by the panel's end reads as "more below", not as clipped.
 	agentColumn: {

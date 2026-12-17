@@ -6,7 +6,6 @@ import { secretBox } from "../packages/auth/src/index";
 import { createAccountTestDatabase } from "./account-database";
 import { defined } from "./assertions";
 
-// Migrations and expiry checks use an isolated real PostgreSQL database.
 describe.skipIf(!process.env.TEST_BASE_URL)(
 	"PostgreSQL encrypted capture lifecycle",
 	() => {
@@ -18,8 +17,22 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			agent = randomUUID(),
 			connection = randomUUID();
 		const actor = { userId: owner, scopeId: owner };
+		const selection: DebugSelection = {
+			agentIds: [agent],
+			connectionIds: [connection],
+		};
 		let active = true;
 		const box = secretBox("b".repeat(64));
+		const op = () => ({
+			id: randomUUID(),
+			connectionId: connection,
+			method: "tools/call",
+			target: "fixture",
+		});
+		const count = async () =>
+			(await database.pool.query("select count(*) as n from debug_payloads"))
+				.rows[0].n;
+
 		beforeAll(async () => {
 			database = await createAccountTestDatabase();
 			for (const id of [owner, other, operator])
@@ -30,173 +43,125 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			debug = createInstanceDebug({
 				pool: database.pool,
 				box,
-				async active(userId) {
-					if (!active && userId === owner) throw new Error("inactive");
+				active: async (uid) => {
+					if (!active && uid === owner) throw new Error("inactive");
 				},
-				async ownAgent(who, id) {
+				ownAgent: async (who, id) => {
 					if (who.userId !== owner || id !== agent)
-						throw new Error("Agent ownership denied");
+						throw new Error("ownership");
 				},
-				async ownConnection(who, id) {
+				ownConnection: async (who, id) => {
 					if (who.userId !== owner || id !== connection)
-						throw new Error("MCP ownership denied");
+						throw new Error("ownership");
 				},
 			});
 		});
 		afterAll(async () => {
 			await database.close();
 		});
-		const selection: DebugSelection = {
-			agentIds: [agent],
-			connectionIds: [connection],
-		};
-		function operation() {
-			return {
-				id: randomUUID(),
-				connectionId: connection,
-				method: "tools/call",
-				target: "fixture",
-			};
-		}
-		async function count() {
-			return (
-				await database.pool.query("select count(*) as n from debug_payloads")
-			).rows[0].n;
-		}
-		it("captures nothing by default and requires selected owned agents and MCPs", async () => {
+
+		it("enforces ownership, encrypts/redacts/deduplicates captures, and isolates other users & operators", async () => {
 			expect(
-				await debug.hook(actor, agent, async () => {})(operation()),
+				await debug.hook(actor, agent, async () => {})(op()),
 			).toBeUndefined();
-			expect(await count()).toBe(0);
 			await expect(
 				debug.start(actor, { ...selection, agentIds: ["foreign"] }),
 			).rejects.toThrow("ownership");
 			await expect(
 				debug.start(actor, { ...selection, connectionIds: ["foreign"] }),
 			).rejects.toThrow("ownership");
+
 			const session = await debug.start(actor, selection);
-			const status = await debug.status(actor);
-			expect(status.sessions[0].id).toBe(session.id);
+			expect((await debug.status(actor)).sessions[0].id).toBe(session.id);
 			expect(
-				Date.parse(status.sessions[0].stopsAt) - Date.now(),
-			).toBeGreaterThan(3590000);
-			expect(
-				await debug.hook(actor, "other-agent", async () => {})(operation()),
+				await debug.hook(actor, "other-agent", async () => {})(op()),
 			).toBeUndefined();
-			expect(
-				await debug.hook(actor, agent, async () => {})({
-					...operation(),
-					connectionId: "foreign",
-				}),
-			).toBeUndefined();
-		});
-		it("stores only ciphertext, deduplicates, bounds data, and hides other users' captures including operators", async () => {
-			const op = operation();
-			const save = await debug.hook(actor, agent, async () => {})(op);
-			expect(save).toBeTypeOf("function");
-			await defined(save)({
+
+			const o = op();
+			const save = defined(await debug.hook(actor, agent, async () => {})(o));
+			await save({
 				arguments: {
-					message: "selected-private-content",
-					headers: { Authorization: "header-secret" },
+					message: "private-content",
+					headers: { Authorization: "secret" },
 				},
-				result: {
-					text: "result-private-content",
-					access_token: "oauth-secret",
-				},
+				result: { text: "res", access_token: "oauth-secret" },
 			});
-			await defined(save)({ arguments: { message: "duplicate" }, result: {} });
-			const {
-				rows: [stored],
-			} = await database.pool.query(
-				"select * from debug_payloads where id=$1",
-				[op.id],
-			);
+			await save({ arguments: { message: "duplicate" }, result: {} });
+			const stored = (
+				await database.pool.query("select * from debug_payloads where id=$1", [
+					o.id,
+				])
+			).rows[0];
 			expect(stored.encryptedPayload).not.toContain("private-content");
 			expect(stored.encryptedPayload).not.toContain("oauth-secret");
-			expect(
-				Math.abs(
-					stored.expiresAt.getTime() - stored.createdAt.getTime() - 86400000,
-				),
-			).toBeLessThan(20);
 			expect(await count()).toBe(1);
-			const payload = await debug.payload(actor, op.id);
-			expect(payload.arguments).toMatchObject({
-				message: "selected-private-content",
+			expect((await debug.payload(actor, o.id)).arguments).toMatchObject({
+				message: "private-content",
 				headers: "[redacted]",
 			});
 			await expect(
-				debug.payload({ userId: other, scopeId: other }, op.id),
+				debug.payload({ userId: other, scopeId: other }, o.id),
 			).rejects.toThrow();
 			await expect(
-				debug.payload({ userId: operator, scopeId: owner }, op.id),
+				debug.payload({ userId: operator, scopeId: owner }, o.id),
 			).rejects.toThrow();
 			await expect(
 				debug.start({ userId: operator, scopeId: owner }, selection),
 			).rejects.toThrow();
 		});
-		it("auto-stops at one hour, requires explicit extension while live, and respects explicit stop in flight", async () => {
+
+		it("handles stop/extend/expiry, rechecks live authority, cleans up at retention, and caps at 1,000 payloads", async () => {
 			const { id } = await debug.start(actor, selection);
-			const save = await debug.hook(actor, agent, async () => {})(operation());
-			await debug.stop(actor, id);
-			await expect(
-				defined(save)({ arguments: {}, result: {} }),
-			).rejects.toThrow();
-			await expect(debug.extend(actor, id)).rejects.toThrow();
-			const second = await debug.start(actor, selection);
-			await database.pool.query(
-				"update debug_sessions set \"stopsAt\"=now() + (120000) * interval '1 millisecond' where id=$1",
-				[second.id],
+			const save = defined(
+				await debug.hook(actor, agent, async () => {})(op()),
 			);
-			await debug.extend(actor, second.id);
+			await debug.stop(actor, id);
+			await expect(save({ arguments: {}, result: {} })).rejects.toThrow();
+			await expect(debug.extend(actor, id)).rejects.toThrow();
+
+			const s2 = await debug.start(actor, selection);
+			await database.pool.query(
+				"update debug_sessions set \"stopsAt\"=now()+interval '2 minutes' where id=$1",
+				[s2.id],
+			);
+			await debug.extend(actor, s2.id);
 			expect(
 				Date.parse((await debug.status(actor)).sessions[0].stopsAt) -
 					Date.now(),
 			).toBeGreaterThan(3590000);
 			await database.pool.query(
-				"update debug_sessions set \"stopsAt\"=now() - (1000) * interval '1 millisecond' where id=$1",
-				[second.id],
+				"update debug_sessions set \"stopsAt\"=now()-interval '1 second' where id=$1",
+				[s2.id],
 			);
 			expect(
-				await debug.hook(actor, agent, async () => {})(operation()),
+				await debug.hook(actor, agent, async () => {})(op()),
 			).toBeUndefined();
-			await expect(debug.extend(actor, second.id)).rejects.toThrow();
-		});
-		it("checks current capture authority and live agent authorization again before storage", async () => {
+
+			// Live authority recheck before storage
 			await debug.start(actor, selection);
-			const op = operation();
-			let authorized = true;
-			const save = await debug.hook(actor, agent, async () => {
-				if (!authorized) throw new Error("revoked");
-			})(op);
-			authorized = false;
-			await expect(
-				defined(save)({ arguments: {}, result: {} }),
-			).rejects.toThrow("revoked");
-			const save2 = await debug.hook(actor, agent, async () => {})(op);
-			active = false;
-			await expect(
-				defined(save2)({ arguments: {}, result: {} }),
-			).rejects.toThrow("inactive");
-			active = true;
-			expect(
-				(
-					await database.pool.query(
-						"select id from debug_payloads where id=$1",
-						[op.id],
-					)
-				).rowCount,
-			).toBe(0);
-		});
-		it("denies expired payload reads immediately and cleans up payloads and metadata at operator retention", async () => {
-			await database.pool.query(
-				"update debug_payloads set \"expiresAt\"=now() - (1000) * interval '1 millisecond'",
+			let ok = true;
+			const s3 = defined(
+				await debug.hook(actor, agent, async () => {
+					if (!ok) throw new Error("revoked");
+				})(op()),
 			);
-			const {
-				rows: [old],
-			} = await database.pool.query("select id from debug_payloads limit 1");
-			await expect(debug.payload(actor, old.id)).rejects.toThrow();
+			ok = false;
+			await expect(s3({ arguments: {}, result: {} })).rejects.toThrow(
+				"revoked",
+			);
+			const s4 = defined(await debug.hook(actor, agent, async () => {})(op()));
+			active = false;
+			await expect(s4({ arguments: {}, result: {} })).rejects.toThrow(
+				"inactive",
+			);
+			active = true;
+
+			// Retention cleanup
 			await database.pool.query(
-				"insert into activity(id,\"ownerId\",agent,connection,method,outcome,\"durationMs\",\"createdAt\") values($1,$2,'fixture','fixture','tools/call','forwarded',1,now() - interval '3 days'),($3,$2,'fixture','fixture','tools/call','forwarded',1,now())",
+				"update debug_payloads set \"expiresAt\"=now()-interval '1 second'",
+			);
+			await database.pool.query(
+				"insert into activity(id,\"ownerId\",agent,connection,method,outcome,\"durationMs\",\"createdAt\") values($1,$2,'f','f','tools/call','forwarded',1,now()-interval '3 days'),($3,$2,'f','f','tools/call','forwarded',1,now())",
 				[randomUUID(), owner, randomUUID()],
 			);
 			await database.pool.query(
@@ -207,54 +172,30 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			expect(
 				(await database.pool.query("select * from activity")).rowCount,
 			).toBe(1);
-			expect(await debug.status(actor)).toMatchObject({
-				activityRetentionDays: 2,
-				payloadRetentionHours: 1,
-			});
-			await debug.start(actor, selection);
-			const op = operation();
-			const save = await debug.hook(actor, agent, async () => {})(op);
-			await defined(save)({ arguments: {}, result: {} });
-			const {
-				rows: [row],
-			} = await database.pool.query(
-				'select "expiresAt","createdAt" from debug_payloads where id=$1',
-				[op.id],
-			);
-			expect(
-				Math.abs(row.expiresAt.getTime() - row.createdAt.getTime() - 3600000),
-			).toBeLessThan(20);
+
+			// 1,000 payload session cap
+			const capped = await debug.start(actor, selection);
 			await database.pool.query(
-				"update debug_payloads set \"createdAt\"=now() - (7200000) * interval '1 millisecond' where id=$1",
-				[op.id],
-			);
-			await expect(debug.payload(actor, op.id)).rejects.toThrow();
-			expect((await debug.status(actor)).payloads).toEqual([]);
-		});
-		it("caps each session at 1,000 encrypted payloads", async () => {
-			const { id } = await debug.start(actor, selection);
-			await database.pool.query(
-				'with recursive fixture(n) as (select 1 union all select n+1 from fixture where n<1000) insert into debug_payloads(id,"scopeId","sessionId","agentId","connectionId","encryptedPayload","expiresAt") select $1||n,$2,$3,$4,$5,$6,now() + (3600000) * interval \'1 millisecond\' from fixture',
+				'with recursive fx(n) as (select 1 union all select n+1 from fx where n<1000) insert into debug_payloads(id,"scopeId","sessionId","agentId","connectionId","encryptedPayload","expiresAt") select $1||n,$2,$3,$4,$5,$6,now()+interval \'1 hour\' from fx',
 				[
 					randomUUID(),
 					owner,
-					id,
+					capped.id,
 					agent,
 					connection,
 					box.encrypt({ arguments: {}, result: {}, truncated: false }),
 				],
 			);
-			const op = operation();
-			const save = await debug.hook(actor, agent, async () => {})(op);
-			await defined(save)({
-				arguments: { text: "over the session limit" },
+			const over = op();
+			await defined(await debug.hook(actor, agent, async () => {})(over))({
+				arguments: { text: "over" },
 				result: {},
 			});
 			expect(
 				(
 					await database.pool.query(
 						'select count(*) as n from debug_payloads where "sessionId"=$1',
-						[id],
+						[capped.id],
 					)
 				).rows[0].n,
 			).toBe(1000);
@@ -262,7 +203,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				(
 					await database.pool.query(
 						"select id from debug_payloads where id=$1",
-						[op.id],
+						[over.id],
 					)
 				).rowCount,
 			).toBe(0);

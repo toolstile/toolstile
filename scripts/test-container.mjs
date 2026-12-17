@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import {
+	cookieHeader,
+	reservePort,
+	waitForHealth,
+	waitUntil,
+} from "./test-helpers.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,10 +23,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const directory = await mkdtemp(join(tmpdir(), "toolstile-container-"));
 const project = `toolstile-container-${process.pid}-${randomBytes(4).toString("hex")}`;
 const image = process.env.TOOLSTILE_TEST_IMAGE ?? "toolstile:local";
-const reservation = createServer();
-await new Promise((done) => reservation.listen(0, "127.0.0.1", done));
-const port = reservation.address().port;
-await new Promise((done) => reservation.close(done));
+const port = await reservePort();
 const origin = `http://127.0.0.1:${port}`;
 const env = {
 	...process.env,
@@ -121,10 +123,7 @@ try {
 		invitationToken,
 	});
 	assert.equal(signup.status, 200);
-	let cookie = signup.headers
-		.getSetCookie()
-		.map((v) => v.split(";")[0])
-		.join("; ");
+	let cookie = cookieHeader(signup);
 	const api = createClient(`${origin}/api/rpc`, () => ({ cookie, origin }));
 	await compose("run", "--rm", "--no-deps", "app", "operator", email);
 	const device = await api.addDevice({ label: "Container device" });
@@ -234,21 +233,17 @@ try {
 	await compose("up", "-d", "--no-deps", "--wait", "app");
 	const signin = await auth("sign-in/email", credentials);
 	assert.equal(signin.status, 200);
-	cookie = signin.headers
-		.getSetCookie()
-		.map((v) => v.split(";")[0])
-		.join("; ");
+	cookie = cookieHeader(signin);
 	assert.ok((await api.snapshot()).devices.some((d) => d.id === device.id));
 	client = await connect();
 	await client.close();
 	client = undefined;
 	await compose("restart", "postgres");
 	await compose("up", "-d", "--wait", "postgres");
-	const deadline = Date.now() + 20000;
-	while ((await fetch(`${origin}/health`)).status !== 200) {
-		if (Date.now() > deadline) throw new Error("Readiness did not recover");
-		await new Promise((done) => setTimeout(done, 100));
-	}
+	await waitForHealth(origin, {
+		timeoutMs: 20_000,
+		message: "Readiness did not recover",
+	});
 	await compose("stop", "postgres");
 	assert.equal(
 		(await fetch(`${origin}/health`, { signal: AbortSignal.timeout(4000) }))
@@ -274,23 +269,22 @@ for (const pid of readdirSync('/proc').filter(p=>/^\\d+$/.test(p))) {
  try { if (readFileSync('/proc/'+pid+'/cmdline','utf8').split('\\0').includes('.output/server/index.mjs')) process.kill(Number(pid),'SIGKILL'); } catch {}
 }`,
 	]);
-	const restartDeadline = Date.now() + 15000;
-	for (;;) {
-		const state = JSON.parse(
-			(await exec("docker", ["inspect", cid])).stdout,
-		)[0];
-		if (
-			state.RestartCount > priorRestarts &&
-			(await fetch(`${origin}/health`).then(
-				(r) => r.ok,
-				() => false,
-			))
-		)
-			break;
-		if (Date.now() > restartDeadline)
-			throw new Error("Restart policy did not recover the crashed process");
-		await new Promise((done) => setTimeout(done, 100));
-	}
+	await waitUntil(
+		async () => {
+			const state = JSON.parse(
+				(await exec("docker", ["inspect", cid])).stdout,
+			)[0];
+			return (
+				state.RestartCount > priorRestarts &&
+				(await fetch(`${origin}/health`).then(
+					(r) => r.ok,
+					() => false,
+				))
+			);
+		},
+		15_000,
+		"Restart policy did not recover the crashed process",
+	);
 	assert.equal((await auth("sign-in/email", credentials)).status, 200);
 
 	console.log(

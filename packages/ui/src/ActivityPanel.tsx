@@ -1,7 +1,4 @@
-import {
-	ClockCounterClockwiseIcon,
-	MagnifyingGlassIcon,
-} from "@phosphor-icons/react";
+import { ClockCounterClockwiseIcon } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
 import type { ManagementClient } from "@toolstile/api/client";
 import type { ActivityOutcomeFilter, Snapshot } from "@toolstile/api/contract";
@@ -10,8 +7,8 @@ import { controls } from "./Control.styles";
 import { dashboardStyles as styles } from "./Dashboard.styles";
 import { DebugPanel } from "./DebugPanel";
 import { formatFullDate } from "./format";
-import { layout } from "./Layout.styles";
-import { EmptyState, Pagination, Tabs } from "./Primitives";
+import { EmptyState, Pagination, StatStrip, Tabs } from "./Primitives";
+import { SearchField } from "./SearchField";
 import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { colors, elevation, geometry, space, text } from "./tokens.stylex";
 
@@ -139,20 +136,8 @@ function ActivitySummary({ activity }: { activity: Snapshot["activity"] }) {
 		{ label: "p95 duration", value: formatDuration(p95) },
 		{ label: "Errors", value: errors.toLocaleString() },
 	];
-	return (
-		<dl
-			aria-label={`Across the ${activity.length} most recent requests`}
-			title={`Across the ${activity.length} most recent requests`}
-			{...stylex.props(local.stats)}
-		>
-			{items.map((item) => (
-				<div key={item.label} {...stylex.props(local.stat)}>
-					<dt {...stylex.props(local.statLabel)}>{item.label}</dt>
-					<dd {...stylex.props(local.statValue)}>{item.value}</dd>
-				</div>
-			))}
-		</dl>
-	);
+	const label = `Across the ${activity.length} most recent requests`;
+	return <StatStrip label={label} title={label} items={items} />;
 }
 
 /** The source filter: agents' own requests, or those plus the dashboard's checks. */
@@ -414,33 +399,25 @@ export function ActivityPanel({
 									);
 								})}
 							</nav>
-							<label {...stylex.props(local.search)}>
-								<span {...stylex.props(layout.visuallyHidden)}>
-									Search by agent, MCP connection or request
-								</span>
-								<MagnifyingGlassIcon
-									size={16}
-									aria-hidden="true"
-									{...stylex.props(local.searchIcon)}
-								/>
-								<input
-									type="search"
-									value={query}
-									maxLength={100}
-									placeholder="Search agent, MCP or request"
-									{...stylex.props(controls.input, local.searchInput)}
-									onChange={(event) =>
-										onViewChange(
-											{
-												outcome: view.outcome,
-												query: event.target.value || undefined,
-												source: sourceView,
-											},
-											true,
-										)
-									}
-								/>
-							</label>
+							<SearchField
+								label="Search by agent, MCP connection or request"
+								iconSize={16}
+								containerStyle={local.search}
+								value={query}
+								maxLength={100}
+								placeholder="Search agent, MCP or request"
+								inputStyle={local.searchInput}
+								onChange={(event) =>
+									onViewChange(
+										{
+											outcome: view.outcome,
+											query: event.target.value || undefined,
+											source: sourceView,
+										},
+										true,
+									)
+								}
+							/>
 						</div>
 						{rows.length ? (
 							<div {...stylex.props(local.scroll)}>
@@ -824,20 +801,11 @@ const local = stylex.create({
 	},
 	segmentCountSelected: { opacity: 1 },
 	search: {
-		position: "relative",
 		display: "block",
 		flex: { default: "0 1 260px", [narrow]: "1 1 100%" },
 		order: { default: 0, [narrow]: -1 },
 		minWidth: 0,
 		marginInlineStart: { default: "auto", [narrow]: 0 },
-	},
-	searchIcon: {
-		position: "absolute",
-		insetInlineStart: 12,
-		top: "50%",
-		transform: "translateY(-50%)",
-		color: colors.muted,
-		pointerEvents: "none",
 	},
 	searchInput: {
 		paddingInlineStart: space.s8,
@@ -1011,36 +979,6 @@ const local = stylex.create({
 		borderEndStartRadius: { default: 0, ":first-child": geometry.cornerInset },
 		borderStartEndRadius: { default: 0, ":last-child": geometry.cornerInset },
 		borderEndEndRadius: { default: 0, ":last-child": geometry.cornerInset },
-	},
-	// Key figures flat on the page: no card, shadow or dividers; they wrap when narrow.
-	stats: {
-		display: "flex",
-		flexWrap: "wrap",
-		columnGap: 44,
-		rowGap: space.s3,
-		margin: 0,
-	},
-	stat: {
-		display: "grid",
-		gap: space.s1,
-		minWidth: 0,
-	},
-	statLabel: {
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		whiteSpace: "nowrap",
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-	},
-	statValue: {
-		margin: 0,
-		color: colors.text,
-		fontSize: 24,
-		lineHeight: "30px",
-		letterSpacing: "-0.01em",
-		fontWeight: 600,
-		fontVariantNumeric: "tabular-nums",
 	},
 	// Agent and Request split what the fixed columns (about 440px with padding) leave, 40/60, so
 	// long values ellipsize instead of widening the table past its card.

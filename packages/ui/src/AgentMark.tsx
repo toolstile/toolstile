@@ -2,6 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { detectAgentClient } from "./agent-clients";
 import { agentMarks, monochromeMarks } from "./assets/agents";
 import { ConnectionMark } from "./ConnectionMark";
+import { layout } from "./Layout.styles";
 import type { SetupClient } from "./setup-contract";
 import { colors } from "./tokens.stylex";
 
@@ -22,7 +23,7 @@ export function AppMark({
 				height={Math.round(size * 0.64)}
 				{...stylex.props(
 					styles.image,
-					monochromeMarks.has(client) && styles.mono,
+					monochromeMarks.has(client) && layout.monochromeInvert,
 				)}
 			/>
 		</span>
@@ -66,6 +67,4 @@ const styles = stylex.create({
 		borderRadius: value >= 28 ? 8 : 6,
 	}),
 	image: { display: "block", objectFit: "contain" },
-	// Black marks invert on the dark tile.
-	mono: { filter: "invert(calc(var(--theme-dark) * 0.92))" },
 });

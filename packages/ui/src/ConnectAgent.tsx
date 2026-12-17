@@ -5,7 +5,6 @@ import {
 	CaretUpIcon,
 	CheckCircleIcon,
 	KeyIcon,
-	MagnifyingGlassIcon,
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useId, useRef, useState } from "react";
@@ -19,8 +18,11 @@ import {
 	popularAgentApps,
 } from "./agent-clients";
 import { controls } from "./Control.styles";
+import { useVisibilityPoll } from "./hooks";
+import { layout } from "./Layout.styles";
 import { ModalFrame } from "./ModalFrame";
 import { Tabs } from "./Primitives";
+import { SearchField } from "./SearchField";
 import type { SetupClient } from "./setup-contract";
 import {
 	colors,
@@ -113,7 +115,7 @@ export function ConnectAgentDialog({
 	const waiting = Boolean(
 		app && !arrived && (showHost || app.signIn === "browser"),
 	);
-	useAgentArrival(waiting, reload);
+	useVisibilityPoll(reload, 5000, waiting, { onFocus: true });
 	// After each change of view, move focus to the new view so keyboard and screen reader users
 	// follow along: the search field on the picker, the heading elsewhere. The dialog's own
 	// autofocus handles the first view.
@@ -232,25 +234,17 @@ export function ConnectAgentDialog({
 				onClose={onClose}
 			>
 				<div {...stylex.props(styles.body)}>
-					<div {...stylex.props(styles.search)}>
-						<MagnifyingGlassIcon
-							size={16}
-							aria-hidden="true"
-							{...stylex.props(styles.searchIcon)}
-						/>
-						<input
-							ref={search}
-							id={`${id}-search`}
-							type="search"
-							aria-label="Search apps"
-							placeholder={`Search ${apps.length} apps`}
-							autoComplete="off"
-							data-autofocus
-							value={query}
-							onChange={(event) => setQuery(event.target.value)}
-							{...stylex.props(controls.input, styles.searchInput)}
-						/>
-					</div>
+					<SearchField
+						inputRef={search}
+						id={`${id}-search`}
+						iconSize={16}
+						aria-label="Search apps"
+						placeholder={`Search ${apps.length} apps`}
+						autoComplete="off"
+						data-autofocus
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+					/>
 					{sections.some((section) => section.items.length) ? (
 						<div ref={appList} id={`${id}-apps`} {...stylex.props(styles.body)}>
 							{sections.map(({ id: groupId, label, items }) =>
@@ -278,7 +272,7 @@ export function ConnectAgentDialog({
 														onClick={() => choose(candidate)}
 													>
 														<AppMark client={candidate.id} size={24} />
-														<span {...stylex.props(styles.tileLabel)}>
+														<span {...stylex.props(layout.truncate)}>
 															{candidate.label}
 														</span>
 													</button>
@@ -505,40 +499,13 @@ export function ConnectAgentDialog({
 	);
 }
 
-/**
- * While `active`, reloads every few seconds when the page is visible and at once when it
- * becomes visible again, one request at a time.
- */
-function useAgentArrival(active: boolean, reload: () => Promise<void>) {
-	const latest = useRef(reload);
-	latest.current = reload;
-	useEffect(() => {
-		if (!active) return;
-		let inFlight = false;
-		const refresh = () => {
-			if (inFlight || document.visibilityState === "hidden") return;
-			inFlight = true;
-			latest
-				.current()
-				.catch(() => undefined)
-				.finally(() => {
-					inFlight = false;
-				});
-		};
-		const timer = setInterval(refresh, 5000);
-		window.addEventListener("focus", refresh);
-		document.addEventListener("visibilitychange", refresh);
-		return () => {
-			clearInterval(timer);
-			window.removeEventListener("focus", refresh);
-			document.removeEventListener("visibilitychange", refresh);
-		};
-	}, [active]);
-}
-
 const coarse = "@media (pointer: coarse)";
 const reducedMotion = "@media (prefers-reduced-motion: reduce)";
 
+const pulse = stylex.keyframes({
+	"0%, 100%": { opacity: 0.45 },
+	"50%": { opacity: 1 },
+});
 const styles = stylex.create({
 	body: { display: "grid", gap: space.s4, minWidth: 0 },
 	text: { margin: 0, fontSize: text.body, lineHeight: text.bodyLeading },
@@ -588,16 +555,6 @@ const styles = stylex.create({
 		transitionTimingFunction: motion.easeOut,
 	},
 	caretOpen: { transform: "rotate(90deg)" },
-	search: { position: "relative" },
-	searchIcon: {
-		position: "absolute",
-		insetInlineStart: 12,
-		top: "50%",
-		transform: "translateY(-50%)",
-		color: colors.muted,
-		pointerEvents: "none",
-	},
-	searchInput: { width: "100%", paddingInlineStart: 32 },
 	group: { display: "grid", gap: space.s2, minWidth: 0 },
 	groupLabel: {
 		margin: 0,
@@ -645,12 +602,6 @@ const styles = stylex.create({
 		textAlign: "start",
 		cursor: "pointer",
 	},
-	tileLabel: {
-		minWidth: 0,
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap",
-	},
 	app: { display: "flex", alignItems: "center", gap: space.s3, minWidth: 0 },
 	arrived: {
 		display: "flex",
@@ -679,14 +630,9 @@ const styles = stylex.create({
 		flexShrink: 0,
 		borderRadius: "50%",
 		backgroundColor: colors.action,
-		animationName: stylex.keyframes({
-			"0%": { opacity: 1 },
-			"50%": { opacity: 0.35 },
-			"100%": { opacity: 1 },
-		}),
+		animationName: { default: pulse, [reducedMotion]: "none" },
 		animationDuration: "1.6s",
 		animationIterationCount: "infinite",
-		"@media (prefers-reduced-motion: reduce)": { animationName: "none" },
 	},
 	// The token path sits apart from the app steps as the second way to connect.
 	alternative: {

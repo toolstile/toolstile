@@ -3,7 +3,6 @@ import { browserDeviceColumns } from "./columns";
 import type { ConnectionStatus } from "./connection-status";
 import {
 	boolean,
-	check,
 	dateTime,
 	index,
 	integer,
@@ -428,34 +427,3 @@ export const baseSchema = {
 	oauthFlowSelection,
 	cliDeviceLinks,
 };
-/** Ephemeral assertion rows exist only inside an atomic batch and are removed in it. */
-export const atomicPlanGuard = pgTable(
-	"_atomic_plan_guard",
-	{
-		id: text().primaryKey(),
-		valid: integer().notNull(),
-	},
-	(table) => [check("atomic_plan_valid", sql`${table.valid} = 1`)],
-);
-
-/** Primary relational directory and admission counters for independently owned
- * Worker sessions. Payloads, bearer tokens and upstream credentials never enter it. */
-export const mcpOwners = pgTable(
-	"mcp_owners",
-	{
-		id: text().primaryKey(),
-		keyHash: text().notNull(),
-		ownerHash: text().notNull(),
-		expiresAt: dateTime().notNull(),
-	},
-	(table) => [
-		index("mcp_owner_agent").on(table.keyHash, table.expiresAt),
-		index("mcp_owner_user").on(table.ownerHash, table.expiresAt),
-		index("mcp_owner_expiry").on(table.expiresAt),
-	],
-);
-export const mcpOwnerRates = pgTable("mcp_owner_rates", {
-	keyHash: text().primaryKey(),
-	count: integer().notNull(),
-	resetsAt: dateTime().notNull(),
-});

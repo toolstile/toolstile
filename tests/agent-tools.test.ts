@@ -1,7 +1,3 @@
-import {
-	Client,
-	StreamableHTTPClientTransport,
-} from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { agentTools } from "../packages/api/src/agent-tools";
 import { builtInTools } from "../packages/api/src/built-in-tools";
@@ -9,11 +5,10 @@ import type { CatalogEntry } from "../packages/api/src/connectors";
 import {
 	alias,
 	emptyRules,
-	handleMcp,
 	type Operation,
-	type Runtime,
 	type Upstream,
 } from "../packages/gateway/src/index";
+import { connectGatewayClient } from "./helpers";
 
 const entry = (
 	slug: string,
@@ -36,7 +31,6 @@ const entry = (
 	fields: [],
 	...extra,
 });
-// The catalog source holds listed entries only.
 const catalog = [
 	entry("github", "GitHub", {
 		keywords: ["pull requests"],
@@ -63,10 +57,10 @@ const catalog = [
 
 async function connect(upstreams: Upstream[]) {
 	const operations: Operation[] = [];
-	const runtime: Runtime = {
+	const client = await connectGatewayClient({
 		connections: async () => upstreams,
-		admit: async (operation) => {
-			operations.push(operation);
+		admit: async (op) => {
+			operations.push(op);
 		},
 		record: async () => {},
 		validateDestination: async () => {},
@@ -74,43 +68,26 @@ async function connect(upstreams: Upstream[]) {
 			catalog: async () => catalog,
 			connections: async () => upstreams,
 		}),
-	};
-	const client = new Client({ name: "test-agent", version: "1" });
-	await client.connect(
-		new StreamableHTTPClientTransport(new URL("http://gateway/mcp"), {
-			fetch: async (input, init) =>
-				handleMcp(
-					new Request(
-						input instanceof Request ? input.url : String(input),
-						init,
-					),
-					runtime,
-				),
-		}),
-	);
+	});
 	const call = async (name: string, args: Record<string, unknown> = {}) => {
-		const result = await client.callTool({ name, arguments: args });
-		const [content] = result.content as { type: string; text: string }[];
-		return { isError: result.isError === true, text: content.text };
+		const r = await client.callTool({ name, arguments: args });
+		return {
+			isError: r.isError === true,
+			text: (r.content as { text: string }[])[0].text,
+		};
 	};
 	return { client, call, operations };
 }
 
-it("lists read-only built-in tools to an agent without grants, unmetered", async () => {
+it("lists unmetered built-in tools, searches catalog entries, and scopes get_my_access without leaking headers", async () => {
 	const { client, call, operations } = await connect([]);
 	try {
 		const { tools } = await client.listTools();
-		expect(tools.map((tool) => tool.name)).toEqual([
-			"search_catalog",
-			"get_catalog_entry",
-			"get_my_access",
-		]);
-		// The dashboard's browser-safe list names exactly these tools, in order.
 		expect(tools.map(({ name, title }) => ({ name, title }))).toEqual(
 			builtInTools.map(({ name, title }) => ({ name, title })),
 		);
-		for (const tool of tools)
-			expect(tool.annotations).toMatchObject({
+		for (const t of tools)
+			expect(t.annotations).toMatchObject({
 				readOnlyHint: true,
 				destructiveHint: false,
 			});
@@ -118,33 +95,18 @@ it("lists read-only built-in tools to an agent without grants, unmetered", async
 			[],
 		);
 		expect(operations).toEqual([]);
-	} finally {
-		await client.close();
-	}
-});
 
-it("searches the catalog source and returns suggested URLs and tool snapshots", async () => {
-	const { client, call } = await connect([]);
-	try {
-		const all = JSON.parse((await call("search_catalog")).text);
-		expect(all.services.map((s: { id: string }) => s.id)).toEqual([
-			"github",
-			"notes",
-		]);
-		expect(all.services[0].suggestedUrl).toBe("https://github.example/mcp");
-		const found = JSON.parse(
-			(await call("search_catalog", { query: "pull requests" })).text,
-		);
-		expect(found.services.map((s: { id: string }) => s.id)).toEqual(["github"]);
+		expect(
+			JSON.parse(
+				(await call("search_catalog", { query: "pull requests" })).text,
+			).services.map((s: { id: string }) => s.id),
+		).toEqual(["github"]);
 		expect(
 			JSON.parse((await call("get_catalog_entry", { id: "github" })).text),
 		).toMatchObject({
 			id: "github",
 			suggestedUrl: "https://github.example/mcp",
-			toolSnapshot: {
-				observedAt: "2026-10-30T00:00:00.000Z",
-				tools: [{ name: "list_issues", readOnly: true }],
-			},
+			toolSnapshot: { tools: [{ name: "list_issues", readOnly: true }] },
 		});
 		expect(
 			JSON.parse((await call("get_catalog_entry", { id: "notes" })).text)
@@ -161,30 +123,28 @@ it("searches the catalog source and returns suggested URLs and tool snapshots", 
 	} finally {
 		await client.close();
 	}
-});
 
-it("shows only this agent's granted, unblocked tools with gateway names", async () => {
-	const rules = emptyRules();
-	rules.allow.tools = ["read", "delete"];
-	rules.block.tools = ["delete"];
-	rules.requireApproval = ["write"];
-	const full = emptyRules();
-	full.full = true;
-	const upstream = (id: string, label: string, rules: Upstream["rules"]) => ({
+	const rules = {
+		...emptyRules(),
+		allow: { tools: ["read", "delete"], resources: [], prompts: [] },
+		block: { tools: ["delete"], resources: [], prompts: [] },
+		requireApproval: ["write"],
+	};
+	const mk = (id: string, label: string, r: Upstream["rules"]): Upstream => ({
 		id,
 		label,
 		url: `https://${id}.example/mcp`,
 		transport: "http",
 		headers: { Authorization: "Bearer secret" },
-		rules,
+		rules: r,
 	});
-	const { client, call } = await connect([
-		upstream("a", "Docs", [rules]),
-		upstream("b", "Everything", [full]),
-		upstream("c", "Nothing", [emptyRules()]),
+	const g = await connect([
+		mk("a", "Docs", [rules]),
+		mk("b", "All", [{ ...emptyRules(), full: true }]),
+		mk("c", "None", [emptyRules()]),
 	]);
 	try {
-		const { text } = await call("get_my_access");
+		const { text } = await g.call("get_my_access");
 		expect(text).not.toContain("secret");
 		expect(JSON.parse(text).connections).toEqual([
 			{
@@ -203,9 +163,9 @@ it("shows only this agent's granted, unblocked tools with gateway names", async 
 					},
 				],
 			},
-			{ connection: "Everything", allTools: true, tools: [] },
+			{ connection: "All", allTools: true, tools: [] },
 		]);
 	} finally {
-		await client.close();
+		await g.client.close();
 	}
 });

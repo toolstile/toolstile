@@ -10,12 +10,17 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { request } from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliDecompressSync } from "node:zlib";
+import {
+	cookieHeader,
+	reservePort,
+	waitForHealth,
+	waitUntil,
+} from "./test-helpers.mjs";
 
 // Drives the built single executable through the local instance lifecycle with an
 // empty environment, so nothing from the source checkout or the host's Node.js helps.
@@ -54,12 +59,7 @@ const fails = (...args) =>
 		},
 		() => {},
 	);
-const port = await new Promise((resolve) => {
-	const probe = createServer().listen(0, "127.0.0.1", () => {
-		const { port } = probe.address();
-		probe.close(() => resolve(port));
-	});
-});
+const port = await reservePort();
 const origin = `http://127.0.0.1:${port}`;
 let server;
 try {
@@ -89,13 +89,13 @@ try {
 		output += chunk;
 		process.stdout.write(chunk);
 	});
-	await ready(origin);
+	await waitForHealth(origin, { intervalMs: 200 });
 	// An instance without accounts prints its one-time setup link once it is listening.
-	const deadline = Date.now() + 30_000;
-	while (!output.includes("Then connect Claude Code")) {
-		if (Date.now() > deadline) throw new Error("start printed no setup link");
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
+	await waitUntil(
+		() => output.includes("Then connect Claude Code"),
+		30_000,
+		"start printed no setup link",
+	);
 	const setupToken = output.match(/\/auth\/setup#([\w-]{43})\n/)?.[1];
 	if (
 		!setupToken ||
@@ -137,10 +137,7 @@ Then connect Claude Code:
 		headers: {
 			"content-type": "application/json",
 			origin,
-			cookie: owner.headers
-				.getSetCookie()
-				.map((cookie) => cookie.split(";")[0])
-				.join("; "),
+			cookie: cookieHeader(owner),
 		},
 		body: "{}",
 	});
@@ -258,16 +255,4 @@ function hostStatus(path, host) {
 			.once("error", reject)
 			.end();
 	});
-}
-
-async function ready(url) {
-	const deadline = Date.now() + 30_000;
-	for (;;) {
-		try {
-			if ((await fetch(`${url}/health`)).ok) return;
-		} catch {}
-		if (Date.now() > deadline)
-			throw new Error("The server did not become ready");
-		await new Promise((resolve) => setTimeout(resolve, 200));
-	}
 }

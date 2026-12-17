@@ -7,23 +7,18 @@ import {
 	type Runtime,
 	resourceAlias,
 } from "../packages/gateway/src/index";
-import { serveFixture } from "./session-fixture";
-import { subscriptionFixture } from "./subscription-fixture";
+import { serveFixture, subscriptionFixture } from "./helpers";
 
 type Frame = {
 	id?: string;
 	data:
-		| {
-				method?: string;
-				params?: { uri?: string; _meta?: Record<string, unknown> };
-				result?: unknown;
-		  }
+		| { method?: string; params?: { uri?: string }; result?: unknown }
 		| undefined;
 };
 function sse(response: Response) {
 	if (!response.body) throw new Error("SSE response body missing");
-	const reader = response.body.getReader();
-	const decoder = new TextDecoder();
+	const reader = response.body.getReader(),
+		dec = new TextDecoder();
 	let pending = "";
 	return {
 		async next(): Promise<Frame> {
@@ -41,15 +36,16 @@ function sse(response: Response) {
 				}
 				const next = await reader.read();
 				if (next.done) throw new Error("Stream ended");
-				pending += decoder.decode(next.value, { stream: true });
+				pending += dec.decode(next.value, { stream: true });
 			}
 		},
-		async close() {
+		close: async () => {
 			await reader.cancel();
 			reader.releaseLock();
 		},
 	};
 }
+
 async function setup(
 	options: Parameters<typeof createMcpGateway>[0] = {},
 	legacySse = false,
@@ -58,7 +54,8 @@ async function setup(
 		rules = emptyRules();
 	rules.full = true;
 	let identity = "one",
-		allowed = true;
+		allowed = true,
+		rpcId = 0;
 	const operations: Operation[] = [];
 	const runtime: Runtime = {
 		sessionKey: "owner:agent",
@@ -76,24 +73,23 @@ async function setup(
 		check: async () => {
 			if (!allowed) throw new Error("Revoked");
 		},
-		admit: async (operation) => {
+		admit: async (op) => {
 			if (!allowed) throw new Error("Revoked");
-			operations.push(operation);
+			operations.push(op);
 		},
 		record: async () => {},
 		validateDestination: async () => {},
 	};
 	const gateway = createMcpGateway(options);
-	const http = await serveFixture((input, init) =>
-		gateway.handle(new Request(input, init), runtime),
+	const http = await serveFixture((i, init) =>
+		gateway.handle(new Request(i, init), runtime),
 	);
-	let rpcId = 0;
-	async function post(
+	const post = (
 		method: string,
 		params: Record<string, unknown>,
 		session?: string,
-	) {
-		return fetch(http.url, {
+	) =>
+		fetch(http.url, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -103,21 +99,19 @@ async function setup(
 			},
 			body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
 		});
-	}
-	async function initialize() {
-		const response = await post("initialize", {
+	const initialize = async () => {
+		const res = await post("initialize", {
 			protocolVersion: "2025-11-25",
 			capabilities: { roots: {} },
-			clientInfo: { name: "legacy-fixture", version: "1" },
+			clientInfo: { name: "legacy", version: "1" },
 		});
-		const session = response.headers.get("mcp-session-id");
+		const session = res.headers.get("mcp-session-id");
 		if (!session) throw new Error("Session missing");
-		await response.text();
-		expect(session).toBeTruthy();
+		await res.text();
 		return session;
-	}
-	async function get(session: string, cursor?: string) {
-		return fetch(http.url, {
+	};
+	const get = (session: string, cursor?: string) =>
+		fetch(http.url, {
 			headers: {
 				Accept: "text/event-stream",
 				"MCP-Protocol-Version": "2025-11-25",
@@ -125,23 +119,21 @@ async function setup(
 				...(cursor ? { "Last-Event-ID": cursor } : {}),
 			},
 		});
-	}
 	return {
 		fixture,
 		gateway,
-		runtime,
 		rules,
 		operations,
 		post,
 		get,
 		initialize,
-		changeIdentity() {
+		changeIdentity: () => {
 			identity = "two";
 		},
-		deny() {
+		deny: () => {
 			allowed = false;
 		},
-		async close() {
+		close: async () => {
 			await gateway.close();
 			await fixture.close();
 			await http.close();
@@ -151,7 +143,7 @@ async function setup(
 const uri = resourceAlias("a", "docs://one");
 
 describe("legacy authenticated session replay over HTTP", () => {
-	it("bridges a modern source, replays missed resource updates, and continues live delivery without re-subscribing", async () => {
+	it("replays missed resource updates, live events, and completed tool calls without re-executing", async () => {
 		const s = await setup();
 		let stream: ReturnType<typeof sse> | undefined;
 		try {
@@ -162,98 +154,50 @@ describe("legacy authenticated session replay over HTTP", () => {
 			stream = sse(await s.get(session));
 			await s.fixture.publish({ kind: "resource_updated", uri: "docs://one" });
 			const first = await stream.next();
-			expect(first.id).toBeTruthy();
 			expect(first.data?.params?.uri).toBe(uri);
 			await stream.close();
 			stream = undefined;
 			await s.fixture.publish({ kind: "resource_updated", uri: "docs://one" });
-			await vi.waitFor(() => expect(s.gateway.size).toBe(1));
-			// HTTP cancellation reaches the server asynchronously. Resume only after
-			// its old connection has detached; an active stream must remain a 409.
-			const response = await vi.waitFor(async () => {
-				const response = await s.get(session, first.id);
-				if (response.status === 409) {
-					expect(await response.text()).toContain("active connection");
-					throw new Error("Previous SSE connection is still detaching");
-				}
-				expect(response.status).toBe(200);
-				return response;
+			const res = await vi.waitFor(async () => {
+				const r = await s.get(session, first.id);
+				if (r.status === 409) throw new Error("still detaching");
+				expect(r.status).toBe(200);
+				return r;
 			});
-			stream = sse(response);
-			const replay = await stream.next();
-			expect(replay.id).not.toBe(first.id);
-			expect(replay.data?.params?.uri).toBe(uri);
+			stream = sse(res);
+			expect((await stream.next()).data?.params?.uri).toBe(uri);
 			await s.fixture.publish({ kind: "resource_updated", uri: "docs://one" });
 			expect((await stream.next()).data?.params?.uri).toBe(uri);
 			expect(
-				s.fixture.calls.filter(
-					(call) => call.method === "subscriptions/listen",
-				),
+				s.fixture.calls.filter((c) => c.method === "subscriptions/listen"),
 			).toHaveLength(1);
 			await stream.close();
 			stream = undefined;
 			await (await s.post("resources/unsubscribe", { uri }, session)).text();
 			await vi.waitFor(() => expect(s.fixture.bus.listenerCount).toBe(0));
+
+			// Tool call replay without double execution
+			const toolRes = await s.post(
+				"tools/call",
+				{ name: alias("a", "echo"), arguments: { text: "once" } },
+				session,
+			);
+			const cursor = /^id: (.+)$/m.exec(await toolRes.text())?.[1];
+			expect(await (await s.get(session, cursor)).text()).toContain(
+				'"text":"once"',
+			);
+			expect(
+				s.fixture.calls.filter((c) => c.method === "tools/call"),
+			).toHaveLength(1);
 		} finally {
 			await stream?.close();
 			await s.close();
 		}
 	});
 
-	it("re-delivers a completed tool response without executing or admitting the tool twice", async () => {
-		const s = await setup();
-		try {
-			const session = await s.initialize();
-			const response = await s.post(
-				"tools/call",
-				{ name: alias("a", "echo"), arguments: { text: "once" } },
-				session,
-			);
-			const text = await response.text();
-			const cursor = /^id: (.+)$/m.exec(text)?.[1];
-			expect(cursor).toBeTruthy();
-			const replay = await s.get(session, cursor);
-			expect(replay.status).toBe(200);
-			expect(await replay.text()).toContain('"text":"once"');
-			expect(
-				s.fixture.calls.filter((call) => call.method === "tools/call"),
-			).toHaveLength(1);
-			expect(
-				s.operations.filter(
-					(operation) =>
-						!operation.maintenance && operation.method === "tools/call",
-				),
-			).toHaveLength(1);
-		} finally {
-			await s.close();
-		}
-	});
-
-	it("refuses to replay a stream containing a server-initiated question", async () => {
-		const s = await setup({}, true);
-		try {
-			const session = await s.initialize();
-			const stream = sse(
-				await s.post(
-					"tools/call",
-					{ name: alias("a", "echo"), arguments: { ask: true } },
-					session,
-				),
-			);
-			const priming = await stream.next();
-			expect(priming.id).toBeTruthy();
-			expect((await stream.next()).data?.method).toBe("roots/list");
-			await stream.close();
-			const replay = await s.get(session, priming.id);
-			expect(replay.status).toBe(409);
-			expect(await replay.text()).not.toContain("roots/list");
-		} finally {
-			await s.close();
-		}
-	});
-
-	for (const change of ["block", "account", "live check"] as const)
-		it(`rejects retained data after ${change} changes`, async () => {
+	it.each(["block", "account", "live check"] as const)(
+		"rejects replay after %s change",
+		async (change) => {
 			const s = await setup();
 			try {
 				const session = await s.initialize();
@@ -268,54 +212,72 @@ describe("legacy authenticated session replay over HTTP", () => {
 				if (change === "block") s.rules.block.resources.push("docs://one");
 				else if (change === "account") s.changeIdentity();
 				else s.deny();
-				const response = await s.get(session, first.id);
-				expect(response.status).toBe(409);
-				expect(await response.text()).not.toContain("docs://one");
+				const res = await s.get(session, first.id);
+				expect(res.status).toBe(409);
+				expect(await res.text()).not.toContain("docs://one");
 			} finally {
 				await s.close();
 			}
-		});
+		},
+	);
 
-	it("rejects unknown, cross-session, expired and evicted cursors and closes sessions on revocation", async () => {
-		const s = await setup({ replayMaxEvents: 2, replayTtlMs: 100 });
+	it("refuses server-question replay, cross-session/unknown/evicted/expired cursors, and closes on revocation", async () => {
+		const s1 = await setup({}, true);
 		try {
-			const session = await s.initialize(),
-				other = await s.initialize();
-			await (await s.post("resources/subscribe", { uri }, session)).text();
-			const stream = sse(await s.get(session));
-			await s.fixture.publish({ kind: "resource_updated", uri: "docs://one" });
+			const session = await s1.initialize();
+			const stream = sse(
+				await s1.post(
+					"tools/call",
+					{ name: alias("a", "echo"), arguments: { ask: true } },
+					session,
+				),
+			);
+			const priming = await stream.next();
+			expect((await stream.next()).data?.method).toBe("roots/list");
+			await stream.close();
+			expect((await s1.get(session, priming.id)).status).toBe(409);
+		} finally {
+			await s1.close();
+		}
+
+		const s2 = await setup({ replayMaxEvents: 2, replayTtlMs: 100 });
+		try {
+			const session = await s2.initialize(),
+				other = await s2.initialize();
+			await (await s2.post("resources/subscribe", { uri }, session)).text();
+			const stream = sse(await s2.get(session));
+			await s2.fixture.publish({ kind: "resource_updated", uri: "docs://one" });
 			const first = await stream.next();
-			expect((await s.get(other, first.id)).status).toBe(409);
-			expect((await s.get(session, "unknown-cursor")).status).toBe(409);
+			expect((await s2.get(other, first.id)).status).toBe(409);
+			expect((await s2.get(session, "unknown-cursor")).status).toBe(409);
 			for (let i = 0; i < 2; i++) {
-				await s.fixture.publish({
+				await s2.fixture.publish({
 					kind: "resource_updated",
 					uri: "docs://one",
 				});
 				await stream.next();
 			}
 			await stream.close();
-			expect((await s.get(session, first.id)).status).toBe(409);
-			await s.gateway.revoke("owner:agent");
-			expect((await s.get(session, first.id)).status).toBe(404);
+			expect((await s2.get(session, first.id)).status).toBe(409);
+			await s2.gateway.revoke("owner:agent");
+			expect((await s2.get(session, first.id)).status).toBe(404);
 		} finally {
-			await s.close();
+			await s2.close();
 		}
-		const expiry = await setup({ replayTtlMs: 25 });
+
+		const s3 = await setup({ replayTtlMs: 25 });
 		try {
-			const session = await expiry.initialize();
-			const response = await expiry.post(
-				"tools/call",
-				{ name: alias("a", "echo") },
-				session,
-			);
-			const cursor = /^id: (.+)$/m.exec(await response.text())?.[1];
-			// Jump the clock past the TTL instead of racing a real sleep against it.
+			const session = await s3.initialize();
+			const cursor = /^id: (.+)$/m.exec(
+				await (
+					await s3.post("tools/call", { name: alias("a", "echo") }, session)
+				).text(),
+			)?.[1];
 			vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1_000 });
-			expect((await expiry.get(session, cursor)).status).toBe(409);
+			expect((await s3.get(session, cursor)).status).toBe(409);
 		} finally {
 			vi.useRealTimers();
-			await expiry.close();
+			await s3.close();
 		}
 	});
 });

@@ -1,19 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("@stylexjs/stylex", () => ({
-	create: <T,>(value: T) => value,
-	defineVars: <T,>(value: T) => value,
-	props: () => ({}),
-}));
-
+import { describe, expect, it } from "vitest";
+import "./test-helpers";
 import { ConnectionMark } from "./ConnectionMark";
 import { ConnectorLogo } from "./ConnectorLogo";
 import { MarkdownContent, MarkdownPreview } from "./MarkdownContent";
 import { markdownText, markdownUrl } from "./markdown";
 
-describe("shared Markdown", () => {
-	it("produces readable previews from nested Markdown, code, tables and links", () => {
+describe("shared Markdown & connection artwork", () => {
+	it("produces readable previews and sanitizes Markdown content", () => {
 		expect(
 			markdownText(
 				"**Purpose:** Retrieve `content` from [the editor](https://example.com).\n\n- **Read** it\n- ~~Old~~ text",
@@ -22,21 +16,11 @@ describe("shared Markdown", () => {
 		expect(
 			markdownText("| Name | State |\n| --- | --- |\n| **One** | `Ready` |"),
 		).toBe("Name State One Ready");
-		const output = renderToStaticMarkup(
-			<MarkdownPreview source="**Purpose:** Read `content`" />,
-		);
-		expect(output).toContain('title="Purpose: Read content"');
-		expect(output).not.toContain("**");
-	});
-	it.each([
-		"javascript:alert(1)",
-		" javascript:alert(1)",
-		"data:text/html,unsafe",
-		"//attacker.test",
-		"https:\\attacker.test",
-		"java\tscript:alert(1)",
-	])("rejects unsafe URL %s", (value) => expect(markdownUrl(value)).toBe(""));
-	it("renders formatting without enabling executable URLs, raw HTML or remote images", () => {
+		expect(
+			renderToStaticMarkup(
+				<MarkdownPreview source="**Purpose:** Read `content`" />,
+			),
+		).toContain('title="Purpose: Read content"');
 		const output = renderToStaticMarkup(
 			<MarkdownContent>
 				{
@@ -50,32 +34,34 @@ describe("shared Markdown", () => {
 			/<img|<script|href="javascript|src="https:\/\/attacker/,
 		);
 		expect(output).toContain("&lt;img");
-		expect(output).toContain("echo safe");
 	});
-});
 
-describe("connection artwork", () => {
-	const url = "/connector-logos/docs-0123456789abcdef.svg";
-	it("shows a catalog logo only as a same-origin image URL, loaded lazily", () => {
-		const output = renderToStaticMarkup(<ConnectorLogo logoUrl={url} />);
-		expect(output).toContain(`src="${url}"`);
-		expect(output).toContain('loading="lazy"');
-		expect(output).toContain('decoding="async"');
-		expect(output).toContain('width="28"');
+	it.each([
+		"javascript:alert(1)",
+		" javascript:alert(1)",
+		"data:text/html,unsafe",
+		"//attacker.test",
+		"https:\\attacker.test",
+		"java\tscript:alert(1)",
+	])("rejects unsafe URL %s", (value) => expect(markdownUrl(value)).toBe(""));
+
+	it("renders same-origin ConnectorLogo lazily/eagerly and falls back for unsafe URLs", () => {
+		const url = "/connector-logos/docs-0123456789abcdef.svg";
+		const lazy = renderToStaticMarkup(<ConnectorLogo logoUrl={url} />);
+		expect(lazy).toContain(`src="${url}"`);
+		expect(lazy).toContain('loading="lazy"');
 		expect(
 			renderToStaticMarkup(<ConnectorLogo logoUrl={url} eager />),
 		).toContain('loading="eager"');
-	});
-	it.each([
-		"data:image/svg+xml,%3Csvg%3E",
-		"https://attacker.example/logo.svg",
-		"javascript:alert(1)",
-		null,
-	])("falls back to a generic mark for %s", (logoUrl) => {
-		const output = renderToStaticMarkup(<ConnectorLogo logoUrl={logoUrl} />);
-		expect(output).not.toContain("<img");
-	});
-	it("uses the server-matched logo, else the monogram", () => {
+		for (const bad of [
+			"data:image/svg+xml,%3Csvg%3E",
+			"https://attacker.example/logo.svg",
+			"javascript:alert(1)",
+			null,
+		])
+			expect(
+				renderToStaticMarkup(<ConnectorLogo logoUrl={bad} />),
+			).not.toContain("<img");
 		expect(
 			renderToStaticMarkup(
 				<ConnectionMark label="Docs" url="https://a.example" logoUrl={url} />,

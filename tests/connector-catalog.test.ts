@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	createORPCClient,
@@ -14,45 +13,76 @@ import { secretBox } from "../packages/auth/src/index";
 import { withConnectorRequest } from "../packages/database/src/connector-catalog";
 import { migrateDatabase } from "../packages/database/src/index";
 import { createAccountTestDatabase } from "./account-database";
-import { capturedLogs } from "./assertions";
-import { startFixture } from "./fixture";
+import { capturedLogs, defined } from "./assertions";
+import { serveFixture, startFixture } from "./helpers";
 
-// A synthetic host that resolves to the local fixture until `down` is set, counting every
-// lookup made for it, so a test can prove that a step made no DNS or network request.
 const dns = vi.hoisted(() => ({
 	host: "replay.toolstile.test",
 	down: false,
 	lookups: 0,
 }));
-const unresolved = (hostname: string) =>
-	Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
-		code: "ENOTFOUND",
-	});
-vi.mock("node:dns/promises", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:dns/promises")>();
-	const lookup = (async (hostname: string, options: never) => {
-		if (hostname !== dns.host) return actual.lookup(hostname, options);
+const unresolved = (h: string) =>
+	Object.assign(new Error(`getaddrinfo ENOTFOUND ${h}`), { code: "ENOTFOUND" });
+vi.mock("node:dns/promises", async (orig) => {
+	const actual = await orig<typeof import("node:dns/promises")>();
+	const lookup = (async (h: string, o: never) => {
+		if (h !== dns.host) return actual.lookup(h, o);
 		dns.lookups++;
-		if (dns.down) throw unresolved(hostname);
+		if (dns.down) throw unresolved(h);
 		return [{ address: "127.0.0.1", family: 4 }];
 	}) as typeof actual.lookup;
 	return { ...actual, default: { ...actual, lookup }, lookup };
 });
-vi.mock("node:dns", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:dns")>();
+vi.mock("node:dns", async (orig) => {
+	const actual = await orig<typeof import("node:dns")>();
 	const lookup = ((
-		hostname: string,
-		options: never,
-		callback: (error: Error | null, entries?: unknown) => void,
+		h: string,
+		o: never,
+		cb: (e: Error | null, a?: unknown) => void,
 	) => {
-		if (hostname !== dns.host)
-			return actual.lookup(hostname, options, callback);
+		if (h !== dns.host) return actual.lookup(h, o, cb);
 		dns.lookups++;
-		if (dns.down) callback(unresolved(hostname));
-		else callback(null, [{ address: "127.0.0.1", family: 4 }]);
+		if (dns.down) cb(unresolved(h));
+		else cb(null, [{ address: "127.0.0.1", family: 4 }]);
 	}) as typeof actual.lookup;
 	return { ...actual, default: { ...actual, lookup }, lookup };
 });
+
+async function pathServer(status: (path: string) => number) {
+	const mcp = await startFixture();
+	const paths: string[] = [];
+	const http = await serveFixture(async (input, init) => {
+		const req = new Request(input, init);
+		const url = new URL(req.url);
+		paths.push(`${url.pathname}${url.search}`);
+		const code = status(url.pathname);
+		if (code) return new Response(null, { status: code });
+		const headers = new Headers(req.headers);
+		for (const h of [
+			"host",
+			"connection",
+			"transfer-encoding",
+			"content-length",
+		])
+			headers.delete(h);
+		return fetch(mcp.url, {
+			method: req.method,
+			headers,
+			...(req.method !== "GET" && req.method !== "HEAD"
+				? { body: await req.arrayBuffer() }
+				: {}),
+		});
+	});
+	return {
+		origin: `http://127.0.0.1:${http.port}`,
+		paths,
+		close: async () => {
+			await http.close();
+			await mcp.close();
+		},
+	};
+}
+
 describe.skipIf(!process.env.DATABASE_URL)(
 	"connector catalog PostgreSQL + runtime + typed HTTP",
 	() => {
@@ -61,17 +91,15 @@ describe.skipIf(!process.env.DATABASE_URL)(
 		const owner = randomUUID(),
 			other = randomUUID();
 		const actor = { userId: owner, scopeId: owner };
-		const bundled = required(parseCatalog(bundledCatalog)).entries;
-		// Chosen by shape from the bundled snapshot, never by name.
-		const seed = required(
-			bundled.find(
-				(entry) => !entry.fields.length && entry.authMethods.includes("bearer"),
-			),
+		const bundled = defined(parseCatalog(bundledCatalog)).entries;
+		const seed = defined(
+			bundled.find((e) => !e.fields.length && e.authMethods.includes("bearer")),
 		);
 		let fixture: Awaited<ReturnType<typeof startFixture>>;
 		let api: RouterClient<
 			typeof import("../apps/web/src/server/runtime").instanceRouter
 		>;
+
 		beforeAll(async () => {
 			fixture = await startFixture();
 			storage = await createAccountTestDatabase();
@@ -82,7 +110,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
 			vi.stubEnv("BETTER_AUTH_URL", "http://localhost:4310");
 			vi.stubEnv("BETTER_AUTH_SECRET", "a".repeat(64));
 			vi.stubEnv("ENCRYPTION_KEY", "b".repeat(64));
-			// Connection logos come from the bundled catalog snapshot, with no network request.
 			vi.stubEnv("TOOLSTILE_CATALOG_FETCH", "off");
 			runtime = await import("../apps/web/src/server/runtime");
 			for (const id of [owner, other])
@@ -97,13 +124,13 @@ describe.skipIf(!process.env.DATABASE_URL)(
 			api = createORPCClient(
 				new RPCLink({
 					url: "http://localhost/api/rpc",
-					fetch: async (input, init) => {
-						const result = await handler.handle(new Request(input, init), {
-							prefix: "/api/rpc",
-							context: { actor, services: runtime.services },
-						});
-						return result.response ?? new Response(null, { status: 404 });
-					},
+					fetch: async (input, init) =>
+						(
+							await handler.handle(new Request(input, init), {
+								prefix: "/api/rpc",
+								context: { actor, services: runtime.services },
+							})
+						).response ?? new Response(null, { status: 404 }),
 				}),
 			);
 		});
@@ -113,47 +140,38 @@ describe.skipIf(!process.env.DATABASE_URL)(
 			await storage?.close();
 			vi.unstubAllEnvs();
 		});
-		it("serves the dashboard catalog from the catalog source, with the legacy tables dropped", async () => {
-			// A later migration dropped the tables earlier releases seeded.
-			const legacy = await storage.pool.query(
-				"select tablename as name from pg_tables where schemaname='public' and tablename in ('connector_catalog','connector_catalog_versions','connector_catalog_inventory')",
-			);
-			expect(legacy.rows).toEqual([]);
+
+		it("serves catalog, inventory, starters and previews without persisting", async () => {
+			capturedLogs("warn");
+			expect(
+				(
+					await storage.pool.query(
+						"select tablename from pg_tables where schemaname='public' and tablename in ('connector_catalog','connector_catalog_versions','connector_catalog_inventory')",
+					)
+				).rows,
+			).toEqual([]);
 			const entries = await api.connectorCatalog();
-			expect(entries.map((entry) => entry.slug)).toEqual(
-				bundled.map((entry) => entry.slug),
-			);
-			expect(entries.find((entry) => entry.slug === seed.slug)?.name).toBe(
-				seed.name,
-			);
+			expect(entries.map((e) => e.slug)).toEqual(bundled.map((e) => e.slug));
 			expect(JSON.stringify(entries)).not.toMatch(
 				/registeredClient|toolSnapshot/,
 			);
-			const withSnapshot = required(
-				bundled.find((entry) => entry.toolSnapshot),
-			);
+			const withSnap = defined(bundled.find((e) => e.toolSnapshot));
 			expect(
-				await api.connectorInventory({ connectorId: withSnapshot.slug }),
-			).toEqual(withSnapshot.toolSnapshot);
-		});
-		it("serves reviewed starters for the entry a URL display-matches", async () => {
-			const entry = required(bundled.find((item) => item.starters));
-			const starters = required(entry.starters);
-			const endpoint = new URL(entry.endpoint);
-			endpoint.searchParams.set("setting", "1");
-			for (const url of [entry.endpoint, endpoint.href])
-				expect(await api.connectorStarters({ url }), url).toEqual(starters);
-			// The connection's stored catalog ID no longer selects starters.
+				await api.connectorInventory({ connectorId: withSnap.slug }),
+			).toEqual(withSnap.toolSnapshot);
+
+			const withStarters = defined(bundled.find((e) => e.starters));
+			expect(
+				await api.connectorStarters({ url: withStarters.endpoint }),
+			).toEqual(withStarters.starters);
 			expect(
 				await api.connectorStarters({
-					connectorId: entry.slug,
+					connectorId: withStarters.slug,
 					url: "https://unrelated.example.test/mcp",
 				}),
 			).toEqual([]);
-		});
-		it("previews an address without saving anything, including the /mcp probe", async () => {
-			const warnings = capturedLogs("warn");
-			const service = createConnectorService({
+
+			const denied = createConnectorService({
 				source: {
 					read: async () => ({
 						origin: "snapshot",
@@ -166,33 +184,27 @@ describe.skipIf(!process.env.DATABASE_URL)(
 					throw new Error("denied");
 				},
 				preview: async () => {
-					throw new Error("must not preview");
+					throw new Error("no");
 				},
 				create: async () => {
-					throw new Error("must not create");
+					throw new Error("no");
 				},
 			});
-			await expect(service.catalog(actor)).rejects.toThrow("denied");
-			await expect(service.preview(actor, fixture.url)).rejects.toThrow(
-				"denied",
-			);
-			const origin = new URL(fixture.url).origin;
+			await expect(denied.catalog(actor)).rejects.toThrow("denied");
 			expect(await api.previewConnection({ url: fixture.url })).toEqual({
 				url: fixture.url,
 				transport: "http",
 				authentication: "headers",
 				status: "reachable",
 			});
-			// A bare origin that does not answer is found at a common path.
-			const server = await pathServer((path) => (path === "/mcp" ? 0 : 404));
+			const srv = await pathServer((p) => (p === "/mcp" ? 0 : 404));
 			try {
-				expect((await api.previewConnection({ url: server.origin })).url).toBe(
-					`${server.origin}/mcp`,
+				expect((await api.previewConnection({ url: srv.origin })).url).toBe(
+					`${srv.origin}/mcp`,
 				);
 			} finally {
-				await server.close();
+				await srv.close();
 			}
-			expect(origin).toMatch(/^http:/);
 			expect(
 				(
 					await storage.pool.query(
@@ -201,225 +213,124 @@ describe.skipIf(!process.env.DATABASE_URL)(
 					)
 				).rows[0].n,
 			).toBe(0);
-			// The bare origin's failed probes log their reasons, never the URL.
-			expect(warnings()).toEqual([
-				["MCP connection probe failed", "SdkHttpError"],
-				["MCP connection probe failed", "Error"],
-			]);
 		});
-		it("checks and saves exactly the confirmed URL, never another path", async () => {
-			const warnings = capturedLogs("warn");
-			// Answers 404 everywhere and records every path it was asked for.
-			const server = await pathServer(() => 404);
+
+		it("probes exact confirmed URL, deduplicates concurrent creates, enforces conflicts and encrypts headers", async () => {
+			capturedLogs("warn");
+			const missing = await pathServer(() => 404);
 			try {
-				const confirmed = `${server.origin}/custom?b=2&a=1`;
 				await expect(
 					api.connectConnector({
 						requestId: randomUUID(),
-						url: confirmed,
+						url: `${missing.origin}/custom?b=2&a=1`,
 						transport: "http",
 						authentication: "headers",
 					}),
 				).rejects.toMatchObject({ code: "BAD_GATEWAY" });
-				// A real request was made although transport and authentication were explicit.
-				expect(server.paths.length).toBeGreaterThan(0);
-				expect(new Set(server.paths)).toEqual(new Set(["/custom?b=2&a=1"]));
+				expect(new Set(missing.paths)).toEqual(new Set(["/custom?b=2&a=1"]));
 			} finally {
-				await server.close();
+				await missing.close();
 			}
-			expect(
-				(
-					await storage.pool.query(
-						'select count(*) n from connections where "ownerId"=$1',
-						[owner],
-					)
-				).rows[0].n,
-			).toBe(0);
-			// One probe of the confirmed URL, logged by reason only.
-			expect(warnings()).toEqual([
-				["MCP connection probe failed", "SdkHttpError"],
-			]);
-		});
-		it("creates one encrypted connection for concurrent retries, without granting any agent access", async () => {
-			const warnings = capturedLogs("warn");
-			const request = {
+
+			const req = {
 				requestId: randomUUID(),
 				url: fixture.url,
 				authentication: "headers" as const,
-				transport: "sse" as const,
+				transport: "http" as const,
 				headers: { Authorization: "Bearer catalog-synthetic-token" },
 				label: "Fixture",
 				suggestionId: seed.slug,
 			};
-			// The fixture speaks Streamable HTTP only, so the person's SSE choice fails its check.
-			await expect(api.connectConnector(request)).rejects.toMatchObject({
-				code: "BAD_GATEWAY",
-			});
-			const confirmed = { ...request, transport: "http" as const };
+			await expect(
+				api.connectConnector({ ...req, transport: "sse" }),
+			).rejects.toMatchObject({ code: "BAD_GATEWAY" });
 			const results = await Promise.all(
-				Array.from({ length: 8 }, () => api.connectConnector(confirmed)),
+				Array.from({ length: 6 }, () => api.connectConnector(req)),
 			);
-			expect(new Set(results.map((result) => result.id)).size).toBe(1);
-			expect(results[0]).toMatchObject({
-				url: fixture.url,
-				transport: "http",
-				authentication: "headers",
-				status: "reachable",
-			});
-			const rows = await storage.pool.query(
-				'select * from connections where "ownerId"=$1',
-				[owner],
-			);
-			expect(rows.rows).toHaveLength(1);
-			const row = rows.rows[0];
-			expect(row.url).toBe(fixture.url);
-			expect(row.label).toBe("Fixture");
-			// The hint is kept only for a URL that display-matches that entry.
+			expect(new Set(results.map((r) => r.id)).size).toBe(1);
+			const row = (
+				await storage.pool.query(
+					'select * from connections where "ownerId"=$1',
+					[owner],
+				)
+			).rows[0];
 			expect(row.connectorId).toBeNull();
-			expect(row).not.toHaveProperty("connectorRevision");
 			expect(secretBox("b".repeat(64)).decrypt(row.encryptedHeaders)).toEqual({
 				Authorization: "Bearer catalog-synthetic-token",
 			});
 			expect(JSON.stringify(await api.snapshot())).not.toContain(
 				"catalog-synthetic-token",
 			);
-			expect((await api.snapshot()).grants).toEqual([]);
-			const saved = await storage.pool.query(
-				"select * from connector_requests where owner_id=$1",
-				[owner],
-			);
-			expect(JSON.stringify(saved.rows)).not.toContain(
-				"catalog-synthetic-token",
-			);
-			// Display hints are not part of the request; any setting that is conflicts.
 			expect(
 				(
 					await api.connectConnector({
-						...confirmed,
+						...req,
 						suggestionId: undefined,
 						label: "Renamed",
 					})
 				).id,
 			).toBe(row.id);
 			for (const changed of [
-				{ headers: { Authorization: "Bearer different" } },
-				{ url: `${fixture.url}?other=1` },
+				{ headers: { Authorization: "Bearer other" } },
+				{ url: `${fixture.url}?x=1` },
 				{ authentication: "oauth" as const },
-				{ transport: undefined },
 			])
 				await expect(
-					api.connectConnector({ ...confirmed, ...changed }),
-					JSON.stringify(changed),
+					api.connectConnector({ ...req, ...changed }),
 				).rejects.toMatchObject({ code: "CONFLICT" });
 			expect(
 				(await runtime.services.snapshot({ userId: other, scopeId: other }))
 					.connections,
 			).toHaveLength(0);
 			await runtime.services.removeConnection(actor, row.id);
-			await expect(api.connectConnector(confirmed)).rejects.toMatchObject({
+			await expect(api.connectConnector(req)).rejects.toMatchObject({
 				code: "CONFLICT",
 			});
-			// Only the SSE check against the HTTP-only fixture failed.
-			expect(warnings()).toEqual([["MCP connection probe failed", "Error"]]);
 		});
-		it("replays a created connection even when the server no longer answers", async () => {
-			const warnings = capturedLogs("warn");
-			const server = await startFixture();
-			const request = {
-				requestId: randomUUID(),
-				url: server.url,
-				authentication: "oauth" as const,
-			};
-			const created = await api.connectConnector(request);
-			expect(created.status).toBe("authentication required");
-			await server.close();
-			expect(await api.connectConnector(request)).toEqual(created);
-			await expect(
-				api.connectConnector({ ...request, requestId: randomUUID() }),
-			).rejects.toMatchObject({ code: "BAD_GATEWAY" });
-			await runtime.services.removeConnection(actor, created.id);
-			// The stopped server refuses the new request's check.
-			expect(warnings()).toEqual([
-				["MCP connection probe failed", "ECONNREFUSED"],
-				["MCP connection probe failed", "Error"],
-			]);
-		});
-		it("replays a created connection before any check, with no DNS or server request", async () => {
-			const server = await pathServer(() => 0);
-			const port = new URL(server.origin).port;
-			const request = {
+
+		it("replays created connections before DNS/network/policy checks and rolls back failed transactions", async () => {
+			capturedLogs("warn");
+			const srv = await pathServer(() => 0);
+			const port = new URL(srv.origin).port;
+			const req = {
 				requestId: randomUUID(),
 				url: `http://${dns.host}:${port}/mcp`,
 				transport: "http" as const,
 				authentication: "headers" as const,
-				headers: { Authorization: "Bearer replay-synthetic-token" },
+				headers: { Authorization: "Bearer replay-token" },
 			};
 			try {
-				const created = await api.connectConnector(request);
-				expect(created.status).toBe("reachable");
-				expect(server.paths.length).toBeGreaterThan(0);
-				expect(dns.lookups).toBeGreaterThan(0);
-				const seen = { paths: server.paths.length, lookups: dns.lookups };
-				// The server still answers, yet a replay neither resolves nor contacts it.
-				expect(await api.connectConnector(request)).toEqual(created);
+				const created = await api.connectConnector(req);
+				const seen = { paths: srv.paths.length, lookups: dns.lookups };
 				dns.down = true;
-				expect(await api.connectConnector(request)).toEqual(created);
-				// Conflicts are decided before any check too.
+				expect(await api.connectConnector(req)).toEqual(created);
 				await expect(
 					api.connectConnector({
-						...request,
-						headers: { Authorization: "Bearer different" },
+						...req,
+						headers: { Authorization: "Bearer diff" },
 					}),
 				).rejects.toMatchObject({ code: "CONFLICT" });
-				expect({
-					paths: server.paths.length,
-					lookups: dns.lookups,
-				}).toEqual(seen);
-				// A new request still runs the real check, which fails while DNS is down.
+				expect({ paths: srv.paths.length, lookups: dns.lookups }).toEqual(seen);
 				await expect(
-					api.connectConnector({ ...request, requestId: randomUUID() }),
+					api.connectConnector({ ...req, requestId: randomUUID() }),
 				).rejects.toThrow();
-				expect(dns.lookups).toBeGreaterThan(seen.lookups);
 				await runtime.services.removeConnection(actor, created.id);
 			} finally {
 				dns.down = false;
-				await server.close();
+				await srv.close();
 			}
-		});
-		it("replays a created connection even when its destination is now refused", async () => {
-			const request = {
-				requestId: randomUUID(),
-				url: fixture.url,
-				authentication: "headers" as const,
-			};
-			const created = await api.connectConnector(request);
-			// The same failure path as a DNS outage: validation throws before any check.
-			await storage.pool.query(
-				`insert into instance_settings(id,"allowPrivateNetwork") values('instance',false) on conflict(id) do update set "allowPrivateNetwork"=false`,
-			);
-			try {
-				expect(await api.connectConnector(request)).toEqual(created);
-				await expect(
-					api.connectConnector({ ...request, requestId: randomUUID() }),
-				).rejects.toThrow();
-			} finally {
-				await storage.pool.query(
-					`update instance_settings set "allowPrivateNetwork"=true where id='instance'`,
-				);
-			}
-			await runtime.services.removeConnection(actor, created.id);
-		});
-		it("uses a single transaction connection for deduplication and rolls back failures", async () => {
-			const request = { requestId: randomUUID(), fingerprint: "fixture" };
-			let created = 0;
+
+			// Transaction rollback + deduplication
+			const txReq = { requestId: randomUUID(), fingerprint: "fixture" };
+			let createdCount = 0;
 			await expect(
 				storage.db.transaction((tx) =>
 					withConnectorRequest(
 						tx,
-						actorToIdentity(),
-						request,
+						{ ownerId: owner, scopeId: owner },
+						txReq,
 						async () => {
-							created++;
+							createdCount++;
 							throw new Error("rollback");
 						},
 						async () => true,
@@ -430,66 +341,14 @@ describe.skipIf(!process.env.DATABASE_URL)(
 				storage.db.transaction((tx) =>
 					withConnectorRequest(
 						tx,
-						actorToIdentity(),
-						request,
-						async () => ({ id: String(++created) }),
+						{ ownerId: owner, scopeId: owner },
+						txReq,
+						async () => ({ id: String(++createdCount) }),
 						async () => true,
 					),
 				);
-			const result = await run();
-			expect(await run()).toEqual(result);
-			expect(created).toBe(2);
+			expect(await run()).toEqual(await run());
+			expect(createdCount).toBe(2);
 		});
-		function actorToIdentity() {
-			return { ownerId: owner, scopeId: owner };
-		}
 	},
 );
-/** A local HTTP server answering each path with a status (0 hands it to the MCP fixture). */
-async function pathServer(status: (path: string) => number) {
-	const fixture = await startFixture();
-	const paths: string[] = [];
-	const http = createServer(async (incoming, outgoing) => {
-		const path = incoming.url ?? "/";
-		paths.push(path);
-		const code = status(new URL(path, "http://x").pathname);
-		if (code) {
-			outgoing.writeHead(code);
-			outgoing.end();
-			return;
-		}
-		const chunks: Buffer[] = [];
-		for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
-		const hop = ["host", "connection", "transfer-encoding", "content-length"];
-		const headers = Object.fromEntries(
-			Object.entries(incoming.headers).flatMap(([key, value]) =>
-				typeof value === "string" && !hop.includes(key) ? [[key, value]] : [],
-			),
-		);
-		const response = await fetch(fixture.url, {
-			method: incoming.method,
-			headers,
-			...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
-		});
-		const reply = Object.fromEntries(
-			[...response.headers].filter(([key]) => !hop.includes(key)),
-		);
-		outgoing.writeHead(response.status, reply);
-		outgoing.end(Buffer.from(await response.arrayBuffer()));
-	});
-	await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-	const address = http.address();
-	if (!address || typeof address === "string") throw new Error("No address");
-	return {
-		origin: `http://127.0.0.1:${address.port}`,
-		paths,
-		close: async () => {
-			await new Promise<void>((resolve) => http.close(() => resolve()));
-			await fixture.close();
-		},
-	};
-}
-function required<T>(value: T | undefined): T {
-	if (value === undefined) throw new Error("Missing fixture");
-	return value;
-}

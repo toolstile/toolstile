@@ -192,20 +192,21 @@ export function createApprovalStore<A extends Actor = Actor>(
 		const current = await options.validate(tx, row, parameters);
 		return !!current && fingerprint(current.binding) === row.fingerprint;
 	}
-	async function expire(tx: ApprovalSql, id: string) {
+	async function settleStatus(
+		tx: ApprovalSql,
+		id: string,
+		status: "expired" | "invalidated",
+	) {
 		await tx.query(
-			`update ${table} set status = 'expired', "encryptedRequest" = null, "settledAt" = clock_timestamp()
-\t\t\twhere id = $1 and status in ${active}`,
-			[id],
+			`update ${table} set status = $2, "encryptedRequest" = null, "settledAt" = clock_timestamp()
+			where id = $1 and status in ${active}`,
+			[id, status],
 		);
 	}
-	async function invalidate(tx: ApprovalSql, id: string) {
-		await tx.query(
-			`update ${table} set status = 'invalidated', "encryptedRequest" = null, "settledAt" = clock_timestamp()
-\t\t\twhere id = $1 and status in ${active}`,
-			[id],
-		);
-	}
+	const expire = (tx: ApprovalSql, id: string) =>
+		settleStatus(tx, id, "expired");
+	const invalidate = (tx: ApprovalSql, id: string) =>
+		settleStatus(tx, id, "invalidated");
 	const reference = async (
 		tx: ApprovalSql,
 		row: Pick<ApprovalRow, "id" | "scopeId" | "expiresAt">,
@@ -453,6 +454,13 @@ export function createApprovalStore<A extends Actor = Actor>(
 		history: "status in ('consumed','denied','expired','invalidated')",
 		all: "true",
 	} as const;
+	const lockScoped = async (tx: ApprovalSql, id: string, scopeId: string) =>
+		(
+			await tx.query<ApprovalRow>(
+				`select * from ${table} where id = $1 and "scopeId" = $2 for update`,
+				[id, scopeId],
+			)
+		).rows[0];
 	const services: ApprovalServices = {
 		async listApprovals(actor, input) {
 			await sweep(pool, actor.scopeId);
@@ -494,12 +502,7 @@ export function createApprovalStore<A extends Actor = Actor>(
 			const found = await transaction(
 				options.fences?.(actor.scopeId, actor as A),
 				async (tx) => {
-					const {
-						rows: [row],
-					} = await tx.query<ApprovalRow>(
-						`select * from ${table} where id = $1 and "scopeId" = $2 for update`,
-						[id, actor.scopeId],
-					);
+					const row = await lockScoped(tx, id, actor.scopeId);
 					if (!row) return undefined;
 					const reviewer = await options.canReview(tx, actor as A, row);
 					if (!reviewer && row.requesterId !== actor.userId) return undefined;
@@ -534,12 +537,7 @@ export function createApprovalStore<A extends Actor = Actor>(
 			const outcome = await transaction(
 				options.fences?.(actor.scopeId, actor as A),
 				async (tx) => {
-					const {
-						rows: [locked],
-					} = await tx.query<ApprovalRow>(
-						`select * from ${table} where id = $1 and "scopeId" = $2 for update`,
-						[input.id, actor.scopeId],
-					);
+					const locked = await lockScoped(tx, input.id, actor.scopeId);
 					if (!locked) return "missing" as const;
 					const row = await live(tx, locked);
 					if (!(await options.canReview(tx, actor as A, row)))
