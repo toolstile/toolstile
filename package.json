@@ -11,11 +11,11 @@
     "prepare": "vp config --no-agent || echo Skipped Vite+ commit hook setup",
     "dev": "vp run -F @toolstile/web dev",
     "build": "vp run -r build",
-    "build:binary": "node scripts/build-binary.mjs",
+    "build:binary": "bun --no-env-file scripts/build-binary.mjs",
     "test:binary": "node scripts/test-binary.mjs",
     "check": "tsc --noEmit",
-    "test": "vitest run",
-    "test:local": "node scripts/test-local.mjs",
+    "test": "bun --no-env-file node_modules/vitest/vitest.mjs run",
+    "test:local": "bun --no-env-file scripts/test-local.mjs",
     "db:generate": "vp run -F @toolstile/web db:generate",
     "db:migrate": "vp run -F @toolstile/web db:migrate",
     "bootstrap": "vp run -F @toolstile/web bootstrap",
@@ -24,7 +24,7 @@
     "catalog:discover": "vp run -F @toolstile/web catalog:discover",
     "catalog:pull": "vp run -F @toolstile/web catalog:pull",
     "security:check": "node scripts/security-check.mjs",
-    "local": "node scripts/local.mjs"
+    "local": "bun --smol --no-env-file scripts/local.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.3.1",
@@ -34,12 +34,13 @@
     "@types/pg": "8.23.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "bun": "1.4.5",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
+    "pg": "8.23.1",
     "typescript": "7.1.0-beta",
     "vite-plus": "1.5.1",
-    "vitest": "5.1.0",
-    "pg": "8.23.1"
+    "vitest": "5.1.0"
   },
   "license": "Apache-2.0",
   "dependencies": {

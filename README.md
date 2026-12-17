@@ -55,15 +55,15 @@ claude mcp add --transport http toolstile https://mcp.toolstile.com/mcp
 
 ### Build from source
 
-Needs [Vite+](https://viteplus.dev) (`vp`) and Node.js 26 as your `node` (check with `node -v`).
+Needs [Vite+](https://viteplus.dev) (`vp`) and Node.js 26 as your `node` (check with `node -v`) for the build. `vp install` also installs Bun, which runs the server.
 
 ```sh
 git clone https://github.com/toolstile/toolstile.git
 cd toolstile
 vp install --frozen-lockfile
 vp run build
-node scripts/local.mjs init
-node scripts/local.mjs start
+vp run local init
+vp run local start
 ```
 
 `start` prints the same one-time setup link; open it, create your account and follow steps 2 to 6 above. `vp run build:binary` builds the single executable for your platform instead.

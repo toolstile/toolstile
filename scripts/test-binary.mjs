@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -21,7 +22,9 @@ import { brotliDecompressSync } from "node:zlib";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const name = `toolstile-server-${process.platform}-${process.arch}`;
 const built = join(root, "dist", name);
-if (!existsSync(built)) throw new Error("Build first with vp run build:binary");
+// A release test job downloads only the published .br and .sha256 files.
+if (!existsSync(built) && !existsSync(`${built}.br`))
+	throw new Error("Build first with vp run build:binary");
 // A release build (--compress) publishes the .br file, so test the bytes it decompresses to.
 const executable = existsSync(`${built}.br`)
 	? brotliDecompressSync(readFileSync(`${built}.br`))
@@ -198,6 +201,32 @@ Then connect Claude Code:
 			cwd: work,
 		},
 	);
+	// The executable ignores .env and bunfig.toml in the directory it starts in: the
+	// default data directory comes from HOME, and the preload never runs.
+	const home = join(work, "home");
+	const probe = join(work, "probe");
+	mkdirSync(probe);
+	writeFileSync(
+		join(probe, ".env"),
+		`TOOLSTILE_DATA_DIR=${join(work, "from-dotenv")}\n`,
+	);
+	writeFileSync(join(probe, "bunfig.toml"), 'preload = ["./preload.mjs"]\n');
+	writeFileSync(
+		join(probe, "preload.mjs"),
+		`import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(join(work, "from-bunfig"))}, "");\n`,
+	);
+	await execute(binary, ["init", "--origin", origin, "--port", String(port)], {
+		env: { ...environment, HOME: home },
+		cwd: probe,
+	});
+	if (
+		existsSync(join(work, "from-dotenv")) ||
+		existsSync(join(work, "from-bunfig")) ||
+		!existsSync(join(home, ".local/share/toolstile"))
+	)
+		throw new Error(
+			"The executable read .env or bunfig.toml from its directory",
+		);
 	const { stdout: version } = await execute(binary, ["version"], {
 		env: environment,
 		cwd: work,

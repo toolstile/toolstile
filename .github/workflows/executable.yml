@@ -1,7 +1,9 @@
 name: Executable
 
-# Builds the single executable on each platform, runs its lifecycle, attests it and
-# keeps it as a run artifact. Called by ci.yml (edge) and release.yml (tags).
+# Bun cross-compiles every published executable on one Linux runner. Each platform then
+# runs the lifecycle against the exact compressed bytes a release publishes, and only
+# executables that passed everywhere are attested and kept as the run artifact.
+# Called by ci.yml (edge) and release.yml (tags).
 on:
   workflow_call:
     inputs:
@@ -12,16 +14,10 @@ on:
 permissions: {}
 jobs:
   build:
-    strategy:
-      fail-fast: true
-      matrix:
-        runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404-arm, macos-15]
-    runs-on: ${{ matrix.runner }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -35,20 +31,77 @@ jobs:
           run-install: false
       - name: Install frozen dependencies
         run: vp install --frozen-lockfile
-      - name: Build the executable and run its lifecycle
+      # Bun (the bun package in package.json) builds darwin-arm64, linux-arm64 and linux-x64.
+      - name: Build the executables
         env:
           TOOLSTILE_VERSION: ${{ inputs.version }}
-        run: |
-          vp run build:binary --compress
-          vp run test:binary
+        run: vp run build:binary --compress --target all
       # toolstile-server-<os>-<arch>.br is what `npx toolstile server` downloads, and the
       # .sha256 file holds the digest of the decompressed executable.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: executables-untested
+          path: |
+            dist/toolstile-server-*.br
+            dist/toolstile-server-*.sha256
+          if-no-files-found: error
+          retention-days: 1
+  lifecycle:
+    needs: build
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: blacksmith-4vcpu-ubuntu-2404
+            platform: linux-x64
+          - runner: blacksmith-4vcpu-ubuntu-2404-arm
+            platform: linux-arm64
+          - runner: macos-15
+            platform: darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          version: 1.5.1
+          node-version: 26.13.1
+          run-install: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: executables-untested
+          path: dist
+      # Only this platform's files, so the test decompresses the published .br.
+      - name: Keep this platform's executable
+        run: find dist -type f ! -name "toolstile-server-${{ matrix.platform }}.*" -delete
+      # The test needs no dependencies; `vp run` would install them first.
+      - name: Run the executable's lifecycle
+        env:
+          TOOLSTILE_VERSION: ${{ inputs.version }}
+        run: node scripts/test-binary.mjs
+  attest:
+    needs: lifecycle
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: executables-untested
+          path: dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/toolstile-server-*.br
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: executable-${{ runner.os }}-${{ runner.arch }}
+          name: executables
           path: |
             dist/toolstile-server-*.br
             dist/toolstile-server-*.sha256

@@ -3,7 +3,7 @@ import { SdkErrorCode, SdkHttpError } from "@modelcontextprotocol/client";
 import ipaddr from "ipaddr.js";
 import { lookup, resolveDestination } from "./dns";
 import { isRedirectResponse } from "./redirects";
-import { Agent, send } from "./transport";
+import { Agent, runsOnBun, send, sendPinned } from "./transport";
 
 /** Cloud instance metadata services, refused even when private networks are allowed. */
 const metadataAddresses = new Set(["169.254.169.254", "fd00:ec2::254"]);
@@ -91,15 +91,17 @@ export type DestinationOptions = {
 	protocols?: readonly string[];
 	ports?: readonly number[];
 	allowPrivateNetworks?: boolean | (() => Promise<boolean>);
-	/** Milliseconds allowed to open a connection (undici's default is 10 s). */
+	/** Milliseconds allowed to open a connection (undici's default is 10 s; on Bun, each
+	 * address with others left to try gets 2 s unless this is set). */
 	connectTimeout?: number;
 	resolve?: (
 		hostname: string,
 	) => Promise<readonly { address: string; family: number }[]>;
 };
 /**
- * Validate before I/O and enforce destination policy at connection time: the
- * dispatcher pins validated addresses. Redirects are rejected.
+ * Validate before I/O and enforce destination policy at connection time: on Node the
+ * dispatcher checks the addresses it connects to, and on Bun the request goes only to
+ * the addresses already validated. Redirects are rejected.
  * Plain http:// is refused unless every address is private/loopback/unique-local and private
  * networks are allowed, so credentials and tool traffic never cross the internet unencrypted.
  */
@@ -109,9 +111,7 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 		typeof options.allowPrivateNetworks === "function"
 			? options.allowPrivateNetworks()
 			: (options.allowPrivateNetworks ?? false);
-	const addresses =
-		options.resolve ??
-		resolveDestination;
+	const addresses = options.resolve ?? resolveDestination;
 	const check = (entries: readonly { address: string }[], allow: boolean) => {
 		if (
 			!entries.length ||
@@ -168,9 +168,13 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 				},
 			},
 		});
-	const publicDispatcher = dispatcher(false),
-		privateDispatcher = dispatcher(true),
-		plainDispatcher = dispatcher(true, true);
+	const dispatchers = runsOnBun
+		? undefined
+		: {
+				public: dispatcher(false),
+				private: dispatcher(true),
+				plain: dispatcher(true, true),
+			};
 	async function validate(url: URL, allow: boolean, signal?: AbortSignal) {
 		await validateHttpDestination(url);
 		// No lookup starts for a request that was cancelled in the meantime.
@@ -197,6 +201,7 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 				protocols.includes(url.protocol) ? "port" : "protocol",
 			);
 		if (url.protocol === "http:") checkPlain(entries);
+		return entries;
 	}
 	const guardedFetch: typeof fetch = async (input, init) => {
 		const request = new Request(input, init);
@@ -204,8 +209,21 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 		request.signal.throwIfAborted();
 		const allow = await untilAborted(allowPrivate(), request.signal);
 		const url = new URL(request.url);
-		await validate(url, allow, request.signal);
+		const entries = await validate(url, allow, request.signal);
 		request.signal.throwIfAborted();
+		if (!dispatchers)
+			return sendPinned(
+				url,
+				entries,
+				{
+					method: request.method,
+					headers: Object.fromEntries(request.headers),
+					// Buffered so another address can be tried; MCP ingress bounds bodies at 2 MiB.
+					body: request.body ? await request.arrayBuffer() : undefined,
+					signal: request.signal,
+				},
+				options.connectTimeout ?? upstreamAttemptTimeout,
+			);
 		const response = await send(request.url, {
 			method: request.method,
 			headers: Object.fromEntries(request.headers),
@@ -215,16 +233,17 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 			// validate() only admits http:// when private networks are allowed.
 			dispatcher:
 				url.protocol === "http:"
-					? plainDispatcher
+					? dispatchers.plain
 					: allow
-						? privateDispatcher
-						: publicDispatcher,
+						? dispatchers.private
+						: dispatchers.public,
 		});
 		return response as unknown as Response;
 	};
 	return {
-		validateDestination: async (url: URL) =>
-			validate(url, await allowPrivate()),
+		validateDestination: async (url: URL) => {
+			await validate(url, await allowPrivate());
+		},
 		fetch: guardedFetch,
 	};
 }

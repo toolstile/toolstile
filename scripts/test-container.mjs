@@ -82,7 +82,7 @@ try {
 	const details = JSON.parse(
 		(await exec("docker", ["inspect", cid])).stdout,
 	)[0];
-	assert.equal(details.Config.User, "node");
+	assert.equal(details.Config.User, "bun");
 	assert.equal(details.HostConfig.ReadonlyRootfs, true);
 	assert.equal(
 		(await exec("docker", ["exec", cid, "id", "-u"])).stdout.trim(),
@@ -257,7 +257,7 @@ try {
 	);
 	assert.equal((await fetch(`${origin}/live`)).status, 200);
 	await compose("up", "-d", "--wait", "postgres");
-	// Crash the owned Node process inside its container. `docker kill` marks a
+	// Crash the owned Bun process inside its container. `docker kill` marks a
 	// manual stop, so it cannot prove unless-stopped's automatic recovery.
 	const priorRestarts = JSON.parse(
 		(await exec("docker", ["inspect", cid])).stdout,
@@ -265,8 +265,8 @@ try {
 	await exec("docker", [
 		"exec",
 		cid,
-		"node",
-		"--input-type=module",
+		"bun",
+		"--no-env-file",
 		"-e",
 		`
 import {readdirSync,readFileSync} from 'node:fs';

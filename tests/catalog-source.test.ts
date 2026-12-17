@@ -18,6 +18,7 @@ import {
 } from "../packages/api/src/catalog-source";
 import { connectorLogoResponse } from "../packages/api/src/connector-logos";
 import { connectionLogos } from "../packages/api/src/connector-server";
+import { recordPinnedConnections, runsOnBun } from "./pinned-connections";
 import { DestinationError } from "../packages/gateway/src/network";
 import publishedCatalog from "./fixtures/published-catalog-v1.json" with { type: "json" };
 
@@ -472,18 +473,41 @@ describe("catalog source", () => {
 				{ address: lookups++ === 0 ? "1.1.1.1" : "10.0.0.7", family: 4 },
 			],
 		});
-		const error = await rebinding
-			.fetch("https://rebind.example.test/catalog/v1.json")
-			.then(
+		const rebind = () =>
+			rebinding.fetch("https://rebind.example.test/catalog/v1.json").then(
 				() => undefined,
 				(reason: unknown) => reason,
 			);
-		expect(lookups).toBe(2);
-		expect((error as Error).cause).toBeInstanceOf(DestinationError);
+		if (runsOnBun) {
+			// Bun connects only to the validated address and never resolves the name again.
+			const pinned = recordPinnedConnections();
+			try {
+				await rebind();
+			} finally {
+				pinned.restore();
+			}
+			expect(lookups).toBe(1);
+			expect(pinned.connections).toEqual([
+				{
+					url: "https://1.1.1.1/catalog/v1.json",
+					host: "rebind.example.test",
+					serverName: "rebind.example.test",
+				},
+			]);
+		} else {
+			const error = await rebind();
+			expect(lookups).toBe(2);
+			expect((error as Error).cause).toBeInstanceOf(DestinationError);
+		}
 		// The source falls back to the snapshot and never accepts a bad URL.
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const catalog = source({ fetchPolicy: rebinding });
-		expect((await catalog.read()).origin).toBe("snapshot");
+		const pinned = runsOnBun ? recordPinnedConnections() : undefined;
+		try {
+			expect((await catalog.read()).origin).toBe("snapshot");
+		} finally {
+			pinned?.restore();
+		}
 		const { policy, calls } = stubPolicy(() => json(document([])));
 		const misconfigured = source({
 			url: "http://catalog.example.test/v1.json",

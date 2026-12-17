@@ -19,11 +19,13 @@ case "${DATABASE_URL-}" in
   *) echo 'Container deployments require a PostgreSQL DATABASE_URL' >&2; exit 1 ;;
 esac
 cd /app
+# Bun never reads a .env file here: configuration comes from the environment only.
+# --smol keeps the server's peak memory near Node.js's under load.
 case "${1:-serve}" in
   serve)
-    node commands/admin.mjs validate
-    node commands/admin.mjs migrate
-    exec node .output/server/index.mjs ;;
-  migrate|bootstrap|operator) exec node commands/admin.mjs "$@" ;;
+    bun --no-env-file commands/admin.mjs validate
+    bun --no-env-file commands/admin.mjs migrate
+    exec bun --smol --no-env-file .output/server/index.mjs ;;
+  migrate|bootstrap|operator) exec bun --no-env-file commands/admin.mjs "$@" ;;
   *) echo 'Usage: serve | migrate | bootstrap email@example.com | operator email@example.com' >&2; exit 1 ;;
 esac

@@ -29,6 +29,9 @@ const environment = {
 	TEST_BASE_URL: origin,
 };
 const container = `toolstile-core-test-${process.pid}`;
+// Started with Bun (`vp run test:local`), migrations, the server and Vitest run on Bun,
+// the production runtime, and never read a dotenv; started with Node.js, they run on it.
+const bun = process.versions.bun ? ["--no-env-file"] : undefined;
 let server;
 // The failures the suite provokes are logged by the server; show its log only if the run fails.
 const serverLog = [];
@@ -81,7 +84,9 @@ try {
 		try {
 			execFileSync(
 				"docker",
-				["exec", container, "pg_isready", "-U", "postgres"],
+				// Over TCP: the image's temporary initialization server listens only on
+				// the socket, so a socket check can pass just before it restarts.
+				["exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
 				{ stdio: "pipe" },
 			);
 			break;
@@ -96,7 +101,9 @@ try {
 	// The fixture passes DATABASE_URL itself, so it runs the script without
 	// db:migrate's optional .env, which Node reports as missing on every run.
 	const migrate = () =>
-		run("vp", ["exec", "tsx", "scripts/migrate.ts"], "apps/web");
+		bun
+			? run(process.execPath, [...bun, "scripts/migrate.ts"], "apps/web")
+			: run("vp", ["exec", "tsx", "scripts/migrate.ts"], "apps/web");
 	const migrations = await Promise.allSettled([migrate(), migrate()]);
 	for (const result of migrations)
 		if (result.status === "rejected") throw result.reason;
@@ -105,10 +112,15 @@ try {
 		const entry = resolve("apps/web/.output/server/index.mjs");
 		if (!existsSync(entry))
 			throw new Error("Run vp run build before the Postgres HTTP suite");
-		server = spawn(process.execPath, [entry], {
-			env: environment,
-			stdio: ["ignore", "ignore", "pipe"],
-		});
+		// The container runs the server on Bun with --smol, so the fixture does too.
+		server = spawn(
+			process.execPath,
+			bun ? [...bun, "--smol", entry] : [entry],
+			{
+				env: environment,
+				stdio: ["ignore", "ignore", "pipe"],
+			},
+		);
 		server.stderr.on("data", (chunk) => serverLog.push(chunk));
 		const deadline = Date.now() + 15_000;
 		for (;;) {
@@ -128,15 +140,20 @@ try {
 		}
 		console.log(`Disposable Postgres HTTP fixture: ${origin}`);
 		const report = join(directory, "tests.json");
-		await run("vp", [
-			"exec",
-			"vitest",
+		const vitest = [
 			"run",
 			...process.argv.slice(2),
 			"--reporter=default",
 			"--reporter=json",
 			`--outputFile=${report}`,
-		]);
+		];
+		await (bun
+			? run(process.execPath, [
+					...bun,
+					"node_modules/vitest/vitest.mjs",
+					...vitest,
+				])
+			: run("vp", ["exec", "vitest", ...vitest]));
 		const result = JSON.parse(readFileSync(report, "utf8"));
 		if (
 			!result.numTotalTests ||

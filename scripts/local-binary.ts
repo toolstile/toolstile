@@ -1,22 +1,31 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { getAsset, getAssetKeys } from "node:sea";
+import { assets, migrations } from "toolstile:assets";
 import { providePGliteArtifacts } from "../packages/database/src/pglite";
 import { runLocal } from "./local-commands";
 
 // Replaced at build time with the release version.
 declare const TOOLSTILE_VERSION: string;
 
-const migrations = "migrations/";
 const args = process.argv.slice(2);
 
 try {
 	if (args[0] !== "version")
 		providePGliteArtifacts({
-			pgliteWasmModule: await WebAssembly.compile(getAsset("pglite.wasm")),
-			initdbWasmModule: await WebAssembly.compile(getAsset("initdb.wasm")),
-			fsBundle: new Blob([getAsset("pglite.data")]),
+			pgliteWasmModule: await WebAssembly.compile(
+				readFileSync(assets["pglite.wasm"]),
+			),
+			initdbWasmModule: await WebAssembly.compile(
+				readFileSync(assets["initdb.wasm"]),
+			),
+			fsBundle: new Blob([readFileSync(assets["pglite.data"])]),
 		});
 	await runLocal(args, {
 		name: "toolstile-server",
@@ -28,12 +37,11 @@ try {
 			process.once("exit", () =>
 				rmSync(folder, { recursive: true, force: true }),
 			);
-			for (const key of getAssetKeys())
-				if (key.startsWith(migrations)) {
-					const file = join(folder, key.slice(migrations.length));
-					mkdirSync(dirname(file), { recursive: true });
-					writeFileSync(file, new Uint8Array(getAsset(key)));
-				}
+			for (const [name, path] of Object.entries(migrations)) {
+				const file = join(folder, name);
+				mkdirSync(dirname(file), { recursive: true });
+				writeFileSync(file, readFileSync(path));
+			}
 			return folder;
 		},
 		// scripts/build-binary.mjs resolves this to the built Nitro server.

@@ -2,7 +2,7 @@
 
 Toolstile is the independent-user MCP gateway. Choose the deployment that fits your own infrastructure:
 
-- [Local operation](local-operation.md): `npx toolstile server start` downloads and runs the released executable (macOS on Apple silicon, Linux x64 or arm64); or run the executable yourself, or Node 26 from a source checkout. Persistent embedded PGlite, no external database.
+- [Local operation](local-operation.md): `npx toolstile server start` downloads and runs the released executable (macOS on Apple silicon, Linux x64 or arm64); or run the executable yourself, or run it on Bun from a source checkout. Persistent embedded PGlite, no external database.
 - [Docker Compose](containers.md): a production container with persistent PostgreSQL, external secrets and your HTTPS reverse proxy.
 - [Kubernetes](kubernetes.md): the same image with operator-managed PostgreSQL, Secrets and ingress/TLS.
 

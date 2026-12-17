@@ -4,20 +4,21 @@
 
 | Component | Version |
 | --- | --- |
-| Node.js | 26 LTS (`engines: >=26 <27`; `.node-version` selects 26; CI pins 26.13.1) |
+| Bun | 1.4.5 (the `bun` package in `package.json`, installed by `vp install`): the runtime for the server, the single executable, the container and the test suites |
+| Node.js | 26 LTS for the Vite+ toolchain and build (`engines: >=26 <27`; `.node-version` selects 26; CI pins 26.13.1). CI also runs the complete suite on Node.js while the gateway supports it |
 | Vite+ | `vp` 1.5 (`vite-plus` pins 1.5.1), running pnpm 11 (`packageManager` pins 11.20.0) |
 | PostgreSQL | Native PostgreSQL server adapter; embedded PGlite for local operation |
 | MCP SDK | `@modelcontextprotocol/client` and `server` 2.3.1 |
 | MCP transports | 2026-07-28 Streamable HTTP, legacy Streamable HTTP sessions and HTTP+SSE upstreams; see the [gateway README](../packages/gateway/README.md) |
 
-Run one Node owner with PGlite on local disk using [local installation](local-operation.md), or use [Compose](containers.md) / [Kubernetes](kubernetes.md) with PostgreSQL. No Redis is required. One process owns live MCP sessions; multiple replicas and HA are not claimed.
+Run one server process with PGlite on local disk using [local installation](local-operation.md), or use [Compose](containers.md) / [Kubernetes](kubernetes.md) with PostgreSQL. No Redis is required. One process owns live MCP sessions; multiple replicas and HA are not claimed.
 
 ## Test suites
 
 Vitest runs the files in `tests/` and `packages/*/tests/`. They use local fixtures only: synthetic users, loopback MCP servers (modern, legacy and SSE) and a synthetic OAuth provider. No real third-party credentials are needed.
 
 - **Gateway and protocol:** discovery, dispatch, grants and blocks, resource templates, subscriptions, legacy replay, interactive continuations, stream keep-alive, HTTP envelopes, races during dispatch and a bounded concurrency regression (a correctness check, not a capacity estimate).
-- **Destination policy:** URL, port and DNS checks, connection-time rechecks and redirect refusal.
+- **Destination policy:** URL, port and DNS checks, connections only to validated addresses (rechecked at connection time on Node.js, pinned on Bun) and redirect refusal.
 - **OAuth:** agent consent and authorization, upstream OAuth discovery, callbacks, refresh and replay refusal.
 - **Accounts and administration:** registration policy, social sign-in linking, recovery and deletion, sessions, operator privacy and telemetry settings.
 - **Approvals, debug capture and setup:** approval storage and gateway gating, debug capture authority, redaction, expiry and storage, guided setup.
@@ -29,7 +30,7 @@ Direct Vitest runs skip HTTP/storage suites without fixture targets. Such a run 
 
 Run [the CI gates](ci.md) for complete acceptance. `vp run test:local [files]` can select suites during development; `vp run test` runs direct Vitest with HTTP/storage suites skipped when fixture targets are absent, and ends with the skip summary.
 
-`vp run test:local` runs `scripts/test-postgres.mjs`. It allocates a private temporary directory, Docker PostgreSQL database, independent keys and loopback port, races fresh migrations, repeats them, starts the built Node server and runs all suites. It removes the fixture after completion and does not load development dotenv. PGlite persistence, backup/restore and production assets are exercised separately within the complete suite. See [CI](ci.md) for gates and the explicit final-image acceptance command.
+`vp run test:local` runs `scripts/test-postgres.mjs`. It allocates a private temporary directory, Docker PostgreSQL database, independent keys and loopback port, races fresh migrations, repeats them, starts the built server and runs all suites, each on Bun (`node scripts/test-local.mjs` runs them on Node.js instead). It removes the fixture after completion and does not load development dotenv. PGlite persistence, backup/restore and production assets are exercised separately within the complete suite. See [CI](ci.md) for gates and the explicit final-image acceptance command.
 
 ## Not covered
 
