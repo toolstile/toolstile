@@ -66,10 +66,11 @@ jobs:
     needs: [edge-version, edge-executable]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
-    # A newer main push replaces a queued edge publish; a running one finishes first.
+    # One publish at a time, never cancelled midway; a newer main push replaces a
+    # queued one, and a run whose commit is no longer main's tip publishes nothing.
     concurrency:
       group: edge-release
-      cancel-in-progress: true
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -91,6 +92,11 @@ jobs:
             done
           done
           test "$(find dist -type f | wc -l)" -eq 6
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main moved to $head; its own run publishes edge"
+            exit 0
+          fi
           gh release delete edge --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
           gh release create edge "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --latest=false --title "Edge ($VERSION)" \
