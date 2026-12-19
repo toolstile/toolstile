@@ -150,8 +150,19 @@ const styles = stylex.create({
 		scrollbarWidth: "thin",
 		padding: {
 			default: `${space.s5} ${space.s2} ${space.s3}`,
-			[narrow]: `${space.s2} var(--page-padding)`,
+			// The end padding lets the last tab scroll clear of the trailing fade.
+			[narrow]: `${space.s2} ${space.s8} ${space.s2} var(--page-padding)`,
 		},
+		// Phones: tabs past the edge fade out instead of being cut mid-word. The second layer
+		// keeps the bottom hairline unfaded.
+		maskImage: {
+			default: "none",
+			[narrow]:
+				"linear-gradient(to right, #000 calc(100% - 32px), transparent), linear-gradient(#000, #000)",
+		},
+		maskSize: { default: "auto", [narrow]: "100% calc(100% - 1px), 100% 1px" },
+		maskPosition: { default: "0 0", [narrow]: "top, bottom" },
+		maskRepeat: { default: "repeat", [narrow]: "no-repeat" },
 		backgroundColor: colors.page,
 		borderRightWidth: { default: 1, [narrow]: 0 },
 		borderBottomWidth: { default: 0, [narrow]: 1 },
