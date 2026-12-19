@@ -1,7 +1,11 @@
 import type { Context } from "@orpc/server";
 import { ORPCError, onError, os, ValidationError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
-import { DestinationError, UpstreamUnavailableError } from "@toolstile/gateway";
+import {
+	DestinationError,
+	UpstreamUnavailableError,
+	upstreamFailureStatus,
+} from "@toolstile/gateway";
 import { BodyReadError, boundedRequest } from "@toolstile/gateway/request-body";
 import { z } from "zod";
 import {
@@ -342,6 +346,7 @@ function readableError(error: unknown) {
 		if (current instanceof UpstreamUnavailableError) {
 			console.warn("MCP server unreachable", current.reason);
 			throw new ORPCError("BAD_GATEWAY", {
+				status: upstreamFailureStatus,
 				message: current.message,
 				cause: error,
 			});

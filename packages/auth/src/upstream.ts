@@ -14,9 +14,14 @@ import {
 	type UpstreamOAuthData,
 	UpstreamOAuthProvider,
 	UpstreamReconnectRequired,
+	upstreamFailureStatus,
 } from "@toolstile/gateway";
 import { digest as hash } from "./digest";
-import { destinationRefused, failureReason } from "./failure";
+import {
+	destinationRefused,
+	failureReason,
+	registrationRejected,
+} from "./failure";
 import {
 	createGrantCoordinator,
 	markGrantReconnect,
@@ -252,7 +257,12 @@ export function createUpstreamOAuthService<Context>(
 					'update upstream_oauth_flows set "consumedAt"=clock_timestamp(),"encryptedData"=$2 where id=$1',
 					[id, options.box.encrypt({ version: 1 })],
 				);
+				if (registrationRejected(error))
+					throw new ORPCError("PRECONDITION_FAILED", {
+						message: `${new URL(connection.url).hostname} doesn't let Toolstile register for sign-in on its own. Register an OAuth app with the provider and enter its client ID and secret under Registered client settings, or connect using an access token.`,
+					});
 				throw new ORPCError("BAD_GATEWAY", {
+					status: upstreamFailureStatus,
 					message:
 						"Could not start MCP sign-in. Check its OAuth support and registered client settings, or try again if the provider is temporarily unavailable.",
 				});

@@ -76,6 +76,7 @@ describe("connection detection", () => {
 			transport: "http",
 			authentication: "headers",
 			status: "needs attention",
+			refused: true,
 		});
 		expect(
 			await detectConnection({
@@ -87,6 +88,7 @@ describe("connection detection", () => {
 			transport: "http",
 			authentication: "headers",
 			status: "needs attention",
+			refused: true,
 		});
 
 		// Explicit transport + auth avoids network; explicit transport probes only that transport

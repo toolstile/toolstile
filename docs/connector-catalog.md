@@ -25,6 +25,10 @@ API keys use the existing encrypted-header storage. OAuth continues through the 
 
 Some providers have no dynamic client registration. `UPSTREAM_OAUTH_CLIENTS` is a JSON list of `{"origin", "env", "issuer"}` read from the server environment, never from the catalog (the catalog source rejects any entry with `registeredClient`). Browser sign-in to a connection whose URL has exactly that origin uses `<env>_CLIENT_ID` and `<env>_CLIENT_SECRET`, bound to `issuer`; without both values, sign-in asks for registered client settings or an access token. Unset, the list is GitHub's MCP server: origin `https://api.githubcopilot.com`, env `GITHUB_MCP`, issuer `https://github.com/login/oauth`. An invalid value makes browser sign-in fail with a configuration error instead of being ignored. Existing encrypted grants and their issuer binding are unchanged.
 
+When a provider refuses dynamic client registration (Dropbox allows it only for a list of named clients), sign-in stops with a message that asks for a registered client's ID and secret or an access token, and the sign-in dialog opens with those fields shown. Some providers issue a refresh token only when the authorization request asks for offline access, which the `offline_access` scope does not cover: Toolstile adds `token_access_type=offline` for Dropbox and `access_type=offline` with `prompt=consent` for Google, unless the request already sets them.
+
+API errors that explain an upstream failure keep the code `BAD_GATEWAY` but use HTTP status 424. A 502 or 504 can be replaced by a proxy in front of the instance, such as Cloudflare, with its own error page, and the explanation is lost.
+
 ## Catalog source
 
 `@toolstile/api/catalog-source` holds the published connector catalog in memory for each server process. It fetches the v1 catalog from `TOOLSTILE_CATALOG_URL` (default `https://www.toolstile.com/catalog/v1.json`) and falls back to the snapshot bundled with this release, `packages/api/catalog/v1.json` plus `packages/api/catalog/logos/<sha256>.<svg|png|webp>`. Set `TOOLSTILE_CATALOG_FETCH=off` to make no catalog request at all; the bundled snapshot is then the catalog.

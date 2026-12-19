@@ -279,6 +279,12 @@ export function validateUpstreamHeaders(
 	}
 	return headers;
 }
+/**
+ * The HTTP status of an API error that explains an upstream MCP server's failure. Not 502 or
+ * 504: proxies in front of an instance, such as Cloudflare, replace those responses with their
+ * own error page, and the explanation never reaches the person.
+ */
+export const upstreamFailureStatus = 424;
 const unreachableCodes = new Set([
 	"ECONNREFUSED",
 	"ECONNRESET",

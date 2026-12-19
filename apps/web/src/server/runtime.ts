@@ -102,6 +102,7 @@ import {
 	testAgentTool,
 	type Upstream,
 	UpstreamUnavailableError,
+	upstreamFailureStatus,
 	validateUpstreamHeaders,
 } from "@toolstile/gateway";
 import { BodyReadError, readJsonBody } from "@toolstile/gateway/request-body";
@@ -557,6 +558,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		} catch (error) {
 			if (error instanceof ORPCError) throw error;
 			throw new ORPCError("BAD_GATEWAY", {
+				status: upstreamFailureStatus,
 				message:
 					error instanceof LocalCommandError
 						? `Toolstile couldn't start this command: ${error.reason}`
@@ -687,7 +689,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				const response = await prepared(tx);
 				if (response) return response;
 				if (!checked) throw failure;
-				if (!checked.ok) throw connectionCheckFailed();
+				if (!checked.ok) throw connectionCheckFailed(checked);
 				const id = randomUUID(),
 					label = input.label ?? connectionLabel(input.url);
 				const saved = {
@@ -1227,6 +1229,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 						),
 					);
 				throw new ORPCError("BAD_GATEWAY", {
+					status: upstreamFailureStatus,
 					message: isSignInStatus(connection.status)
 						? "Sign in to this server, then check its tools again."
 						: "Couldn't load this server's tools. Check its address and sign-in, then try again.",

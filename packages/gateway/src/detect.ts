@@ -16,6 +16,8 @@ export interface DetectedConnection {
 	transport: Transport;
 	authentication: Authentication;
 	status: ConnectionStatus;
+	/** The server answered and refused the given credentials (header authentication only). */
+	refused?: true;
 }
 
 export function connectionLabel(value: string) {
@@ -136,14 +138,18 @@ export async function detectConnection({
 						: hasAuthorization
 							? "headers"
 							: "oauth";
-				return {
-					transport: choice,
-					authentication: resolved,
-					status:
-						resolved === "oauth"
-							? "authentication required"
-							: "needs attention",
-				};
+				return resolved === "oauth"
+					? {
+							transport: choice,
+							authentication: resolved,
+							status: "authentication required",
+						}
+					: {
+							transport: choice,
+							authentication: resolved,
+							status: "needs attention",
+							refused: true,
+						};
 			}
 			// Only the reason is logged: the URL and headers may carry credentials.
 			console.warn(

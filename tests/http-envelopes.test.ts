@@ -383,7 +383,7 @@ it("enforces MCP bearer expiry, origin, ingress rejection, and specific RPC vali
 		expect(
 			await call("agentCatalog", { agentId: "a", connectionId: "c" }),
 		).toEqual({
-			status: 502,
+			status: 424,
 			message:
 				"Couldn't reach example.com just now. Check that the server is online, then try again.",
 		});

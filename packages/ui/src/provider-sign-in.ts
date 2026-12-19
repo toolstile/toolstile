@@ -7,12 +7,16 @@
 export async function leaveForSignIn(
 	start: () => Promise<{ url: string }>,
 	isCurrent: () => boolean,
+	/** Called with the reason when starting failed and the caller is still current. */
+	onFailure?: (failure: unknown) => void,
 ): Promise<"left" | "stale" | "failed"> {
 	let url: string;
 	try {
 		({ url } = await start());
-	} catch {
-		return isCurrent() ? "failed" : "stale";
+	} catch (failure) {
+		if (!isCurrent()) return "stale";
+		onFailure?.(failure);
+		return "failed";
 	}
 	if (!isCurrent()) return "stale";
 	window.location.assign(url);

@@ -376,6 +376,12 @@ export function Dashboard({
 	}
 	// The URL dialog checks the address inline and shows server messages next to the field.
 	const [connectionError, setConnectionError] = useScopedState(localScope, "");
+	/** Why sign-in could not start for a connection just added, shown in its sign-in dialog. */
+	const [signInFailure, setSignInFailure] = useState<{
+		connectionId: string;
+		message: string;
+		needsClient: boolean;
+	}>();
 	/** The address already warned about as a duplicate; submitting it again adds it anyway. */
 	const [duplicateUrl, setDuplicateUrl] = useScopedState(localScope, "");
 	/** What the check found; the field must still hold its address to be confirmed. */
@@ -506,6 +512,18 @@ export function Dashboard({
 					() =>
 						activeScope.current === generation &&
 						connectionDialog.current === dialog,
+					(failure) => {
+						const message = specificMessage(failure);
+						if (message)
+							setSignInFailure({
+								connectionId: result.id,
+								message,
+								// The provider needs a registered OAuth app: show its fields at once.
+								needsClient:
+									(failure as { code?: unknown }).code ===
+									"PRECONDITION_FAILED",
+							});
+					},
 				);
 				if (started === "left") {
 					// Busy until the browser leaves. Back from the provider restores this page from the
@@ -1059,7 +1077,15 @@ export function Dashboard({
 							(c) => c.id === selectedConnectionId,
 						)}
 						api={api}
-						onClose={() => onDialogChange(null)}
+						failure={
+							signInFailure?.connectionId === selectedConnectionId
+								? signInFailure
+								: undefined
+						}
+						onClose={() => {
+							setSignInFailure(undefined);
+							onDialogChange(null);
+						}}
 					/>
 				</Suspense>
 			) : null}

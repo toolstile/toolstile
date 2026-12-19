@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { ORPCError, os } from "@orpc/server";
-import { permitted, type Rules, type Runtime } from "@toolstile/gateway";
+import {
+	permitted,
+	type Rules,
+	type Runtime,
+	upstreamFailureStatus,
+} from "@toolstile/gateway";
 import { z } from "zod";
 import type { Actor } from "./contract.js";
 import type { Services } from "./server.js";
@@ -317,6 +322,7 @@ export function createSetupService(deps: SetupDependencies) {
 					data.connections.find((entry) => entry.id === input.connectionId)
 						?.label ?? "the MCP server";
 				throw new ORPCError("BAD_GATEWAY", {
+					status: upstreamFailureStatus,
 					message: `Couldn't load tools from ${label}. Try again. If it keeps failing, open the connection to check its address and sign-in.`,
 					cause: error,
 				});
