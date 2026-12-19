@@ -37,6 +37,8 @@ export const controls = stylex.create({
 		},
 		backgroundImage: { default: elevation.controlSheen, ":disabled": "none" },
 		boxShadow: { default: elevation.controlShadow, ":disabled": "none" },
+		// Links styled as buttons drop the underline links otherwise inherit.
+		textDecoration: "none",
 		color: colors.text,
 		// 5px + 20px leading + borders = the 32px control height; 14px sides clear the round ends.
 		padding: "5px 14px",
