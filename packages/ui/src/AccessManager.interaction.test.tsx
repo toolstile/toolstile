@@ -249,6 +249,28 @@ describe("Access scopes and bulk edits", () => {
 		});
 	});
 
+	it("picks the device and the agent separately", async () => {
+		const picker = (container: HTMLElement, label: string) =>
+			container.querySelector(`[aria-label="${label}"]`)?.textContent;
+		const single = await mount();
+		expect(picker(single.container, "Device")).toBeUndefined();
+		expect(picker(single.container, "Agent")).toContain("Writer");
+		single.container.remove();
+
+		const twoDevices: Snapshot = {
+			...data,
+			devices: [...data.devices, { id: "d2", label: "Runner", revoked: false }],
+			agents: [...data.agents, makeAgent({ id: "b1", deviceId: "d2" })],
+		};
+		const { container } = await mount(twoDevices, {
+			server: "c1",
+			agent: "b1",
+		});
+		expect(picker(container, "Device")).toContain("Runner");
+		expect(picker(container, "Agent")).toContain("Writer");
+		expect(picker(container, "Agent")).not.toContain("·");
+	});
+
 	it.each([
 		["all", "a1", ["c1/a1", "c2/a1"]],
 		["c1", "all", ["c1/a1", "c1/a2"]],

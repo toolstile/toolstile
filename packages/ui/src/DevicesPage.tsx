@@ -37,7 +37,7 @@ import {
 } from "./tokens.stylex";
 
 /** A laptop, server or desktop glyph guessed from the device name; only decoration. */
-function deviceIcon(label: string): Icon {
+export function deviceIcon(label: string): Icon {
 	if (/mac\s?book|laptop|notebook|thinkpad|xps/i.test(label)) return LaptopIcon;
 	if (/runner|server|\bci\b|build|node|vm|host|prod|staging/i.test(label))
 		return HardDrivesIcon;
