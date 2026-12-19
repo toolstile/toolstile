@@ -32,6 +32,76 @@ export function connectionLabel(value: string) {
 	).slice(0, 100);
 }
 
+/**
+ * Hosts whose MCP servers answer the handshake and tool list without a token and check it on
+ * each tool call, as Google's Workspace servers (Gmail and others) do. Elsewhere a server that
+ * answers without a token is taken to work without sign-in, even when it also offers sign-in
+ * (Context7, Hugging Face and others publish metadata for optional sign-in).
+ */
+const signInPerCallHosts = [/\.googleapis\.com$/];
+
+/** Largest protected resource metadata document read while detecting sign-in. */
+const resourceMetadataMaxBytes = 64 * 1024;
+
+/**
+ * Whether a server on a `signInPerCallHosts` host publishes OAuth protected resource metadata
+ * for this exact address (RFC 9728): its path-specific well-known document names an
+ * authorization server and the address as its resource.
+ */
+async function publishesSignIn(
+	url: string,
+	send: typeof fetch,
+	signal: AbortSignal,
+) {
+	const address = new URL(url);
+	if (!signInPerCallHosts.some((host) => host.test(address.hostname)))
+		return false;
+	const path = address.pathname.replace(/\/$/, "");
+	const document = new URL(
+		`/.well-known/oauth-protected-resource${path}`,
+		address.origin,
+	);
+	try {
+		const response = await fetchWithoutRedirects(send, document, {
+			headers: { accept: "application/json" },
+			signal,
+		});
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => {});
+			return false;
+		}
+		const declared = Number(response.headers.get("content-length"));
+		if (declared > resourceMetadataMaxBytes) {
+			await response.body?.cancel().catch(() => {});
+			return false;
+		}
+		const text = await response.text();
+		if (Buffer.byteLength(text) > resourceMetadataMaxBytes) return false;
+		const metadata: unknown = JSON.parse(text);
+		if (!metadata || typeof metadata !== "object") return false;
+		const { resource, authorization_servers: servers } = metadata as Record<
+			string,
+			unknown
+		>;
+		const same = (value: string) => {
+			const parsed = URL.parse(value);
+			return (
+				!!parsed &&
+				parsed.origin === address.origin &&
+				parsed.pathname.replace(/\/$/, "") === path
+			);
+		};
+		return (
+			typeof resource === "string" &&
+			same(resource) &&
+			Array.isArray(servers) &&
+			servers.some((server) => typeof server === "string")
+		);
+	} catch {
+		return false;
+	}
+}
+
 /** Call only after destination validation, with the runtime's policy-guarded fetch.
  * The fetch must also validate every subsequent destination (including SSE endpoints).
  * Probes deliberately bypass gateway activity/admission/capture hooks.
@@ -120,7 +190,13 @@ export async function detectConnection({
 					}, budget);
 				}),
 			]);
-			const resolved = authentication === "auto" ? "headers" : authentication;
+			const resolved =
+				authentication !== "auto"
+					? authentication
+					: !hasAuthorization &&
+						  (await publishesSignIn(url, send, controller.signal))
+						? "oauth"
+						: "headers";
 			return {
 				transport: choice,
 				authentication: resolved,

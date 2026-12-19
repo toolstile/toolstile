@@ -273,5 +273,37 @@ describe("catalog entries, logos, search and fields", () => {
 		expect(() => upstreamOAuthClients("not json")).toThrow(
 			"UPSTREAM_OAUTH_CLIENTS",
 		);
+		// A configured scope replaces the server's full list, with or without client settings.
+		const scoped = JSON.stringify([
+			{
+				origin: "https://mail.example.test",
+				env: "MAIL_MCP",
+				scope: "mail.read mail.compose",
+			},
+		]);
+		expect(
+			registeredClientFor("https://mail.example.test", {
+				UPSTREAM_OAUTH_CLIENTS: scoped,
+			}),
+		).toEqual({ required: true, scope: "mail.read mail.compose" });
+		expect(
+			registeredClientFor("https://mail.example.test", {
+				UPSTREAM_OAUTH_CLIENTS: scoped,
+				MAIL_MCP_CLIENT_ID: "c",
+				MAIL_MCP_CLIENT_SECRET: "s",
+			}),
+		).toEqual({
+			required: true,
+			scope: "mail.read mail.compose",
+			client: { clientId: "c", clientSecret: "s" },
+		});
+		for (const scope of ["", "two  spaces", 'quote"d', " leading"])
+			expect(() =>
+				upstreamOAuthClients(
+					JSON.stringify([
+						{ origin: "https://mail.example.test", env: "MAIL_MCP", scope },
+					]),
+				),
+			).toThrow("UPSTREAM_OAUTH_CLIENTS");
 	});
 });
