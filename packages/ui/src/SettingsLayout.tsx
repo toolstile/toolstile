@@ -153,12 +153,13 @@ const styles = stylex.create({
 			// The end padding lets the last tab scroll clear of the trailing fade.
 			[narrow]: `${space.s2} ${space.s8} ${space.s2} var(--page-padding)`,
 		},
-		// Phones: tabs past the edge fade out instead of being cut mid-word. The second layer
+		// Phones: tabs past either edge fade out instead of being cut mid-word; the start fade
+		// covers only the start padding, so the first tab is untouched at rest. The second layer
 		// keeps the bottom hairline unfaded.
 		maskImage: {
 			default: "none",
 			[narrow]:
-				"linear-gradient(to right, #000 calc(100% - 32px), transparent), linear-gradient(#000, #000)",
+				"linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 32px), transparent), linear-gradient(#000, #000)",
 		},
 		maskSize: { default: "auto", [narrow]: "100% calc(100% - 1px), 100% 1px" },
 		maskPosition: { default: "0 0", [narrow]: "top, bottom" },
