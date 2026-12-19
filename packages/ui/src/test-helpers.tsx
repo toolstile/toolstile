@@ -1,9 +1,13 @@
+import { notifyManager } from "@tanstack/react-query";
 import type { ConnectorCatalogEntry } from "@toolstile/api/connectors";
 import type { Snapshot } from "@toolstile/api/contract";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, vi } from "vitest";
+import { createAppQueryClient, QueryProvider } from "./Query";
 import type { SetupState } from "./setup-contract";
+
+notifyManager.setScheduler((callback) => queueMicrotask(callback));
 
 (
 	globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -35,16 +39,32 @@ export function setupDomCleanup() {
 	});
 }
 
+const flushMicrotasks = async () => {
+	for (let i = 0; i < 6; i++) await Promise.resolve();
+};
+
 export async function renderDom(node: ReactNode) {
 	const container = document.createElement("div");
 	document.body.append(container);
+	const queryClient = createAppQueryClient();
+	const wrap = (content: ReactNode) => (
+		<QueryProvider client={queryClient}>{content}</QueryProvider>
+	);
 	activeRoot = createRoot(container);
-	await act(async () => activeRoot?.render(node));
+	await act(async () => {
+		activeRoot?.render(wrap(node));
+		await flushMicrotasks();
+	});
 	return {
 		container,
 		body: document.body,
-		rerender: (next: ReactNode) => act(async () => activeRoot?.render(next)),
-		renderRaw: (next: ReactNode) => activeRoot?.render(next),
+		queryClient,
+		rerender: (next: ReactNode) =>
+			act(async () => {
+				activeRoot?.render(wrap(next));
+				await flushMicrotasks();
+			}),
+		renderRaw: (next: ReactNode) => activeRoot?.render(wrap(next)),
 		unmount: () => {
 			act(() => activeRoot?.unmount());
 			activeRoot = undefined;
@@ -52,10 +72,7 @@ export async function renderDom(node: ReactNode) {
 	};
 }
 
-export const flush = () =>
-	act(async () => {
-		await Promise.resolve();
-	});
+export const flush = () => act(flushMicrotasks);
 
 export function findButton(root: ParentNode, text: string) {
 	const match = Array.from(root.querySelectorAll("button")).find(

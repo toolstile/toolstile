@@ -6,6 +6,7 @@ import {
 	WarningCircleIcon,
 	XIcon,
 } from "@phosphor-icons/react";
+import { useQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import type { ConnectorClient } from "@toolstile/api/connector-client";
 import {
@@ -110,11 +111,6 @@ const viewLabel = (view: View) =>
 export function ConnectorCatalog(props: ConnectorCatalogProps) {
 	const { api, scopeKey } = props;
 	const titleId = useId();
-	const [state, setState] = useState<{
-		key?: string;
-		entries?: CatalogEntry[];
-		error?: string;
-	}>({});
 	const [retry, setRetry] = useState(0);
 	const [query, setQuery] = useState("");
 	// Unset until the person picks a section: featured servers when the catalog has any.
@@ -142,39 +138,23 @@ export function ConnectorCatalog(props: ConnectorCatalogProps) {
 			mounted.current = false;
 		};
 	}, []);
-	const fetchKey = JSON.stringify([scopeKey, retry]);
 	const requestGeneration = useRef(0);
 	const searchInput = useRef<HTMLInputElement>(null);
 	const results = useRef<HTMLDivElement>(null);
 	const grid = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const generation = ++requestGeneration.current;
-		setState({ key: fetchKey });
-		setSelected(null);
-		const controller = new AbortController();
-		api
-			.connectorCatalog(undefined, { signal: controller.signal })
-			.then((entries) => {
-				if (
-					requestGeneration.current === generation &&
-					!controller.signal.aborted
-				)
-					setState({ key: fetchKey, entries });
-			})
-			.catch((error) => {
-				if (
-					requestGeneration.current === generation &&
-					!controller.signal.aborted
-				)
-					setState({ key: fetchKey, error: errorMessage(error) });
-			});
-		return () => {
-			controller.abort();
-			// oxlint-disable-next-line react-hooks/exhaustive-deps -- requestGeneration is a request counter, not a DOM ref; bumping it in cleanup invalidates in-flight loads.
-			++requestGeneration.current;
-		};
-	}, [api, fetchKey]);
-	const current = state.key === fetchKey ? state : {};
+	const apiRef = useRef(api);
+	apiRef.current = api;
+	const catalogQuery = useQuery<CatalogEntry[]>({
+		queryKey: ["connectorCatalog", scopeKey, retry],
+		staleTime: 5 * 60_000,
+		queryFn: ({ signal }) =>
+			apiRef.current.connectorCatalog(undefined, { signal }),
+	});
+	const current = catalogQuery.isError
+		? { error: errorMessage(catalogQuery.error) }
+		: catalogQuery.isPending
+			? {}
+			: { entries: catalogQuery.data };
 	const entries = current.entries ?? [];
 	const featuredCount = entries.filter((entry) => entry.featured).length;
 	const picked = view ?? (featuredCount ? "featured" : "all");

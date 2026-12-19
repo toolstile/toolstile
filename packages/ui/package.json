@@ -38,7 +38,8 @@
 		"./auth-navigation": "./src/AuthNavigation.ts",
 		"./status-badge": "./src/StatusBadge.tsx",
 		"./url-text": "./src/UrlText.tsx",
-		"./checkbox": "./src/Checkbox.tsx"
+		"./checkbox": "./src/Checkbox.tsx",
+		"./query": "./src/Query.tsx"
 	},
 	"dependencies": {
 		"@base-ui/react": "1.9.0",
@@ -47,6 +48,7 @@
 		"@phosphor-icons/react": "2.1.10",
 		"@stylexjs/stylex": "0.19.1",
 		"@tanstack/markdown": "1.0.0",
+		"@tanstack/react-query": "5.108.9",
 		"@toolstile/api": "workspace:*",
 		"sonner": "2.0.8"
 	},

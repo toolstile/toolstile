@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import {
 	ArrowsClockwiseIcon,
@@ -462,30 +463,31 @@ export function AccessManager({
 		if (!multi && !loaded && canCheck) loadCatalog(server.id, false, true);
 	}, [multi, server.id, loaded, canCheck, loadCatalog]);
 	// Starters are display suggestions; a failed load just offers none.
-	const [starters, setStarters] = useState<Record<string, ConnectorStarter[]>>(
-		{},
-	);
-	const startersLoaded = server.id in starters;
-	useEffect(() => {
-		if (multi || !loadStarters || startersLoaded) return;
-		let current = true;
-		const id = server.id;
-		loadStarters({ connectorId: server.connectorId, url: server.url })
-			.catch(() => [])
-			.then((list) => {
-				if (current) setStarters((previous) => ({ ...previous, [id]: list }));
-			});
-		return () => {
-			current = false;
-		};
-	}, [
-		multi,
-		loadStarters,
-		startersLoaded,
-		server.id,
-		server.connectorId,
-		server.url,
-	]);
+	// Store the loader in a ref so parent re-renders cannot cancel in-flight requests.
+	const loadStartersRef = useRef(loadStarters);
+	loadStartersRef.current = loadStarters;
+	const startersQuery = useQuery<ConnectorStarter[]>({
+		queryKey: [
+			"connectorStarters",
+			server.id,
+			server.connectorId ?? null,
+			server.url,
+		],
+		enabled: !multi && Boolean(loadStarters),
+		staleTime: 5 * 60_000,
+		queryFn: async () => {
+			const load = loadStartersRef.current;
+			if (!load) return [];
+			try {
+				return await load({
+					connectorId: server.connectorId,
+					url: server.url,
+				});
+			} catch {
+				return [];
+			}
+		},
+	});
 	// Keep the connection summary current for screen readers during edits.
 	const [openDirty, setOpenDirty] = useState(false);
 	const reportDirty = useCallback(
@@ -684,7 +686,7 @@ export function AccessManager({
 					onDirtyChange={reportDirty}
 					onSignIn={onSignIn}
 					onConnectAgent={onConnectAgent}
-					starters={starters[server.id] ?? []}
+					starters={startersQuery.data ?? []}
 				/>
 			)}
 		</div>

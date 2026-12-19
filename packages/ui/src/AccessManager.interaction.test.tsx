@@ -62,8 +62,12 @@ async function mount(
 			() => false,
 		),
 	);
-	const loadStarters = vi.fn(async () => [starter]);
-	const { container } = await renderDom(
+	const loadStarters = vi.fn(
+		async (_connection: { connectorId?: string | null; url: string }) => [
+			starter,
+		],
+	);
+	const { container, rerender } = await renderDom(
 		<AccessManager
 			data={snapshot}
 			api={{ saveGrant } as never}
@@ -83,6 +87,7 @@ async function mount(
 	);
 	return {
 		container,
+		rerender,
 		save,
 		saveGrant,
 		loadStarters,
@@ -107,11 +112,33 @@ const mode = (container: HTMLElement, tool: string) =>
 
 describe("AccessManager interactions", () => {
 	it("stages starters in draft, discards cleanly, and saves only on Save changes", async () => {
-		const { container, save, saveGrant, loadStarters } = await mount();
+		const { container, save, saveGrant, loadStarters, rerender } =
+			await mount();
+		expect(loadStarters).toHaveBeenCalledTimes(1);
 		expect(loadStarters).toHaveBeenCalledWith({
 			connectorId: "example-tracker",
 			url: "https://tracker.example.test/mcp",
 		});
+		// Re-rendering with a fresh inline loadStarters callback must not re-fetch.
+		await rerender(
+			<AccessManager
+				data={data}
+				api={{ saveGrant } as never}
+				view={{ server: "c1" }}
+				onViewChange={() => undefined}
+				catalogs={{ c1: catalog }}
+				loadCatalog={() => undefined}
+				busy={false}
+				save={save}
+				reload={async () => undefined}
+				onDirtyChange={() => undefined}
+				onSignIn={() => undefined}
+				onConnectAgent={() => undefined}
+				connectionAccessSummary={() => ""}
+				loadStarters={(connection) => loadStarters(connection)}
+			/>,
+		);
+		expect(loadStarters).toHaveBeenCalledTimes(1);
 		await click(btn(container, "Read items"));
 		expect(save).not.toHaveBeenCalled();
 		expect(mode(container, "read")).toBe("Allowed");

@@ -10,6 +10,7 @@ import {
 	appearanceBootstrap,
 } from "@toolstile/ui/appearance";
 import { toolstileIconLinks } from "@toolstile/ui/brand";
+import { QueryProvider } from "@toolstile/ui/query";
 import { ToastViewport } from "@toolstile/ui/toast";
 
 // Vite warms every StyleX source at startup (vite.config.ts), so the dev stylesheet already
@@ -40,9 +41,11 @@ export const Route = createRootRoute({
 				<script dangerouslySetInnerHTML={{ __html: appearanceBootstrap }} />
 			</head>
 			<body>
-				<AppearanceRuntime />
-				<Outlet />
-				<ToastViewport />
+				<QueryProvider>
+					<AppearanceRuntime />
+					<Outlet />
+					<ToastViewport />
+				</QueryProvider>
 				<Scripts />
 			</body>
 		</html>

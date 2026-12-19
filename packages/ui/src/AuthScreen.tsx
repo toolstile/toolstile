@@ -5,6 +5,7 @@ import {
 	GithubLogoIcon,
 	WarningCircleIcon,
 } from "@phosphor-icons/react";
+import { useQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import {
 	type FocusEvent,
@@ -112,69 +113,65 @@ export function AuthScreen({
 			: new URLSearchParams(window.location.search);
 	const signup = mode === "signup";
 	const setup = setupToken !== undefined;
-	const [providers, setProviders] = useState<("github" | "google")[]>([]);
-	const [optionsSettled, setOptionsSettled] = useState(false);
-	const [optionsState, setOptionsState] = useState<
-		"loading" | "ready" | "error"
-	>("loading");
 	const [optionsAttempt, setOptionsAttempt] = useState(0);
 	const [pendingMethod, setPendingMethod] = useState("");
 	const requestInFlight = useRef(false);
 	const errorRef = useRef<HTMLDivElement>(null);
+	const optionsQuery = useQuery<{
+		providers: ("github" | "google")[];
+		acceptedInvitation: boolean;
+		invitationEmail?: string;
+	}>({
+		queryKey: ["accountOptions", callbackURL ?? "", optionsAttempt],
+		staleTime: 60_000,
+		queryFn: async ({ signal }) => {
+			const controller = new AbortController();
+			const onAbort = () => controller.abort();
+			signal.addEventListener("abort", onAbort, { once: true });
+			const timeout = window.setTimeout(() => controller.abort(), 8000);
+			try {
+				const response = await fetch("/api/auth/account-options", {
+					signal: controller.signal,
+				});
+				if (!response.ok) throw new Error("Options unavailable");
+				const options = await response.json();
+				if (!Array.isArray(options?.providers))
+					throw new Error("Options unavailable");
+				return {
+					providers: options.providers.filter(
+						(provider: unknown): provider is "github" | "google" =>
+							provider === "github" || provider === "google",
+					),
+					acceptedInvitation: Boolean(
+						callbackURL !== undefined && options?.invitation,
+					),
+					invitationEmail:
+						callbackURL !== undefined &&
+						typeof options?.invitation?.email === "string"
+							? options.invitation.email
+							: undefined,
+				};
+			} finally {
+				window.clearTimeout(timeout);
+				signal.removeEventListener("abort", onAbort);
+			}
+		},
+	});
+	const providers = optionsQuery.data?.providers ?? [];
+	const optionsSettled = !optionsQuery.isPending;
+	const optionsState: "loading" | "ready" | "error" = optionsQuery.isPending
+		? "loading"
+		: optionsQuery.isError
+			? "error"
+			: "ready";
+	const acceptedInvitation = optionsQuery.data?.acceptedInvitation ?? false;
+	const invitationEmail = optionsQuery.data?.invitationEmail;
 	useEffect(() => {
 		if (error && optionsSettled) errorRef.current?.focus();
 	}, [error, optionsSettled]);
-	const [acceptedInvitation, setAcceptedInvitation] = useState(false);
-	const [invitationEmail, setInvitationEmail] = useState<string>();
 	const formRef = useRef<HTMLFormElement>(null);
 	const submitRef = useRef<HTMLButtonElement>(null);
 	const id = useId();
-	// the attempt counter explicitly retries discovery.
-	useEffect(() => {
-		const controller = new AbortController();
-		const timeout = window.setTimeout(() => {
-			controller.abort();
-			setOptionsState("error");
-			setOptionsSettled(true);
-		}, 8000);
-		setOptionsState("loading");
-		fetch("/api/auth/account-options", { signal: controller.signal })
-			.then(async (response) => {
-				if (!response.ok) throw new Error("Options unavailable");
-				return response.json();
-			})
-			.then((options) => {
-				if (controller.signal.aborted) return;
-				if (!Array.isArray(options?.providers))
-					throw new Error("Options unavailable");
-				window.clearTimeout(timeout);
-				setOptionsState("ready");
-				setOptionsSettled(true);
-				if (callbackURL !== undefined && options?.invitation) {
-					setAcceptedInvitation(true);
-					if (typeof options.invitation.email === "string")
-						setInvitationEmail(options.invitation.email);
-				}
-				if (!controller.signal.aborted && Array.isArray(options?.providers))
-					setProviders(
-						options.providers.filter(
-							(provider: unknown) =>
-								provider === "github" || provider === "google",
-						),
-					);
-			})
-			.catch(() => {
-				window.clearTimeout(timeout);
-				if (!controller.signal.aborted) {
-					setOptionsState("error");
-					setOptionsSettled(true);
-				}
-			});
-		return () => {
-			window.clearTimeout(timeout);
-			controller.abort();
-		};
-	}, [callbackURL, optionsAttempt]);
 	useEffect(() => {
 		const restore = (event: PageTransitionEvent) => {
 			if (!event.persisted) return;

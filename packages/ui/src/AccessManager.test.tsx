@@ -13,6 +13,7 @@ import {
 	toolCell,
 	unsavedRowNames,
 } from "./AccessManager";
+import { QueryProvider } from "./Query";
 import { emptyRules, setFull } from "./access-rules";
 
 const rules = (patch: Partial<Rules> = {}): Rules => ({
@@ -96,22 +97,24 @@ describe("access grid rendering", () => {
 		everyone?: boolean;
 	} = {}) =>
 		renderToStaticMarkup(
-			<AccessManager
-				data={snapshot}
-				api={{} as never}
-				everyone={everyone ? ({} as never) : undefined}
-				view={view}
-				onViewChange={() => undefined}
-				catalogs={{ c1: catalog }}
-				loadCatalog={() => undefined}
-				busy={false}
-				save={async () => true}
-				reload={async () => undefined}
-				onDirtyChange={() => undefined}
-				onSignIn={() => undefined}
-				onConnectAgent={() => undefined}
-				connectionAccessSummary={() => ""}
-			/>,
+			<QueryProvider>
+				<AccessManager
+					data={snapshot}
+					api={{} as never}
+					everyone={everyone ? ({} as never) : undefined}
+					view={view}
+					onViewChange={() => undefined}
+					catalogs={{ c1: catalog }}
+					loadCatalog={() => undefined}
+					busy={false}
+					save={async () => true}
+					reload={async () => undefined}
+					onDirtyChange={() => undefined}
+					onSignIn={() => undefined}
+					onConnectAgent={() => undefined}
+					connectionAccessSummary={() => ""}
+				/>
+			</QueryProvider>,
 		);
 
 	it("renders cell labels, full-access checkbox, built-in tools, and hints", () => {

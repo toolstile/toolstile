@@ -32,9 +32,18 @@ export {
 } from "./Navigation";
 export {
 	type NavigationCountLoaders,
+	navigationCountQueryKey,
 	useNavigationCounts,
 	withNavigationCounts,
 } from "./navigation-counts";
+export {
+	createAppQueryClient,
+	QueryClient,
+	QueryProvider,
+	useQueries,
+	useQuery,
+	useQueryClient,
+} from "./Query";
 export { SidebarCompact } from "./SidebarMode";
 export { Tooltip } from "./Tooltip";
 

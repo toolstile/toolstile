@@ -1,11 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import {
-	type FormEvent,
-	type ReactNode,
-	useEffect,
-	useId,
-	useState,
-} from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { AuthFrame, authFrame } from "./AuthFrame";
 import { AuthLoading } from "./AuthLoading";
 import { controls } from "./Control.styles";
@@ -111,36 +106,41 @@ export function DeviceApproval({
 	approvalHeaders?: () => Record<string, string>;
 }) {
 	const id = useId();
-	const [stage, setStage] = useState<Stage>("loading");
+	const [stageOverride, setStageOverride] = useState<Stage | null>(null);
 	const [code, setCode] = useState(formatCode(userCode ?? ""));
 	const [device, setDevice] = useState(deviceName ?? "");
 	const [pending, setPending] = useState<"approve" | "deny" | null>(null);
 	const [error, setError] = useState("");
-	const [account, setAccount] = useState<{ id: string; email: string }>();
+	const [accountOverride, setAccountOverride] = useState<{
+		id: string;
+		email: string;
+	}>();
 	const [copyFailed, setCopyFailed] = useState(false);
-	useEffect(() => {
-		const controller = new AbortController();
-		fetch("/api/auth/get-session", {
-			credentials: "same-origin",
-			cache: "no-store",
-			signal: controller.signal,
-		})
-			.then((response) => (response.ok ? response.json() : null))
-			.then((session) => {
-				if (session) {
-					setAccount(sessionAccount(session));
-					return setStage("code");
-				}
+	const sessionQuery = useQuery<{ id: string; email: string } | null>({
+		queryKey: ["deviceApprovalSession"],
+		staleTime: 0,
+		queryFn: async ({ signal }) => {
+			const response = await fetch("/api/auth/get-session", {
+				credentials: "same-origin",
+				cache: "no-store",
+				signal,
+			});
+			const session = response.ok ? await response.json() : null;
+			if (!session) {
 				const returnTo = `${window.location.pathname}${window.location.search}`;
 				window.location.replace(
 					`/auth/sign-in?${new URLSearchParams({ returnTo })}`,
 				);
-			})
-			.catch(() => {
-				if (!controller.signal.aborted) setStage("code");
-			});
-		return () => controller.abort();
-	}, []);
+				return null;
+			}
+			return sessionAccount(session) ?? null;
+		},
+	});
+	const account = accountOverride ?? sessionQuery.data ?? undefined;
+	const setAccount = setAccountOverride;
+	const stage: Stage =
+		stageOverride ?? (sessionQuery.isPending ? "loading" : "code");
+	const setStage = setStageOverride;
 
 	async function decide(approve: boolean) {
 		const value = code.replace("-", "");
