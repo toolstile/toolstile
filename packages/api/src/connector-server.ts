@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { ORPCError, os } from "@orpc/server";
 import { ConnectorRequestConflict } from "@toolstile/database/connector-catalog";
+import { upstreamFailureStatus } from "@toolstile/gateway";
 import { z } from "zod";
 import {
 	type CatalogSource,
@@ -160,10 +161,12 @@ export function connectorRequestError(error: unknown): never {
 	throw error;
 }
 /** The error for a confirmed address that did not pass its check; nothing is saved. */
-export function connectionCheckFailed() {
+export function connectionCheckFailed(checked?: { refused?: true }) {
 	return new ORPCError("BAD_GATEWAY", {
-		message:
-			"Toolstile could not connect to an MCP server at this exact address with these settings. Check the address and sign-in method, then try again.",
+		status: upstreamFailureStatus,
+		message: checked?.refused
+			? "The MCP server refused this access token. Check the token, or choose browser sign-in under Advanced options."
+			: "Toolstile could not connect to an MCP server at this exact address with these settings. Check the address and sign-in method, then try again.",
 	});
 }
 

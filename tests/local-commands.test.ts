@@ -176,7 +176,7 @@ describe("local commands in local mode", () => {
 					args: [script, "--fail"],
 				})
 			).status,
-		).toBe(502);
+		).toBe(424);
 		const added = await addLocalCommand("operator", {
 			command: process.execPath,
 			args: [script],

@@ -1,6 +1,7 @@
 import {
 	DestinationError,
 	OAuthError,
+	RegistrationRejectedError,
 	upstreamUnreachable,
 } from "@toolstile/gateway";
 
@@ -16,6 +17,13 @@ function* causes(error: unknown) {
 export function destinationRefused(error: unknown) {
 	for (const current of causes(error))
 		if (current instanceof DestinationError) return true;
+	return false;
+}
+
+/** The authorization server refused dynamic client registration (for example an allowlist). */
+export function registrationRejected(error: unknown) {
+	for (const current of causes(error))
+		if (current instanceof RegistrationRejectedError) return true;
 	return false;
 }
 

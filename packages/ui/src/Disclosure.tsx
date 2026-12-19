@@ -8,14 +8,18 @@ export function Disclosure({
 	summary,
 	children,
 	compact = false,
+	defaultOpen = false,
 }: {
 	summary: string;
 	children: ReactNode;
 	compact?: boolean;
+	/** Starts open, for fields the person needs now; it never reopens after being closed. */
+	defaultOpen?: boolean;
 }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(defaultOpen);
 	return (
 		<details
+			open={defaultOpen || undefined}
 			{...stylex.props(styles.disclosure, compact && spacing.compact)}
 			onToggle={(event) => setOpen(event.currentTarget.open)}
 		>

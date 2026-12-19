@@ -304,6 +304,21 @@ describe("UpstreamSignIn", () => {
 		);
 		expect(body.textContent).toContain("replacing this connection's");
 	});
+
+	it("shows why going straight to the provider failed, with client settings open when needed", async () => {
+		const { body } = await renderDom(
+			<UpstreamSignIn
+				connection={catalogConn("authentication required")}
+				api={{ startConnectionOAuth: vi.fn() } as never}
+				onClose={() => undefined}
+				failure={{ message: "Register an OAuth app first.", needsClient: true }}
+			/>,
+		);
+		expect(body.querySelector('[role="alert"]')?.textContent).toBe(
+			"Register an OAuth app first.",
+		);
+		expect(body.querySelector("details")?.open).toBe(true);
+	});
 });
 
 describe("ConnectorCatalog dialog", () => {
@@ -454,14 +469,18 @@ describe("provider sign-in helpers", () => {
 		expect(assign).toHaveBeenCalledWith(
 			"https://provider.example.test/authorize",
 		);
+		const failure = new Error("No client");
+		const onFailure = vi.fn();
 		expect(
 			await leaveForSignIn(
 				async () => {
-					throw new Error("No client");
+					throw failure;
 				},
 				() => current,
+				onFailure,
 			),
 		).toBe("failed");
+		expect(onFailure).toHaveBeenCalledWith(failure);
 		assign.mockRestore();
 	});
 

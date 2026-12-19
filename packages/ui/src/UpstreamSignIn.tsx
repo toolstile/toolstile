@@ -26,13 +26,16 @@ export function UpstreamSignIn({
 	connection,
 	api,
 	onClose,
+	failure,
 }: {
 	connection: Snapshot["connections"][number] | undefined;
 	api: ManagementClient;
 	onClose(): void;
+	/** Why going straight to the provider failed, when this dialog is the fallback. */
+	failure?: { message: string; needsClient: boolean };
 }) {
 	const [pending, setPending] = useState(false);
-	const [error, setError] = useState("");
+	const [error, setError] = useState(failure?.message ?? "");
 	// The server has the final word: it asks when tokens exist that the status did not show.
 	const [askReplace, setAskReplace] = useState(false);
 	const confirmReplace =
@@ -87,7 +90,10 @@ export function UpstreamSignIn({
 					<p {...stylex.props(styles.description)}>
 						Signing in does not grant agents access.
 					</p>
-					<Disclosure summary="Registered client settings (optional)">
+					<Disclosure
+						summary="Registered client settings (optional)"
+						defaultOpen={failure?.needsClient}
+					>
 						<p {...stylex.props(styles.description, styles.disclosureText)}>
 							Some providers require a registered OAuth application. Your
 							administrator may have configured one. Enter these settings only

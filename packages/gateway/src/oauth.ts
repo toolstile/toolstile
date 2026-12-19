@@ -31,6 +31,26 @@ export interface UpstreamOAuthOptions {
 	redirect(url: URL): Promise<void>;
 }
 
+/**
+ * Authorization parameters, by authorization endpoint origin, without which these providers
+ * issue no refresh token: their access tokens expire within hours, so every connection would
+ * need signing in again. The `offline_access` scope does not cover them.
+ */
+const offlineAccessParameters: Record<string, Record<string, string>> = {
+	"https://www.dropbox.com": { token_access_type: "offline" },
+	// Google returns a refresh token only on a consent screen, so a reconnect asks again.
+	"https://accounts.google.com": { access_type: "offline", prompt: "consent" },
+};
+/** The authorization URL with its provider's offline-access parameters; set ones are kept. */
+export function withOfflineAccess(url: URL) {
+	const parameters = offlineAccessParameters[url.origin];
+	if (!parameters) return url;
+	const next = new URL(url);
+	for (const [key, value] of Object.entries(parameters))
+		if (!next.searchParams.has(key)) next.searchParams.set(key, value);
+	return next;
+}
+
 /** The SDK owns discovery, PKCE, issuer binding, registration and token exchange. */
 export class UpstreamOAuthProvider implements OAuthClientProvider {
 	private data: UpstreamOAuthData;
@@ -100,7 +120,7 @@ export class UpstreamOAuthProvider implements OAuthClientProvider {
 		await this.persist();
 	}
 	async redirectToAuthorization(url: URL) {
-		await this.options.redirect(url);
+		await this.options.redirect(withOfflineAccess(url));
 	}
 	async saveCodeVerifier(verifier: string) {
 		this.data.verifier = verifier;
@@ -135,4 +155,5 @@ export class UpstreamOAuthProvider implements OAuthClientProvider {
 export {
 	auth as authorizeUpstream,
 	OAuthError,
+	RegistrationRejectedError,
 } from "@modelcontextprotocol/client";

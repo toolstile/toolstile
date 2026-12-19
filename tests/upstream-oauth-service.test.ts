@@ -26,7 +26,8 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				| "invalid_grant"
 				| "discovery"
 				| "refused"
-				| "policy" = "",
+				| "policy"
+				| "registration" = "",
 			failedRequests = 0;
 		let duringFailedRefresh: (() => Promise<void>) | undefined;
 		const registeredClients: Record<
@@ -123,6 +124,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 					requests.push({ url, body: String(init?.body ?? "") });
 					if (failureMode === "discovery")
 						throw new Error("private provider diagnostics: synthetic-secret");
+					if (failureMode === "registration" && url.endsWith("/register"))
+						return Response.json(
+							{ error: "invalid_client_metadata" },
+							{ status: 403 },
+						);
 					if (authorizedUrl.startsWith("https://api.githubcopilot.com")) {
 						if (url.includes("/.well-known/oauth-protected-resource"))
 							return Response.json({
@@ -284,6 +290,16 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				service.begin(owner, connectionId, undefined),
 			).rejects.toMatchObject({ code: "BAD_GATEWAY" });
 			expect(warnings()).toEqual([["MCP sign-in could not start", "Error"]]);
+			// A provider that refuses dynamic registration asks for a registered client instead.
+			failureMode = "registration";
+			await expect(
+				service.begin(owner, connectionId, undefined),
+			).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				message: expect.stringContaining(
+					"mcp.example doesn't let Toolstile register for sign-in on its own",
+				),
+			});
 			failureMode = "";
 
 			const state = await begin();

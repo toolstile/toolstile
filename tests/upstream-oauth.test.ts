@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { authorizeUpstream } from "../packages/gateway/src/oauth";
+import {
+	authorizeUpstream,
+	withOfflineAccess,
+} from "../packages/gateway/src/oauth";
 import { oauthFixture } from "./helpers";
 
 describe("SDK-managed upstream OAuth", () => {
@@ -50,5 +53,24 @@ describe("SDK-managed upstream OAuth", () => {
 		expect(runtime.tokens({ issuer: "https://other.example" })).toBeUndefined();
 		await runtime.invalidateCredentials("tokens");
 		expect(runtime.tokens()).toBeUndefined();
+	});
+});
+
+describe("offline access", () => {
+	it("asks providers that need it for a refresh token, keeping parameters already set", () => {
+		const dropbox = withOfflineAccess(
+			new URL("https://www.dropbox.com/oauth2/authorize?client_id=c&state=s"),
+		);
+		expect(dropbox.searchParams.get("token_access_type")).toBe("offline");
+		expect(dropbox.searchParams.get("state")).toBe("s");
+		const google = withOfflineAccess(
+			new URL(
+				"https://accounts.google.com/o/oauth2/v2/auth?client_id=c&prompt=select_account",
+			),
+		);
+		expect(google.searchParams.get("access_type")).toBe("offline");
+		expect(google.searchParams.get("prompt")).toBe("select_account");
+		const other = new URL("https://auth.example/authorize?client_id=c");
+		expect(withOfflineAccess(other).href).toBe(other.href);
 	});
 });
