@@ -363,14 +363,16 @@ const stripStyles = stylex.create({
 		flexShrink: 0,
 		display: "grid",
 		placeItems: "center end",
-		width: 40,
+		// Wide enough, and opaque early enough, that a tab cut at the edge fades out behind
+		// the cue instead of showing a sliver of its icon or label beside the caret.
+		width: 64,
 		minHeight: 44,
 		// Takes no room in the row, so adding or removing it never shifts the tabs.
-		marginInlineStart: -40,
+		marginInlineStart: -64,
 		paddingInlineEnd: 6,
 		borderWidth: 0,
 		backgroundColor: "transparent",
-		backgroundImage: `linear-gradient(to right, transparent, ${colors.sidebarSurface} 45%)`,
+		backgroundImage: `linear-gradient(to right, transparent, ${colors.sidebarSurface} 28px)`,
 		color: colors.muted,
 		cursor: "pointer",
 		transitionProperty: "color",

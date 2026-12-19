@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
 	type AuthMode,
+	hasSignedOAuthQuery,
 	oauthQueryWithoutPresentation,
 	remoteCallback,
 } from "./AuthNavigation";
@@ -89,6 +90,8 @@ export function AgentAuthorization({
 	const [requestEnded, setRequestEnded] = useState(false);
 	const [reload, setReload] = useState(0);
 	const [query, setQuery] = useState("");
+	/** Unknown until the browser's address has been read. */
+	const [requestPresent, setRequestPresent] = useState<boolean | null>(null);
 	const [agentLabel, setAgentLabel] = useState("");
 	const [deviceLabel, setDeviceLabel] = useState("");
 	const [deviceChoice, setDeviceChoice] = useState(newDevice);
@@ -107,12 +110,9 @@ export function AgentAuthorization({
 		const controller = new AbortController();
 		setChoices(null);
 		setError("");
-		if (!new URLSearchParams(oauthQuery).get("sig")) {
-			setError(
-				"This connection request is missing or invalid. Start again from your agent app.",
-			);
-			return;
-		}
+		const present = hasSignedOAuthQuery(window.location.search);
+		setRequestPresent(present);
+		if (!present) return;
 		if (!load) return;
 		fetch(
 			`/api/agent-oauth${oauthQuery ? `?oauth_query=${encodeURIComponent(oauthQuery)}` : ""}`,
@@ -420,6 +420,37 @@ export function AgentAuthorization({
 				</div>
 			</main>
 		);
+	if (requestPresent === false)
+		return (
+			<main {...stylex.props(standalone.backdrop, styles.page)}>
+				<div {...stylex.props(styles.column)}>
+					<Brand />
+					<section
+						aria-labelledby={`${fieldId}-missing`}
+						{...stylex.props(standalone.card, styles.form)}
+					>
+						<header {...stylex.props(styles.header)}>
+							<h1 id={`${fieldId}-missing`} {...stylex.props(styles.heading)}>
+								Connection request not found
+							</h1>
+							<p role="alert" {...stylex.props(styles.paragraph)}>
+								This connection request is missing or invalid. Start again from
+								your agent app.
+							</p>
+							<p {...stylex.props(styles.note)}>
+								If the request has expired or the connection was removed, close
+								this page and start a new connection from your agent app.
+							</p>
+						</header>
+						<div {...stylex.props(styles.actions)}>
+							<a href="/" {...stylex.props(controls.button, controls.large)}>
+								Go to dashboard
+							</a>
+						</div>
+					</section>
+				</div>
+			</main>
+		);
 	return (
 		<main {...stylex.props(standalone.backdrop, styles.page)}>
 			<div {...stylex.props(styles.column)}>
@@ -635,57 +666,57 @@ export function AgentAuthorization({
 							</p>
 						</div>
 					) : null}
-					<div {...stylex.props(styles.actions)}>
-						<button
-							type="submit"
-							{...stylex.props(
-								controls.button,
-								controls.primary,
-								controls.large,
-							)}
-							disabled={pending || !!returning || !canApprove}
-						>
-							{pendingAction === "allow"
-								? consent
-									? "Allowing connection…"
-									: "Preparing connection…"
-								: consent
-									? "Allow connection"
-									: "Continue to permissions"}
-						</button>
-						{consent ? (
-							<button
-								{...stylex.props(controls.button, controls.large)}
-								type="button"
-								disabled={pending || !!returning || !params.get("sig")}
-								onClick={decline}
-							>
-								{pendingAction === "decline"
-									? "Declining connection…"
-									: "Decline connection"}
-							</button>
-						) : (
-							<a
-								{...stylex.props(
-									controls.button,
-									controls.quiet,
-									controls.large,
+					{requestPresent ? (
+						<>
+							<div {...stylex.props(styles.actions)}>
+								<button
+									type="submit"
+									{...stylex.props(
+										controls.button,
+										controls.primary,
+										controls.large,
+									)}
+									disabled={pending || !!returning || !canApprove}
+								>
+									{pendingAction === "allow"
+										? consent
+											? "Allowing connection…"
+											: "Preparing connection…"
+										: consent
+											? "Allow connection"
+											: "Continue to permissions"}
+								</button>
+								{consent ? (
+									<button
+										{...stylex.props(controls.button, controls.large)}
+										type="button"
+										disabled={pending || !!returning || !params.get("sig")}
+										onClick={decline}
+									>
+										{pendingAction === "decline"
+											? "Declining connection…"
+											: "Decline connection"}
+									</button>
+								) : (
+									<a
+										{...stylex.props(controls.button, controls.large)}
+										href="/"
+										aria-disabled={pending || !!returning}
+										onClick={(event) => {
+											if (pending || returning) event.preventDefault();
+										}}
+									>
+										Cancel setup
+									</a>
 								)}
-								href="/"
-								aria-disabled={pending || !!returning}
-								onClick={(event) => {
-									if (pending || returning) event.preventDefault();
-								}}
-							>
-								Cancel setup
-							</a>
-						)}
-					</div>
-					<p {...stylex.props(styles.note)}>
-						{consent
-							? "Allow returns you to the app. Decline refuses this request and keeps the saved entry; remove it in Devices & agents if you no longer need it."
-							: "Cancel leaves this request unfinished. No connection credentials are sent to the app."}
-					</p>
+							</div>
+							<p {...stylex.props(styles.note)}>
+								{consent
+									? "Allow returns you to the app. Decline refuses this request and keeps the saved entry; remove it in Devices & agents if you no longer need it."
+									: "Cancel leaves this request unfinished. No connection credentials are sent to the app."}
+							</p>
+						</>
+					) : null}
 				</form>
 			</div>
 		</main>

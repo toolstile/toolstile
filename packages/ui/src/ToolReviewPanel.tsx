@@ -3,6 +3,7 @@ import {
 	CaretRightIcon,
 	CheckCircleIcon,
 	CheckIcon,
+	ListChecksIcon,
 	ShieldCheckIcon,
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
@@ -18,6 +19,7 @@ import { controls } from "./Control.styles";
 import { formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { type DiffLine, lineDiff } from "./line-diff";
+import { EmptyState } from "./Primitives";
 import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
 import { StatusBadge } from "./StatusBadge";
@@ -65,10 +67,13 @@ export function ToolReviewPanel({
 	renderLink,
 	scopeKey,
 	connections: known = [],
+	onOpenConnections,
 }: {
 	api: Api;
 	view: ToolReviewView;
 	connections?: ToolReviewConnection[];
+	/** Opens MCP connections from the empty state. */
+	onOpenConnections?(): void;
 	renderLink(link: {
 		view: ToolReviewView;
 		className: string;
@@ -248,6 +253,28 @@ export function ToolReviewPanel({
 			) : null}
 		</li>
 	);
+	// Empty states sit flat on the page, not inside the list's card.
+	if (current && !current.error && !connections.length)
+		return (
+			<div {...stylex.props(styles.page)}>
+				<EmptyState
+					icon={ListChecksIcon}
+					action={
+						onOpenConnections ? (
+							<button
+								{...stylex.props(controls.button)}
+								type="button"
+								onClick={onOpenConnections}
+							>
+								Go to connections
+							</button>
+						) : undefined
+					}
+				>
+					Add an MCP connection to review its tools
+				</EmptyState>
+			</div>
+		);
 	return (
 		<div {...stylex.props(styles.page)}>
 			<div
@@ -278,7 +305,7 @@ export function ToolReviewPanel({
 						<p role="status" {...stylex.props(reviewPane.message, layout.meta)}>
 							Loading connections…
 						</p>
-					) : connections.length ? (
+					) : (
 						<>
 							{active.length ? (
 								<>
@@ -318,10 +345,6 @@ export function ToolReviewPanel({
 								</>
 							) : null}
 						</>
-					) : (
-						<p {...stylex.props(reviewPane.message, layout.muted)}>
-							Add an MCP connection to review its tools.
-						</p>
 					)}
 				</section>
 				{selected ? (

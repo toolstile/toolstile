@@ -6,6 +6,7 @@ export {
 	type AuthMode,
 	authorizationModeHref,
 	authorizationSearch,
+	hasSignedOAuthQuery,
 	oauthQueryWithoutPresentation,
 	oauthSearchSerialization,
 } from "./AuthNavigation";

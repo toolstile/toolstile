@@ -16,6 +16,11 @@ export function oauthQueryWithoutPresentation(search: string): string {
 		.join("&");
 }
 
+/** Whether the page was opened with a signed authorization request. */
+export function hasSignedOAuthQuery(search: string): boolean {
+	return new URLSearchParams(oauthQueryWithoutPresentation(search)).has("sig");
+}
+
 /**
  * A sign-in started on another machine (it sent `device_name`, for example over SSH) waits
  * for the redirect on that machine's loopback address, which this browser cannot reach.

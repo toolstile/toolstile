@@ -22,7 +22,7 @@ import { ConnectionMark } from "./ConnectionMark";
 import { controls } from "./Control.styles";
 import { formatExpiry, formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
-import { Pagination } from "./Primitives";
+import { EmptyState, Pagination } from "./Primitives";
 import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
 import { SearchField } from "./SearchField";
@@ -200,6 +200,8 @@ export function ApprovalPanel({
 				: "Approval requests could not be loaded.",
 	});
 	const requests = current?.data?.requests ?? [];
+	// An empty list sits flat on the page under its filters, like other empty states.
+	const empty = !!current && !current.error && !requests.length;
 	const selected = view.approvalId;
 	// The waiting tally on the Pending tab, whichever filter is open.
 	const pendingCount = useLoaded<number>({
@@ -229,9 +231,12 @@ export function ApprovalPanel({
 			>
 				<section
 					aria-label="Approval requests"
-					{...stylex.props(reviewPane.panel, styles.panelContainer)}
+					{...stylex.props(
+						empty ? styles.panelFlat : reviewPane.panel,
+						styles.panelContainer,
+					)}
 				>
-					<div {...stylex.props(styles.toolbar)}>
+					<div {...stylex.props(styles.toolbar, empty && styles.toolbarFlat)}>
 						{/* A segmented filter: every status is a slice of the same request list. */}
 						<nav
 							aria-label="Approval status"
@@ -421,16 +426,11 @@ export function ApprovalPanel({
 							})}
 						</ul>
 					) : (
-						<p {...stylex.props(reviewPane.message, styles.emptyMessage)}>
-							<UserCheckIcon
-								size={20}
-								aria-hidden="true"
-								{...stylex.props(styles.emptyIcon)}
-							/>
+						<EmptyState icon={UserCheckIcon}>
 							{query.trim()
 								? `No requests match “${query.trim()}”.`
 								: emptyText[status]}
-						</p>
+						</EmptyState>
 					)}
 					{current?.data ? (
 						<div {...stylex.props(styles.pagination)}>
@@ -761,6 +761,9 @@ const styles = stylex.create({
 	listColumn: { display: "grid", gap: space.s2, minWidth: 0 },
 	listWhileReviewing: { display: { default: "grid", [mobile]: "none" } },
 	panelContainer: { containerType: "inline-size" },
+	panelFlat: { minWidth: 0 },
+	// Flat, the filters line up with the page header instead of the card's inset.
+	toolbarFlat: { paddingInline: 0 },
 	toolbar: {
 		display: "flex",
 		alignItems: "center",
@@ -832,14 +835,6 @@ const styles = stylex.create({
 		outlineOffset: 1,
 	},
 	rowReviewLabel: { display: { default: "inline", [mobile]: "none" } },
-	emptyMessage: {
-		flexDirection: "column",
-		justifyContent: "center",
-		minHeight: 160,
-		textAlign: "center",
-		color: colors.muted,
-	},
-	emptyIcon: { color: colors.muted },
 	// "3m ago · expires tomorrow": one muted, fixed-width meta column.
 	rowWhen: {
 		display: { default: "inline-flex", [mobile]: "none" },

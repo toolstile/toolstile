@@ -60,6 +60,9 @@ const styles = stylex.create({
 	icon: {
 		position: "absolute",
 		insetInlineStart: 12,
+		// Centred even when a caller changes the wrapper's display.
+		top: "50%",
+		transform: "translateY(-50%)",
 		color: colors.muted,
 		pointerEvents: "none",
 	},

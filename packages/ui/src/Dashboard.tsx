@@ -850,7 +850,7 @@ export function Dashboard({
 		(device) => device.id === tokenDeviceId,
 	);
 	const nav = navigationEntries(extraNavigation);
-	const heading = nav.find((n) => n.id === section)?.label ?? "Toolstile";
+	const heading = nav.find((n) => n.id === section)?.label ?? "Page not found";
 	const navigationClick =
 		(id: string) => (event: { preventDefault(): void }) => {
 			if (accessDirty && !accessNavigation) {
