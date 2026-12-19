@@ -45,6 +45,57 @@ describe("connection detection", () => {
 		}
 	});
 
+	it("treats a Google API server that publishes sign-in as needing it, even when it answers without a token", async () => {
+		const address = "https://gmailmcp.googleapis.com/mcp/v1";
+		let resource = address;
+		const metadataRequests: string[] = [];
+		// MCP requests go to the tokenless fixture; the well-known document is served here.
+		const send: typeof fetch = async (input, init) => {
+			const url = new URL(input instanceof Request ? input.url : String(input));
+			if (url.pathname.startsWith("/.well-known/")) {
+				metadataRequests.push(url.href);
+				return Response.json({
+					resource,
+					authorization_servers: ["https://accounts.google.com/"],
+				});
+			}
+			return fetch(plain.url, init);
+		};
+		expect(await detectConnection({ url: address, fetch: send })).toEqual({
+			transport: "http",
+			authentication: "oauth",
+			status: "authentication required",
+		});
+		expect(metadataRequests).toEqual([
+			"https://gmailmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1",
+		]);
+		// Metadata for another resource, a token or another host keeps the tokenless result.
+		resource = "https://gmailmcp.googleapis.com/mcp/v2";
+		expect(
+			(await detectConnection({ url: address, fetch: send })).authentication,
+		).toBe("headers");
+		resource = address;
+		expect(
+			(
+				await detectConnection({
+					url: address,
+					fetch: send,
+					headers: { Authorization: "Bearer t" },
+				})
+			).authentication,
+		).toBe("headers");
+		metadataRequests.length = 0;
+		expect(
+			(
+				await detectConnection({
+					url: "https://mcp.optional-sign-in.example/mcp",
+					fetch: send,
+				})
+			).authentication,
+		).toBe("headers");
+		expect(metadataRequests).toEqual([]);
+	});
+
 	it("detects HTTP, OAuth, auth headers, explicit settings, timeouts and unreachable endpoints", async () => {
 		expect(
 			connectionInput.parse({ url: "https://mcp.example.com/mcp" }),

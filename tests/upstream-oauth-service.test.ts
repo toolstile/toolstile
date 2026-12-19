@@ -30,6 +30,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				| "registration" = "",
 			failedRequests = 0;
 		let duringFailedRefresh: (() => Promise<void>) | undefined;
+		const operatorScopes: Record<string, string> = {};
 		const registeredClients: Record<
 			string,
 			{ clientId: string; clientSecret?: string; issuer?: string }
@@ -115,7 +116,13 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				baseURL: "http://gateway.localhost",
 				registeredClient: async (origin) =>
 					registeredClients[origin]
-						? { required: true, client: registeredClients[origin] }
+						? {
+								required: true,
+								client: registeredClients[origin],
+								...(operatorScopes[origin]
+									? { scope: operatorScopes[origin] }
+									: {}),
+							}
 						: origin === "https://api.githubcopilot.com"
 							? { required: true }
 							: undefined,
@@ -234,8 +241,12 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				clientSecret: "synthetic-github-secret",
 				issuer: "https://github.com/login/oauth",
 			};
+			operatorScopes["https://api.githubcopilot.com"] = "repo read:org";
 			const { url } = await service.begin(owner, connectionId, undefined);
 			expect(url).not.toContain("synthetic-github-secret");
+			// The operator's scope is requested instead of the server's full list.
+			expect(new URL(url).searchParams.get("scope")).toBe("repo read:org");
+			delete operatorScopes["https://api.githubcopilot.com"];
 			await service.finish(
 				owner,
 				defined(new URL(url).searchParams.get("state")),

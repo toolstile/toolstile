@@ -48,6 +48,8 @@ export interface UpstreamOAuthServiceOptions<Context> {
 	registeredClient?(origin: string): Promise<
 		| {
 				required: boolean;
+				/** Scopes to request instead of every scope the server lists. */
+				scope?: string;
 				client?: {
 					clientId: string;
 					clientSecret?: string;
@@ -177,10 +179,10 @@ export function createUpstreamOAuthService<Context>(
 					"Confirm replacement of this account's authentication before reconnecting",
 				);
 			const data: UpstreamOAuthData = { version: 1, client: previous.client };
-			const operator =
-				!data.client && !input.clientId
-					? await options.registeredClient?.(new URL(connection.url).origin)
-					: undefined;
+			// Read for its scope too, which applies whichever client signs in.
+			const operator = await options.registeredClient?.(
+				new URL(connection.url).origin,
+			);
 			const registered = operator?.client;
 			if (!data.client && !input.clientId && registered)
 				data.client = {
@@ -247,6 +249,7 @@ export function createUpstreamOAuthService<Context>(
 					serverUrl: connection.url,
 					fetchFn: guardedFetch,
 					forceReauthorization: true,
+					...(operator?.scope ? { scope: operator.scope } : {}),
 				});
 				if (result !== "REDIRECT" || !authorizationUrl)
 					throw new Error("No authorization URL returned");

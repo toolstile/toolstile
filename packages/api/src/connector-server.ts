@@ -181,6 +181,18 @@ const upstreamOAuthClient = z.strictObject({
 		),
 	env: z.string().regex(/^[A-Z][A-Z0-9_]{0,40}$/),
 	issuer: httpsUrl.optional(),
+	/**
+	 * Space-separated scopes to request instead of every scope the server lists, for servers
+	 * whose list includes broader access than their tools need.
+	 */
+	scope: z
+		.string()
+		.regex(
+			/^[\x21\x23-\x5B\x5D-\x7E]+( [\x21\x23-\x5B\x5D-\x7E]+)*$/,
+			"Use space-separated OAuth scopes",
+		)
+		.max(2048)
+		.optional(),
 });
 const upstreamOAuthClientList = z
 	.array(upstreamOAuthClient)
@@ -215,7 +227,7 @@ export function upstreamOAuthClients(value: string | undefined) {
 	const result = upstreamOAuthClientList.safeParse(parsed);
 	if (!result.success)
 		throw new Error(
-			`UPSTREAM_OAUTH_CLIENTS must be a JSON list of {origin, env, issuer}: ${result.error.issues[0]?.message ?? "invalid"}`,
+			`UPSTREAM_OAUTH_CLIENTS must be a JSON list of {origin, env, issuer, scope}: ${result.error.issues[0]?.message ?? "invalid"}`,
 		);
 	return result.data;
 }
@@ -233,9 +245,11 @@ export function registeredClientFor(
 	if (!entry) return;
 	const clientId = environment[`${entry.env}_CLIENT_ID`];
 	const clientSecret = environment[`${entry.env}_CLIENT_SECRET`];
-	if (!clientId || !clientSecret) return { required: true };
+	const scope = entry.scope ? { scope: entry.scope } : {};
+	if (!clientId || !clientSecret) return { required: true, ...scope };
 	return {
 		required: true,
+		...scope,
 		client: {
 			clientId,
 			clientSecret,
