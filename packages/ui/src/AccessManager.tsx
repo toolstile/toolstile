@@ -5,6 +5,7 @@ import {
 	CaretRightIcon,
 	CheckIcon,
 	CheckSquareIcon,
+	DevicesIcon,
 	HandIcon,
 	ListChecksIcon,
 	MinusIcon,
@@ -63,6 +64,7 @@ import { SelectField } from "./SelectField";
 import { Checkbox } from "./Checkbox";
 import { ConnectionMark } from "./ConnectionMark";
 import { controls } from "./Control.styles";
+import { deviceIcon } from "./DevicesPage";
 import { useMediaQuery } from "./hooks";
 import { layout } from "./Layout.styles";
 import { MarkdownPreview } from "./MarkdownContent";
@@ -449,6 +451,8 @@ export function AccessManager({
 			: multi && view.server && !requestedServer
 				? undefined
 				: server.id;
+	// The device picker follows the open agent; All agents and Everyone span every device.
+	const deviceId = agents.find((a) => a.id === agentId)?.deviceId ?? "all";
 
 	// Load the selected server's catalog once; Refresh asks again. A member who may not check
 	// tools works from the saved names and whatever was already loaded in this browser.
@@ -533,9 +537,58 @@ export function AccessManager({
 					onValueChange={(server) => onViewChange({ server, agent: agentId })}
 				/>
 			</div>
+			{groups.length > 1 ? (
+				<div {...stylex.props(styles.picker)}>
+					<SelectField
+						aria-label="Device"
+						tone="filter"
+						size="large"
+						disabled={busy}
+						value={deviceId}
+						items={[
+							{
+								value: "all",
+								label: "All devices",
+								icon: (
+									<DevicesIcon
+										size={20}
+										aria-hidden="true"
+										{...stylex.props(styles.groupIcon)}
+									/>
+								),
+							},
+							...groups.map(({ device }) => {
+								const Glyph = deviceIcon(device.label);
+								return {
+									value: device.id,
+									label: device.label,
+									icon: (
+										<Glyph
+											size={20}
+											aria-hidden="true"
+											{...stylex.props(styles.groupIcon)}
+										/>
+									),
+								};
+							}),
+						]}
+						onValueChange={(device) => {
+							const group = groups.find((g) => g.device.id === device);
+							// A device opens its first agent; All devices opens every agent.
+							const agent = group
+								? group.agents[0].id
+								: agentId === "everyone"
+									? agentId
+									: "all";
+							if (agent !== agentId)
+								onViewChange({ server: connectionId, agent });
+						}}
+					/>
+				</div>
+			) : null}
 			<div {...stylex.props(styles.picker)}>
 				<SelectField
-					aria-label="Agent and device"
+					aria-label="Agent"
 					tone="filter"
 					size="large"
 					disabled={busy}
@@ -563,13 +616,21 @@ export function AccessManager({
 									},
 								]
 							: []),
-						...groups.flatMap(({ device, agents }) =>
-							agents.map((a) => ({
-								value: a.id,
-								label: a.label + " · " + device.label,
-								icon: <AgentMark label={a.label} size={20} />,
-							})),
-						),
+						...groups
+							.filter(
+								({ device }) => deviceId === "all" || device.id === deviceId,
+							)
+							.flatMap(({ device, agents }) =>
+								agents.map((a) => ({
+									value: a.id,
+									// Across devices the name alone can be ambiguous.
+									label:
+										deviceId === "all" && groups.length > 1
+											? a.label + " · " + device.label
+											: a.label,
+									icon: <AgentMark label={a.label} size={20} />,
+								})),
+							),
 					]}
 					onValueChange={(agent) =>
 						onViewChange({ server: connectionId, agent })
