@@ -648,6 +648,10 @@ export function Dashboard({
 	connectionUrls.current = new Map(
 		data.connections.map((connection) => [connection.id, connection.url]),
 	);
+	const connectionStatuses = useRef(new Map<string, string>());
+	connectionStatuses.current = new Map(
+		data.connections.map((connection) => [connection.id, connection.status]),
+	);
 	// Stored catalogs also fill the connection list's tool counts without asking the servers.
 	useEffect(() => {
 		setCatalogs((previous) => {
@@ -695,6 +699,8 @@ export function Dashboard({
 				...previous,
 				[id]: { status: "loading", data: previous[id]?.data },
 			}));
+			const previousStatus = connectionStatuses.current.get(id);
+			let statusChanged = false;
 			api
 				.verify({ id })
 				.then((catalog) => {
@@ -704,6 +710,7 @@ export function Dashboard({
 						...previous,
 						[id]: { status: "ready", data: catalog, checkedAt },
 					}));
+					if (previousStatus !== "reachable") statusChanged = true;
 					setChecks((previous) => ({ ...previous, [id]: "passed" }));
 				})
 				.catch((e: unknown) => {
@@ -722,6 +729,7 @@ export function Dashboard({
 						}));
 						return;
 					}
+					statusChanged = true;
 					setChecks((previous) => ({ ...previous, [id]: "failed" }));
 					setCatalogs((previous) => ({
 						...previous,
@@ -735,8 +743,13 @@ export function Dashboard({
 				})
 				.finally(() => {
 					catalogRequests.current.delete(id);
-					// Verification also refreshes the connection's status badge.
-					reload().catch(() => undefined);
+					// Coalesce status-badge refreshes: only reload once the batch finishes and
+					// only for manual refreshes or when a connection's status actually changed.
+					if (
+						catalogRequests.current.size === 0 &&
+						(!automatic || statusChanged)
+					)
+						reload().catch(() => undefined);
 				});
 		},
 		[api, reload, setCatalogs, setChecks, catalogScope],

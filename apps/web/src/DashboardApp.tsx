@@ -34,11 +34,13 @@ import {
 	settingsPageFor,
 	useDashboardClients,
 	useNavigationCounts,
+	useQuery,
+	useQueryClient,
 	useScopedState,
 	withNavigationCounts,
 } from "@toolstile/ui/shell";
 import { useToastFeedback } from "@toolstile/ui/toast";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 import { AccountRedirect } from "./AccountRedirect";
 import { useAccountSession } from "./account-session";
 import { CatalogDialog } from "./CatalogDialog";
@@ -163,35 +165,15 @@ export function DashboardApp({
 		enableBeforeUnload: accessDirty,
 		withResolver: true,
 	});
-	const [loadError, setLoadError] = useScopedState(
-		session.userId ?? "anonymous",
-		"",
-	);
 	const page = settingsPageFor(section, settingsPage, settingsPages);
 	const [setup, setSetup] = useScopedState<SetupState | null>(
 		session.userId ?? "anonymous",
 		null,
 	);
 	const setupProgress = useSetupProgress(setSetup);
-	const [loaded, setLoaded] = useState<{
-		identity: string;
-		data: Snapshot;
-	} | null>(null);
-	const data = loaded?.identity === session.userId ? loaded.data : null;
-	const shownData = useRef(data);
-	shownData.current = data;
 	const notify = useToastFeedback(session.userId ?? "anonymous");
-	accessConnections.current = data?.connections ?? [];
-	const [loading, setLoading] = useState(true);
 	const activeIdentity = useRef(session.userId);
 	activeIdentity.current = session.userId;
-	const loadRequest = useRef<AbortController | null>(null);
-	// Dialogs close on every navigation and when the signed-in user changes.
-	const [dialogs, setDialogs] = useScopedState<LocalDialogs>(
-		JSON.stringify([href, data?.user.email]),
-		{},
-	);
-	const closeDialogs = () => setDialogs({});
 	const {
 		api,
 		extra: instanceApi,
@@ -201,55 +183,85 @@ export function DashboardApp({
 		fallbackOrigin: "http://127.0.0.1:4310",
 		extra: createInstanceClient,
 	});
-	async function reload() {
-		const identity = session.userId;
-		if (!identity || activeIdentity.current !== identity) return;
-		loadRequest.current?.abort();
-		const request = new AbortController();
-		loadRequest.current = request;
-		const current = () =>
-			!request.signal.aborted && activeIdentity.current === identity;
-		setLoadError("");
-		const applySetup = setupProgress.reloadStarted();
-		try {
+	const queryClient = useQueryClient();
+	const loadStarters = useCallback(
+		(connection: { connectorId?: string | null; url: string }) =>
+			connectors.connectorStarters(connection),
+		[connectors],
+	);
+	const bootstrapKey = ["ossDashboardBootstrap", session.userId ?? ""] as const;
+	const bootstrapQuery = useQuery({
+		queryKey: bootstrapKey,
+		enabled: session.status === "authenticated" && Boolean(session.userId),
+		staleTime: 30_000,
+		queryFn: async ({ signal }) => {
+			const identity = session.userId;
+			if (!identity) throw new Error("Unauthenticated");
+			const applySetup = setupProgress.reloadStarted();
 			const [snapshot, progress] = await Promise.all([
 				api.snapshot(),
-				instanceApi.setupStatus(undefined, { signal: request.signal }),
+				instanceApi.setupStatus(undefined, { signal }),
 			]);
-			if (!current()) return;
-			setLoaded({ identity, data: snapshot });
 			applySetup(progress);
+			return { identity, data: snapshot };
+		},
+	});
+	const loaded =
+		bootstrapQuery.data && bootstrapQuery.data.identity === session.userId
+			? bootstrapQuery.data
+			: null;
+	const data = loaded?.data ?? null;
+	const loading = bootstrapQuery.isPending;
+	const loadError =
+		!data && bootstrapQuery.isError
+			? "Unable to load your account. Try again to continue."
+			: "";
+	accessConnections.current = data?.connections ?? [];
+	// Dialogs close on every navigation and when the signed-in user changes.
+	const [dialogs, setDialogs] = useScopedState<LocalDialogs>(
+		JSON.stringify([href, data?.user.email]),
+		{},
+	);
+	const closeDialogs = () => setDialogs({});
+	const reload = useCallback(async () => {
+		const identity = session.userId;
+		if (!identity || activeIdentity.current !== identity) return;
+		try {
+			await queryClient.fetchQuery({
+				queryKey: ["ossDashboardBootstrap", identity],
+				staleTime: 0,
+				queryFn: async ({ signal }) => {
+					const applySetup = setupProgress.reloadStarted();
+					const [snapshot, progress] = await Promise.all([
+						api.snapshot(),
+						instanceApi.setupStatus(undefined, { signal }),
+					]);
+					applySetup(progress);
+					return { identity, data: snapshot };
+				},
+			});
 		} catch (error) {
-			if (!current()) return;
-			// A failed background refresh keeps the last good snapshot on screen.
-			if (shownData.current)
+			if (data)
 				notify(
 					"Unable to refresh the dashboard. Showing the last loaded data; reload the page to try again.",
 					"error",
 				);
-			else {
-				setLoaded(null);
-				setSetup(null);
-				setLoadError("Unable to load your account. Try again to continue.");
-			}
 			throw error;
-		} finally {
-			if (current()) setLoading(false);
 		}
-	}
+	}, [
+		session.userId,
+		queryClient,
+		setupProgress,
+		api,
+		instanceApi,
+		data,
+		notify,
+	]);
 	function retryLoad() {
 		if (!session.userId || activeIdentity.current !== session.userId) return;
-		setLoading(true);
-		// reload reports its own failure.
-		reload().catch(() => undefined);
+		void queryClient.resetQueries({ queryKey: bootstrapKey });
 	}
-	// Reload on authenticated user changes, not each render of retryLoad.
-	useEffect(() => {
-		if (session.status === "authenticated") retryLoad();
-		return () => loadRequest.current?.abort();
-		// oxlint-disable-next-line react-hooks/exhaustive-deps -- Reload on authenticated user changes, not each render of retryLoad.
-	}, [session.status, session.userId]);
-	// Waiting approvals and tool changes, shown on their sidebar items; reloaded on navigation.
+	// Waiting approvals and tool changes, shown on their sidebar items.
 	const navigationCounts = useNavigationCounts(
 		session.status === "authenticated"
 			? {
@@ -268,7 +280,7 @@ export function DashboardApp({
 							),
 				}
 			: {},
-		`${session.userId ?? ""}:${pathname}`,
+		session.userId ?? "",
 	);
 	const navigation = withNavigationCounts(extraNavigation, navigationCounts);
 	// Keep the dashboard mounted for navigation after the initial authenticated snapshot.
@@ -388,7 +400,7 @@ export function DashboardApp({
 				extraNavigation={navigation}
 				navigationGroups={navigationGroups}
 				everyoneAccess={instanceApi}
-				loadStarters={(connection) => connectors.connectorStarters(connection)}
+				loadStarters={loadStarters}
 				dialog={{
 					modal: dialogs.modal,
 					selection: dialogs.selection,
@@ -468,7 +480,7 @@ export function DashboardApp({
 						);
 						return;
 					}
-					setLoaded(null);
+					queryClient.removeQueries({ queryKey: bootstrapKey });
 					session.retry();
 				}}
 			>

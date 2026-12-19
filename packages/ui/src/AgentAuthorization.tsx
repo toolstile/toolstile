@@ -1,12 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import {
-	type FormEvent,
-	type ReactNode,
-	useEffect,
-	useId,
-	useRef,
-	useState,
-} from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import {
 	type AuthMode,
 	hasSignedOAuthQuery,
@@ -103,70 +97,91 @@ export function AgentAuthorization({
 	// The host may pass a new callback each render; loading choices must not restart for it.
 	const authenticated = useRef(onAuthenticated);
 	authenticated.current = onAuthenticated;
-	// reload deliberately retries choice loading after sign-in even when the headers are unchanged.
-	useEffect(() => {
-		const oauthQuery = oauthQueryWithoutPresentation(window.location.search);
-		setQuery(oauthQuery);
-		const controller = new AbortController();
-		setChoices(null);
-		setError("");
-		const present = hasSignedOAuthQuery(window.location.search);
+	const oauthQuery =
+		typeof window === "undefined"
+			? ""
+			: oauthQueryWithoutPresentation(window.location.search);
+	const present =
+		typeof window === "undefined"
+			? null
+			: hasSignedOAuthQuery(window.location.search);
+	const choicesQuery = useQuery<
+		| { kind: "unauthenticated" }
+		| { kind: "ready"; choices: Choices; loadedKey: string }
+	>({
+		queryKey: ["agentOAuthChoices", oauthQuery, headerKey, reload],
+		enabled: Boolean(present) && load,
+		staleTime: 0,
+		queryFn: async ({ signal }) => {
+			const response = await fetch(
+				`/api/agent-oauth${oauthQuery ? `?oauth_query=${encodeURIComponent(oauthQuery)}` : ""}`,
+				{
+					headers: JSON.parse(headerKey),
+					signal,
+				},
+			);
+			if (response.status === 401) return { kind: "unauthenticated" };
+			if (!response.ok) {
+				const data = await readJson(response);
+				const msg =
+					nonEmpty(data.message) ??
+					"Unable to load this connection request. Try again.";
+				const err = new Error(msg) as Error & { expired?: boolean };
+				if (/expired/i.test(String(data.message ?? ""))) err.expired = true;
+				throw err;
+			}
+			const next = (await response.json().catch(() => null)) as Choices | null;
+			if (!next || !Array.isArray(next.devices) || !Array.isArray(next.agents))
+				throw new Error("Unable to load this connection request. Try again.");
+			next.devices = next.devices.filter((device) => !device.revoked);
+			return { kind: "ready", choices: next, loadedKey: headerKey };
+		},
+	});
+	// Synchronize form defaults when a new choices payload arrives.
+	const syncedQuery = useRef<unknown>(null);
+	if (present !== null && requestPresent !== present) {
 		setRequestPresent(present);
-		if (!present) return;
-		if (!load) return;
-		fetch(
-			`/api/agent-oauth${oauthQuery ? `?oauth_query=${encodeURIComponent(oauthQuery)}` : ""}`,
-			{
-				headers: JSON.parse(headerKey),
-				signal: controller.signal,
-			},
-		)
-			.then(async (response) => {
-				if (controller.signal.aborted) return;
-				if (response.status === 401) {
-					setSignedIn(false);
-					return;
-				}
-				if (!response.ok) {
-					const data = await readJson(response);
-					if (/expired/i.test(String(data.message ?? "")))
-						setRequestEnded(true);
-					throw new Error(
-						nonEmpty(data.message) ??
-							"Unable to load this connection request. Try again.",
-					);
-				}
-				setSignedIn(true);
-				const next = (await response
-					.json()
-					.catch(() => null)) as Choices | null;
-				if (
-					!next ||
-					!Array.isArray(next.devices) ||
-					!Array.isArray(next.agents)
-				)
-					throw new Error("Unable to load this connection request. Try again.");
-				if (controller.signal.aborted) return;
-				next.devices = next.devices.filter((device) => !device.revoked);
-				const remembered = next.devices.find(
-					(device) => device.id === next.suggested?.deviceId,
-				);
-				setAgentLabel(next.suggested?.agentLabel ?? "Agent connection");
-				setDeviceLabel(next.suggested?.deviceLabel ?? "My device");
-				setDeviceChoice(remembered?.id ?? newDevice);
-				setChoices(next);
-				setLoadedKey(headerKey);
-			})
-			.catch((e) => {
-				if (!controller.signal.aborted)
-					setError(
-						e instanceof Error
-							? e.message
-							: "Unable to load this connection request. Try again.",
-					);
-			});
-		return () => controller.abort();
-	}, [headerKey, reload, load]);
+		setQuery(oauthQuery);
+	}
+	if (
+		choicesQuery.data?.kind === "ready" &&
+		syncedQuery.current !== choicesQuery.data
+	) {
+		syncedQuery.current = choicesQuery.data;
+		const next = choicesQuery.data.choices;
+		const remembered = next.devices.find(
+			(device) => device.id === next.suggested?.deviceId,
+		);
+		setQuery(oauthQuery);
+		setSignedIn(true);
+		setAgentLabel(next.suggested?.agentLabel ?? "Agent connection");
+		setDeviceLabel(next.suggested?.deviceLabel ?? "My device");
+		setDeviceChoice(remembered?.id ?? newDevice);
+		setChoices(next);
+		setLoadedKey(choicesQuery.data.loadedKey);
+		setError("");
+	} else if (
+		choicesQuery.data?.kind === "unauthenticated" &&
+		syncedQuery.current !== choicesQuery.data
+	) {
+		syncedQuery.current = choicesQuery.data;
+		setQuery(oauthQuery);
+		setSignedIn(false);
+		setChoices(null);
+	} else if (
+		choicesQuery.isError &&
+		syncedQuery.current !== choicesQuery.error
+	) {
+		syncedQuery.current = choicesQuery.error;
+		setQuery(oauthQuery);
+		const err = choicesQuery.error as Error & { expired?: boolean };
+		if (err?.expired) setRequestEnded(true);
+		setError(
+			err instanceof Error
+				? err.message
+				: "Unable to load this connection request. Try again.",
+		);
+	}
 	const reusedDevice =
 		deviceChoice === newDevice
 			? undefined

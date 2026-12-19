@@ -203,14 +203,22 @@ export function ApprovalPanel({
 	// An empty list sits flat on the page under its filters, like other empty states.
 	const empty = !!current && !current.error && !requests.length;
 	const selected = view.approvalId;
+	const showingDefaultPending =
+		status === "pending" && !query.trim() && page === 1;
 	// The waiting tally on the Pending tab, whichever filter is open.
-	const pendingCount = useLoaded<number>({
+	// Reuse the main list's total when already showing unfiltered pending page 1.
+	const loadedPendingCount = useLoaded<number>({
 		scope: scopeKey,
 		key: `pending:${revision}`,
-		load: () =>
-			api.listApprovals({ status: "pending" }).then((list) => list.total),
+		load: showingDefaultPending
+			? undefined
+			: () =>
+					api.listApprovals({ status: "pending" }).then((list) => list.total),
 		failure: () => "",
 	}).current?.data;
+	const pendingCount = showingDefaultPending
+		? current?.data?.total
+		: loadedPendingCount;
 	const tabs: { id: ApprovalFilter; label: string; count?: number }[] =
 		filters.map((filter) =>
 			filter.id === "pending" ? { ...filter, count: pendingCount } : filter,

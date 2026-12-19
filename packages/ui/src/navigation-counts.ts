@@ -1,38 +1,42 @@
-import { useEffect, useState } from "react";
+import { useQueries } from "@tanstack/react-query";
+import { useRef } from "react";
 
 /** Loaders for the sidebar's actionable counts, keyed by navigation section id. */
 export type NavigationCountLoaders = Record<string, () => Promise<number>>;
 
+/** Cache key for one sidebar count in `scopeKey` (typically the workspace or user id). */
+export const navigationCountQueryKey = (scopeKey: string, id: string) =>
+	["navigationCount", scopeKey, id] as const;
+
 /**
  * Counts of waiting work for sidebar sections (pending approvals, tool changes to review),
- * reloaded whenever `refreshKey` changes, such as on navigation. A refused or failed load
- * shows no count rather than an error: the sidebar never blocks on these.
+ * fetched and cached via TanStack Query per `scopeKey`. A refused or failed load shows no
+ * count rather than an error: the sidebar never blocks on these.
  */
 export function useNavigationCounts(
 	loaders: NavigationCountLoaders,
-	refreshKey: string,
+	scopeKey: string,
 ) {
-	const [counts, setCounts] = useState<Record<string, number>>({});
-	// loaders are recreated each render; the key decides when to reload.
-	useEffect(() => {
-		let live = true;
-		for (const [id, load] of Object.entries(loaders))
-			load()
-				.then((count) => {
-					if (live) setCounts((previous) => ({ ...previous, [id]: count }));
-				})
-				.catch(() => {
-					if (live)
-						setCounts((previous) => {
-							const { [id]: _, ...rest } = previous;
-							return rest;
-						});
-				});
-		return () => {
-			live = false;
-		};
-	// oxlint-disable-next-line react-hooks/exhaustive-deps -- loaders are recreated each render; the key decides when to reload.
-	}, [refreshKey]);
+	const entries = Object.entries(loaders);
+	const loadersRef = useRef(loaders);
+	loadersRef.current = loaders;
+	const results = useQueries({
+		queries: entries.map(([id]) => ({
+			queryKey: navigationCountQueryKey(scopeKey, id),
+			enabled: Boolean(scopeKey),
+			queryFn: async () => {
+				const load = loadersRef.current[id];
+				if (!load) return 0;
+				return await load();
+			},
+		})),
+	});
+	const counts: Record<string, number> = {};
+	for (let index = 0; index < entries.length; index++) {
+		const [id] = entries[index];
+		const value = results[index]?.data;
+		if (typeof value === "number") counts[id] = value;
+	}
 	return counts;
 }
 

@@ -1,5 +1,17 @@
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react";
+import { useQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
+
+const clientIds = new WeakMap<object, number>();
+let nextClientId = 1;
+function clientIdentity(client: object) {
+	let id = clientIds.get(client);
+	if (!id) {
+		id = nextClientId++;
+		clientIds.set(client, id);
+	}
+	return id;
+}
 import type { ManagementClient } from "@toolstile/api/client";
 import type { ActivityOutcomeFilter, Snapshot } from "@toolstile/api/contract";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -183,38 +195,21 @@ export function ActivityPanel({
 	// Only recent requests are loaded; a linked older one is read on its own, once per client
 	// and id. The host replaces the client when the workspace changes, so an answer read for an
 	// earlier workspace is neither shown nor reused. Retry starts the read again.
-	const [linked, setLinked] = useState<{
-		api: ManagementClient;
-		id: string;
-		entry: Snapshot["activity"][number] | null;
-		failed: boolean;
-	}>();
 	const [attempt, setAttempt] = useState(0);
-	const lookup = useRef<
-		{ api: ManagementClient; id: string; attempt: number } | undefined
-	>(undefined);
-	useEffect(() => {
-		const id = request;
-		if (!id || loaded) return;
-		const last = lookup.current;
-		if (last && last.api === api && last.id === id && last.attempt === attempt)
-			return;
-		const mine = { api, id, attempt };
-		lookup.current = mine;
-		const settle = (
-			entry: Snapshot["activity"][number] | null,
-			failed: boolean,
-		) => {
-			if (lookup.current === mine) setLinked({ api, id, entry, failed });
-		};
-		api.activityRequest({ id }).then(
-			(entry) => settle(entry, false),
-			() => settle(null, true),
-		);
-	}, [api, request, loaded, attempt]);
+	const apiId = clientIdentity(api);
+	const apiRef = useRef(api);
+	apiRef.current = api;
+	const linkedQuery = useQuery<Snapshot["activity"][number] | null>({
+		queryKey: ["activityRequest", apiId, request ?? "", attempt],
+		enabled: Boolean(request) && !loaded,
+		queryFn: () => apiRef.current.activityRequest({ id: request as string }),
+	});
 	const fetched =
-		!loaded && linked && linked.id === request && linked.api === api
-			? linked
+		!loaded && request && !linkedQuery.isPending
+			? {
+					entry: linkedQuery.isError ? null : (linkedQuery.data ?? null),
+					failed: linkedQuery.isError,
+				}
 			: undefined;
 	const activity = fetched?.entry
 		? withEntry(data.activity, fetched.entry)

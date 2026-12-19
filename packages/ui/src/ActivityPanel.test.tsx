@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { makeSnapshot } from "./test-helpers";
 import { ActivityPanel, type ActivityView } from "./ActivityPanel";
+import { QueryProvider } from "./Query";
 
 type Entry = Snapshot["activity"][number];
 const entry = (id: string, patch: Partial<Entry> = {}): Entry => ({
@@ -29,18 +30,20 @@ const dashboard = (id: string) =>
 	});
 const render = (activity: Entry[], view: ActivityView = {}) =>
 	renderToStaticMarkup(
-		<ActivityPanel
-			data={makeSnapshot({
-				connections: [],
-				devices: [],
-				agents: [],
-				activity,
-			})}
-			api={{} as ManagementClient}
-			view={view}
-			onViewChange={() => undefined}
-			onNavigate={() => undefined}
-		/>,
+		<QueryProvider>
+			<ActivityPanel
+				data={makeSnapshot({
+					connections: [],
+					devices: [],
+					agents: [],
+					activity,
+				})}
+				api={{} as ManagementClient}
+				view={view}
+				onViewChange={() => undefined}
+				onNavigate={() => undefined}
+			/>
+		</QueryProvider>,
 	);
 const segments = (html: string, label: string) =>
 	[

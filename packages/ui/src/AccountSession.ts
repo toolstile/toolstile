@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef } from "react";
 
 export type AccountSessionStatus =
 	| "loading"
@@ -12,6 +13,17 @@ type ResolvedSession = {
 	status: "authenticated" | "anonymous" | "restricted";
 	userId: string | null;
 };
+
+const checkerIds = new WeakMap<AccountAccessCheck, number>();
+let nextCheckerId = 1;
+function checkerIdentity(fn: AccountAccessCheck) {
+	let id = checkerIds.get(fn);
+	if (!id) {
+		id = nextCheckerId++;
+		checkerIds.set(fn, id);
+	}
+	return id;
+}
 
 /** Session presence alone does not establish permission to open the application. */
 async function resolveAccountSession(
@@ -58,61 +70,31 @@ export async function readAccountSession(
 
 /** Each application supplies its own protected access check, stable across renders. */
 export function useAccountSession(checkAccess: AccountAccessCheck) {
-	const current = useRef({ checkAccess });
-	if (current.current.checkAccess !== checkAccess)
-		current.current = { checkAccess };
-	const generation = current.current;
-	const controller = useRef<AbortController | null>(null);
-	const [attempt, setAttempt] = useState({ id: 0, foreground: true });
-	const [state, setState] = useState({
-		generation,
-		attempt: 0,
-		status: "loading" as AccountSessionStatus,
-		userId: null as string | null,
+	const queryClient = useQueryClient();
+	const checkRef = useRef(checkAccess);
+	checkRef.current = checkAccess;
+	const checkerId = checkerIdentity(checkAccess);
+	const query = useQuery<ResolvedSession>({
+		queryKey: ["accountSession", checkerId],
+		staleTime: 0,
+		refetchOnWindowFocus: true,
+		queryFn: ({ signal }) => resolveAccountSession(checkRef.current, signal),
 	});
-	const refresh = useCallback((foreground: boolean) => {
-		controller.current?.abort();
-		setAttempt((previous) => ({ id: previous.id + 1, foreground }));
-	}, []);
-	const retry = useCallback(() => refresh(true), [refresh]);
-	useEffect(() => {
-		// Rechecking an established session must not remount an unchanged account's form.
-		const visible = () => {
-			if (document.visibilityState === "visible") refresh(false);
-		};
-		const focused = () => refresh(false);
-		window.addEventListener("focus", focused);
-		document.addEventListener("visibilitychange", visible);
-		return () => {
-			window.removeEventListener("focus", focused);
-			document.removeEventListener("visibilitychange", visible);
-		};
-	}, [refresh]);
-	useEffect(() => {
-		const request = new AbortController();
-		controller.current = request;
-		const settle = (result: {
-			status: AccountSessionStatus;
-			userId: string | null;
-		}) => {
-			if (!request.signal.aborted && current.current === generation)
-				setState({ generation, attempt: attempt.id, ...result });
-		};
-		void resolveAccountSession(checkAccess, request.signal)
-			.then(settle)
-			.catch(() => settle({ status: "error", userId: null }));
-		return () => request.abort();
-	}, [checkAccess, attempt, generation]);
-	const status =
-		state.generation !== generation ||
-		(attempt.foreground && state.attempt !== attempt.id)
-			? "loading"
-			: state.status;
+	const retry = useCallback(() => {
+		void queryClient.resetQueries({
+			queryKey: ["accountSession", checkerId],
+		});
+	}, [queryClient, checkerId]);
+	const status: AccountSessionStatus = query.isPending
+		? "loading"
+		: query.isError
+			? "error"
+			: query.data.status;
 	return {
 		status,
 		userId:
 			status === "authenticated" || status === "restricted"
-				? state.userId
+				? (query.data?.userId ?? null)
 				: null,
 		retry,
 	};
