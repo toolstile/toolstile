@@ -68,7 +68,7 @@ import { controls } from "./Control.styles";
 import { deviceIcon } from "./DevicesPage";
 import { useMediaQuery } from "./hooks";
 import { layout } from "./Layout.styles";
-import { MarkdownPreview } from "./MarkdownContent";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { popupClassName, popupStyles } from "./Popup.styles";
 import { Notice, RelativeTime, Tabs } from "./Primitives";
 import { reviewPane } from "./ReviewPane.styles";

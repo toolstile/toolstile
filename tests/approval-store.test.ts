@@ -293,6 +293,27 @@ describe.skipIf(!process.env.TEST_BASE_URL)("PostgreSQL approval store", () => {
 		);
 		expect((await approvals.cleanup(30)).deleted).toBeGreaterThanOrEqual(1);
 		expect(await row(old.id)).toBeUndefined();
+		// Cleanup works in bounded batches; a later run continues where one stopped.
+		const settled: string[] = [];
+		for (let index = 0; index < 5; index++) {
+			const request = await rt().begin(req(`Batch ${index}`), `op-b${index}`);
+			await approvals.services.decideApproval(reviewerActor, {
+				id: request.id,
+				decision: "deny",
+			});
+			settled.push(request.id);
+		}
+		await database.pool.query(
+			"update approval_fixture set \"settledAt\"=now() - interval '31 days' where id in (select value from jsonb_array_elements_text($1))",
+			[JSON.stringify(settled)],
+		);
+		expect(
+			(await approvals.cleanup(30, { batch: 2, batches: 1 })).deleted,
+		).toBe(2);
+		expect(
+			(await approvals.cleanup(30, { batch: 2, batches: 10 })).deleted,
+		).toBe(3);
+		for (const id of settled) expect(await row(id)).toBeUndefined();
 
 		const handler = new RPCHandler(createApprovalRouter());
 		const rpc = (context: Record<string, unknown>) =>

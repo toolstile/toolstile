@@ -1,23 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import { Markdown, type MarkdownComponents } from "@tanstack/markdown/react";
-import { useMemo } from "react";
-import { markdownText, markdownUrl } from "./markdown";
+import { markdownUrl } from "./markdown";
 import { colors, geometry } from "./tokens.stylex";
-
-export function MarkdownPreview({
-	source,
-	className,
-}: {
-	source: string;
-	className?: string;
-}) {
-	const text = useMemo(() => markdownText(source), [source]);
-	return (
-		<span className={className} title={text}>
-			{text}
-		</span>
-	);
-}
 
 /** Upstream descriptions are untrusted: no raw HTML, remote images or HTML-string rendering. */
 export function MarkdownContent({ children }: { children: string }) {

@@ -29,6 +29,10 @@ export function createOperatorService(
 		>;
 		baseURL: string;
 		revokeUserConnections: (id: string) => Promise<void>;
+		/** Whether private networks are allowed before an operator saves settings. */
+		privateNetworkDefault: boolean;
+		/** Called after saved settings commit. */
+		settingsSaved?: () => void;
 	},
 ) {
 	async function authorize(tx: Transaction, actor: Actor, fresh: boolean) {
@@ -127,6 +131,7 @@ export function createOperatorService(
 				);
 				return operatorSettingsInput.parse({
 					...defaultOperatorSettings,
+					allowPrivateNetwork: options.privateNetworkDefault,
 					...Object.fromEntries(
 						Object.keys(defaultOperatorSettings)
 							.filter((k) => row?.[k] !== undefined)
@@ -134,8 +139,8 @@ export function createOperatorService(
 					),
 				});
 			}),
-		saveSettings: (actor: Actor, raw: OperatorSettings) =>
-			run(actor, true, async (tx) => {
+		saveSettings: async (actor: Actor, raw: OperatorSettings) => {
+			const saved = await run(actor, true, async (tx) => {
 				const input = operatorSettingsInput.parse(raw);
 				await tx.query(
 					`insert into instance_settings(id,"registrationPolicy","recoveryWindowDays","allowPrivateNetwork","activityRetentionDays","payloadRetentionHours","telemetryEnabled")
@@ -153,7 +158,10 @@ export function createOperatorService(
 					await tx.query("delete from telemetry_outbox");
 				await audit(tx, actor, "instance-settings-updated");
 				return { ok: true };
-			}),
+			});
+			options.settingsSaved?.();
+			return saved;
+		},
 		users: (actor: Actor) =>
 			run(
 				actor,

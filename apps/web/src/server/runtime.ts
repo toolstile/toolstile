@@ -145,7 +145,7 @@ import {
 	grants,
 	invitations,
 	localCommands,
-	type profiles,
+	profiles,
 } from "./schema";
 import { createSetupRouter } from "./setup";
 import {
@@ -207,7 +207,9 @@ export function createInstanceRuntime(
 		baseURL: env.BETTER_AUTH_URL,
 		toolReviews: toolReview.forConnections,
 	});
-	const destinationPolicy = createInstanceDestinationPolicy(pool);
+	const destinationPolicy = createInstanceDestinationPolicy(pool, {
+		embedded: env.embedded,
+	});
 	const accountEmail = createAccountEmail(pool, box, smtpDelivery(process.env));
 	const accounts = createAccountService(
 		pool,
@@ -776,28 +778,34 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		stopDebug: debug.stop,
 		debugPayload: debug.payload,
 		async accountStatus(actor) {
-			await active(actor.userId);
-			const {
-				rows: [person],
-			} = await pool.query('select email from "user" where id=$1', [
-				actor.userId,
+			// Independent reads; nothing is returned unless the account is active.
+			const [
+				,
+				{
+					rows: [person],
+				},
+				{ rows: providers },
+				{
+					rows: [codes],
+				},
+				{
+					rows: [settings],
+				},
+			] = await Promise.all([
+				active(actor.userId),
+				pool.query('select email from "user" where id=$1', [actor.userId]),
+				pool.query('select "providerId" from account where "userId"=$1', [
+					actor.userId,
+				]),
+				pool.query(
+					`select count(*) as count from recovery_codes where "userId"=$1 and purpose='recovery'`,
+					[actor.userId],
+				),
+				pool.query(
+					'select "recoveryWindowDays" from instance_settings where id=$1',
+					["instance"],
+				),
 			]);
-			const { rows: providers } = await pool.query(
-				'select "providerId" from account where "userId"=$1',
-				[actor.userId],
-			);
-			const {
-				rows: [codes],
-			} = await pool.query(
-				`select count(*) as count from recovery_codes where "userId"=$1 and purpose='recovery'`,
-				[actor.userId],
-			);
-			const {
-				rows: [settings],
-			} = await pool.query(
-				'select "recoveryWindowDays" from instance_settings where id=$1',
-				["instance"],
-			);
 			return {
 				identifier: person.email,
 				providers: providers.map((row) => row.providerId),
@@ -910,65 +918,86 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 			);
 		},
 		async snapshot(actor) {
-			const profile = await active(actor.userId);
-			const [person] = await db
-				.select()
-				.from(user)
-				.where(eq(user.id, actor.userId));
-			const ownDevices = await db
-				.select()
-				.from(devices)
-				.where(
-					and(eq(devices.ownerId, actor.userId), isNull(devices.revokedAt)),
-				)
-				.orderBy(devices.createdAt, devices.id);
-			const ownAgents = await db
-				.select({
-					id: agents.id,
-					label: agents.label,
-					deviceId: agents.deviceId,
-					expiresAt: authorizations.expiresAt,
-				})
-				.from(agents)
-				.innerJoin(authorizations, eq(agents.id, authorizations.agentId))
-				.where(
-					and(
-						eq(agents.ownerId, actor.userId),
-						isNull(authorizations.revokedAt),
-					),
-				)
-				.orderBy(agents.createdAt, agents.id);
-			const ownConnections = await db
-				.select({
-					id: connections.id,
-					label: connections.label,
-					url: connections.url,
-					transport: connections.transport,
-					status: connections.status,
-					authentication: connections.authentication,
-					connectorId: connections.connectorId,
-					local: localCommands,
-				})
-				.from(connections)
-				.leftJoin(localCommands, eq(localCommands.connectionId, connections.id))
-				.where(eq(connections.ownerId, actor.userId))
-				// Status updates and renames rewrite rows, which reorders an unsorted scan.
-				.orderBy(connections.createdAt, connections.id);
-			const ownGrants = await db
-				.select({
-					agentId: grants.agentId,
-					connectionId: grants.connectionId,
-					rules: grants.rules,
-				})
-				.from(grants)
-				.innerJoin(agents, eq(grants.agentId, agents.id))
-				.where(eq(agents.ownerId, actor.userId));
-			const events = await db
-				.select()
-				.from(activity)
-				.where(await visibleActivity(actor))
-				.orderBy(desc(activity.createdAt))
-				.limit(100);
+			// Independent reads; nothing is returned unless the account is active.
+			const [
+				profile,
+				[person],
+				ownDevices,
+				ownAgents,
+				ownConnections,
+				ownGrants,
+				events,
+				ownAllAgentGrants,
+			] = await Promise.all([
+				active(actor.userId),
+				db.select().from(user).where(eq(user.id, actor.userId)),
+				db
+					.select()
+					.from(devices)
+					.where(
+						and(eq(devices.ownerId, actor.userId), isNull(devices.revokedAt)),
+					)
+					.orderBy(devices.createdAt, devices.id),
+				db
+					.select({
+						id: agents.id,
+						label: agents.label,
+						deviceId: agents.deviceId,
+						expiresAt: authorizations.expiresAt,
+					})
+					.from(agents)
+					.innerJoin(authorizations, eq(agents.id, authorizations.agentId))
+					.where(
+						and(
+							eq(agents.ownerId, actor.userId),
+							isNull(authorizations.revokedAt),
+						),
+					)
+					.orderBy(agents.createdAt, agents.id),
+				db
+					.select({
+						id: connections.id,
+						label: connections.label,
+						url: connections.url,
+						transport: connections.transport,
+						status: connections.status,
+						authentication: connections.authentication,
+						connectorId: connections.connectorId,
+						local: localCommands,
+					})
+					.from(connections)
+					.leftJoin(
+						localCommands,
+						eq(localCommands.connectionId, connections.id),
+					)
+					.where(eq(connections.ownerId, actor.userId))
+					// Status updates and renames rewrite rows, which reorders an unsorted scan.
+					.orderBy(connections.createdAt, connections.id),
+				db
+					.select({
+						agentId: grants.agentId,
+						connectionId: grants.connectionId,
+						rules: grants.rules,
+					})
+					.from(grants)
+					.innerJoin(agents, eq(grants.agentId, agents.id))
+					.where(eq(agents.ownerId, actor.userId)),
+				visibleActivity(actor).then((visible) =>
+					db
+						.select()
+						.from(activity)
+						.where(visible)
+						.orderBy(desc(activity.createdAt))
+						.limit(100),
+				),
+				db
+					.select({
+						connectionId: allAgentGrants.connectionId,
+						rules: allAgentGrants.rules,
+					})
+					.from(allAgentGrants)
+					.where(eq(allAgentGrants.ownerId, actor.userId)),
+			]);
 			return {
 				user: {
 					name: person.name,
@@ -1007,13 +1036,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 					canManageAuthentication: c.transport !== "stdio",
 				})),
 				grants: ownGrants,
-				allAgentGrants: await db
-					.select({
-						connectionId: allAgentGrants.connectionId,
-						rules: allAgentGrants.rules,
-					})
-					.from(allAgentGrants)
-					.where(eq(allAgentGrants.ownerId, actor.userId)),
+				allAgentGrants: ownAllAgentGrants,
 				activity: events.map(activityItem),
 				localCommands: env.localCommands && !!profile?.operator,
 			};
@@ -1269,6 +1292,31 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 			rules: [],
 		};
 	}
+	/** The agent's authorization, its device and its owner's profile, checked in one query. */
+	async function liveAgentOf(userId: string, agentId: string) {
+		const [row] = await db
+			.select({
+				revokedAt: authorizations.revokedAt,
+				expiresAt: authorizations.expiresAt,
+				deviceRevokedAt: devices.revokedAt,
+				suspended: profiles.suspended,
+				deletedAt: profiles.deletedAt,
+			})
+			.from(authorizations)
+			.innerJoin(agents, eq(authorizations.agentId, agents.id))
+			.innerJoin(devices, eq(agents.deviceId, devices.id))
+			.leftJoin(profiles, eq(profiles.userId, agents.ownerId))
+			.where(and(eq(agents.id, agentId), eq(agents.ownerId, userId)));
+		if (
+			!row ||
+			row.suspended ||
+			row.deletedAt ||
+			row.revokedAt ||
+			row.deviceRevokedAt ||
+			(row.expiresAt && row.expiresAt <= new Date())
+		)
+			throw denied();
+	}
 	/** `origin` is `agent` only for requests an agent sent to the MCP endpoint. */
 	function userRuntime(
 		actor: Actor,
@@ -1314,6 +1362,27 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 								),
 					),
 				);
+		const liveAgent = (id: string) => liveAgentOf(actor.userId, id);
+		type GrantedRow = Awaited<ReturnType<typeof grantedConnections>>[number];
+		const describe = (
+			row: GrantedRow,
+			namespace: string | undefined,
+			review: Upstream["toolReview"],
+		): Upstream => ({
+			...row.connection,
+			command: localCommand(row.local),
+			namespace,
+			toolReview: review,
+			identityKey: row.oauthGrantId ?? row.connection.encryptedHeaders,
+			headers: box.decrypt(row.connection.encryptedHeaders),
+			authProvider:
+				row.connection.authentication === "oauth"
+					? upstreamOAuth.runtimeProvider(row.connection.id, row.connection.url)
+					: undefined,
+			rules: [row.rules, row.allRules].filter(
+				(rule): rule is NonNullable<typeof rule> => !!rule,
+			),
+		});
 		return {
 			approvals: agentId
 				? approvals.forAgent(actor, agentId, agent)
@@ -1325,14 +1394,8 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				: undefined,
 			sessionKey: agentId ? `${actor.userId}:${agentId}` : undefined,
 			async authenticate() {
-				await active(actor.userId);
-				if (!agentId) return;
-				const [row] = await db
-					.select()
-					.from(authorizations)
-					.where(eq(authorizations.agentId, agentId));
-				if (!row) throw denied();
-				await oauthAuthorization(actor.userId, row.id);
+				if (agentId) await liveAgent(agentId);
+				else await active(actor.userId);
 			},
 			async check(connectionId, kind, target) {
 				await userRuntime(
@@ -1380,47 +1443,36 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 								a.id.localeCompare(b.id),
 						),
 				);
-				return rows.map((row) => ({
-					...row.connection,
-					command: localCommand(row.local),
-					namespace: namespaces.get(row.connection.id),
-					toolReview: reviews.get(row.connection.id),
-					identityKey: row.oauthGrantId ?? row.connection.encryptedHeaders,
-					headers: box.decrypt(row.connection.encryptedHeaders),
-					authProvider:
-						row.connection.authentication === "oauth"
-							? upstreamOAuth.runtimeProvider(
-									row.connection.id,
-									row.connection.url,
-								)
-							: undefined,
-					rules: [row.rules, row.allRules].filter(
-						(rule): rule is NonNullable<typeof rule> => !!rule,
+				return rows.map((row) =>
+					describe(
+						row,
+						namespaces.get(row.connection.id),
+						reviews.get(row.connection.id),
 					),
-				}));
+				);
+			},
+			async connection(id) {
+				if (!agentId)
+					return id === inspectionConnectionId
+						? inspectionUpstream(actor, id)
+						: undefined;
+				// Only this connection is read and decrypted; the same filters as connections().
+				const [row] = await grantedConnections(agentId, id);
+				if (!row || (!row.rules && !row.allRules)) return undefined;
+				if (
+					row.connection.transport === "stdio" &&
+					!(env.localCommands && !!(await active(actor.userId))?.operator)
+				)
+					return undefined;
+				const reviews = await toolReview.forConnections(pool, actor.userId, [
+					id,
+				]);
+				return describe(row, undefined, reviews.get(id));
 			},
 			async admit(operation) {
-				await active(actor.userId);
-				if (agentId) {
-					const [row] = await db
-						.select({
-							revokedAt: authorizations.revokedAt,
-							expiresAt: authorizations.expiresAt,
-							deviceRevokedAt: devices.revokedAt,
-						})
-						.from(authorizations)
-						.innerJoin(agents, eq(authorizations.agentId, agents.id))
-						.innerJoin(devices, eq(agents.deviceId, devices.id))
-						.where(
-							and(eq(agents.id, agentId), eq(agents.ownerId, actor.userId)),
-						);
-					if (
-						!row ||
-						row.revokedAt ||
-						row.deviceRevokedAt ||
-						(row.expiresAt && row.expiresAt <= new Date())
-					)
-						throw denied();
+				if (!agentId) await active(actor.userId);
+				else {
+					await liveAgent(agentId);
 					const [granted] = await grantedConnections(
 						agentId,
 						operation.connectionId,
@@ -1493,6 +1545,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				});
 			},
 			fetch: destinationPolicy.fetch,
+			fetchEnforcesDestination: true,
 			refusalHint: (reason) =>
 				new URL(
 					reason === "unreviewed" ? "/app/connections" : "/app/access",
@@ -1842,6 +1895,8 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		accounts,
 		baseURL: env.BETTER_AUTH_URL,
 		revokeUserConnections,
+		privateNetworkDefault: env.embedded,
+		settingsSaved: destinationPolicy.invalidate,
 	});
 	const telemetry = createTelemetryService(pool, {
 		destination: process.env.TOOLSTILE_TELEMETRY_URL,

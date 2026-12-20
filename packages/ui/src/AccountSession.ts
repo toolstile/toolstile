@@ -76,7 +76,9 @@ export function useAccountSession(checkAccess: AccountAccessCheck) {
 	const checkerId = checkerIdentity(checkAccess);
 	const query = useQuery<ResolvedSession>({
 		queryKey: ["accountSession", checkerId],
-		staleTime: 0,
+		// A returning tab rechecks once this is stale; every request is still authorized by
+		// the server, so a short reuse only saves round trips on navigation and focus.
+		staleTime: 30_000,
 		refetchOnWindowFocus: true,
 		queryFn: ({ signal }) => resolveAccountSession(checkRef.current, signal),
 	});

@@ -119,7 +119,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				const target = await person();
 				await Promise.all([
 					backend.operatorService.suspend(actor, target.userId, true),
-					backend.operatorService.saveSettings(actor, defaultOperatorSettings),
+					// The suite's other files reach loopback fixtures through this server.
+					backend.operatorService.saveSettings(actor, {
+						...defaultOperatorSettings,
+						allowPrivateNetwork: true,
+					}),
 					backend.operatorService.invite(actor, {}),
 				]);
 				await backend.operatorService.deleteUser(actor, target.userId);

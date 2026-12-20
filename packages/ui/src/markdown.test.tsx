@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import "./test-helpers";
 import { ConnectionMark } from "./ConnectionMark";
 import { ConnectorLogo } from "./ConnectorLogo";
-import { MarkdownContent, MarkdownPreview } from "./MarkdownContent";
+import { MarkdownContent } from "./MarkdownContent";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { markdownText, markdownUrl } from "./markdown";
 
 describe("shared Markdown & connection artwork", () => {

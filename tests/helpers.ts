@@ -91,7 +91,12 @@ export function apiClient(base: string, cookie: string) {
 	return createClient(`${base}/api/rpc`, () => ({ cookie, origin: base }));
 }
 
-export async function createAccountTestDatabase() {
+/** A migrated database for one test file. Like the suite's HTTP fixture, it allows private
+ * networks, where the upstream fixtures listen; `privateNetworks: false` keeps the
+ * instance's own default (no settings saved). */
+export async function createAccountTestDatabase({
+	privateNetworks = true,
+}: { privateNetworks?: boolean } = {}) {
 	const directory = await mkdtemp(join(tmpdir(), "toolstile-account-"));
 	let file = join(directory, "pglite");
 	let admin: pg.Pool | undefined;
@@ -108,6 +113,10 @@ export async function createAccountTestDatabase() {
 		await migrateDatabase(storage.db, {
 			migrationsFolder: "apps/web/postgres-migrations",
 		});
+		if (privateNetworks)
+			await storage.pool.query(
+				`insert into instance_settings(id,"allowPrivateNetwork") values('instance',true)`,
+			);
 	} catch (error) {
 		await storage.pool.end();
 		await rm(directory, { recursive: true, force: true });

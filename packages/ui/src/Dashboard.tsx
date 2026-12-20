@@ -21,6 +21,7 @@ import {
 	Suspense,
 	useCallback,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -291,26 +292,24 @@ export function Dashboard({
 			)
 			?.focus();
 	}, [renaming]);
-	function finishRename(id: string) {
-		restoreFocus.current = id;
-		setRenaming(null);
-	}
-	async function rename(kind: "device" | "agent", id: string, label: string) {
-		const saved = await run(
-			() =>
-				kind === "device"
-					? api.renameDevice({ id, label })
-					: api.renameAgent({ id, label }),
-			kind === "device" ? "Device renamed" : "Agent renamed",
-		);
-		if (saved) finishRename(id);
-	}
-	function createToken(deviceId = "") {
-		setConnectOpen(false);
-		setTokenDeviceId(deviceId);
-		setTokenErrors({});
-		onDialogChange("agent");
-	}
+	// Shared through the page context: stable identities keep pages from re-rendering while a
+	// dialog's own state changes.
+	const finishRename = useCallback(
+		(id: string) => {
+			restoreFocus.current = id;
+			setRenaming(null);
+		},
+		[setRenaming],
+	);
+	const createToken = useCallback(
+		(deviceId = "") => {
+			setConnectOpen(false);
+			setTokenDeviceId(deviceId);
+			setTokenErrors({});
+			onDialogChange("agent");
+		},
+		[setConnectOpen, setTokenDeviceId, setTokenErrors, onDialogChange],
+	);
 	useEffect(() => {
 		if (modal) setToken("");
 	}, [modal, setToken]);
@@ -347,33 +346,49 @@ export function Dashboard({
 		observer.observe(navigation);
 		return () => observer.disconnect();
 	}, [section, extraNavigation.length]);
-	async function run(work: () => Promise<unknown>, success = "Saved") {
-		if (pending || activeScope.current !== generation) return false;
-		setBusy(true);
-		setError("");
-		try {
-			await work();
-			if (activeScope.current !== generation) return false;
-			// The change is saved; a failed refresh only leaves the page out of date, so it must
-			// not read as a failed change that invites repeating it.
-			const refreshed = await reload().then(
-				() => true,
-				() => false,
+	const run = useCallback(
+		async (work: () => Promise<unknown>, success = "Saved") => {
+			if (pending || activeScope.current !== generation) return false;
+			setBusy(true);
+			setError("");
+			try {
+				await work();
+				if (activeScope.current !== generation) return false;
+				// The change is saved; a failed refresh only leaves the page out of date, so it must
+				// not read as a failed change that invites repeating it.
+				const refreshed = await reload().then(
+					() => true,
+					() => false,
+				);
+				if (activeScope.current !== generation) return false;
+				setNotice(
+					refreshed
+						? success
+						: `${success}. The page couldn't refresh; reload it to see the latest.`,
+				);
+				return true;
+			} catch (e) {
+				setError(e instanceof Error ? e.message : "Request failed");
+				return false;
+			} finally {
+				setBusy(false);
+			}
+		},
+		[pending, generation, setBusy, setError, reload, setNotice],
+	);
+	const rename = useCallback(
+		async (kind: "device" | "agent", id: string, label: string) => {
+			const saved = await run(
+				() =>
+					kind === "device"
+						? api.renameDevice({ id, label })
+						: api.renameAgent({ id, label }),
+				kind === "device" ? "Device renamed" : "Agent renamed",
 			);
-			if (activeScope.current !== generation) return false;
-			setNotice(
-				refreshed
-					? success
-					: `${success}. The page couldn't refresh; reload it to see the latest.`,
-			);
-			return true;
-		} catch (e) {
-			setError(e instanceof Error ? e.message : "Request failed");
-			return false;
-		} finally {
-			setBusy(false);
-		}
-	}
+			if (saved) finishRename(id);
+		},
+		[run, api, finishRename],
+	);
 	// The URL dialog checks the address inline and shows server messages next to the field.
 	const [connectionError, setConnectionError] = useScopedState(localScope, "");
 	/** Why sign-in could not start for a connection just added, shown in its sign-in dialog. */
@@ -887,71 +902,117 @@ export function Dashboard({
 	const description =
 		descriptions[section] ??
 		extraNavigation.find((n) => n.id === section)?.description;
-	function verify(connection: Snapshot["connections"][number]) {
-		run(async () => {
-			const catalog = await api.verify({ id: connection.id }).catch((e) => {
-				setChecks((previous) => ({ ...previous, [connection.id]: "failed" }));
-				throw new Error(
-					specificMessage(e) ??
-						`Toolstile could not load the tools of ${connection.label}. Check its address and token, then refresh tools again.`,
+	const verify = useCallback(
+		(connection: Snapshot["connections"][number]) => {
+			run(async () => {
+				const catalog = await api.verify({ id: connection.id }).catch((e) => {
+					setChecks((previous) => ({ ...previous, [connection.id]: "failed" }));
+					throw new Error(
+						specificMessage(e) ??
+							`Toolstile could not load the tools of ${connection.label}. Check its address and token, then refresh tools again.`,
+					);
+				});
+				const checkedAt = new Date().toISOString();
+				writeCatalogCache(
+					catalogScope,
+					connection.id,
+					connection.url,
+					catalog,
+					checkedAt,
 				);
-			});
-			const checkedAt = new Date().toISOString();
-			writeCatalogCache(
-				catalogScope,
-				connection.id,
-				connection.url,
-				catalog,
-				checkedAt,
-			);
-			setCatalogs((previous) => ({
-				...previous,
-				[connection.id]: { status: "ready", data: catalog, checkedAt },
-			}));
-			setChecks((previous) => ({ ...previous, [connection.id]: "passed" }));
-		}, "Tools refreshed");
-	}
-	const shared: DashboardContextValue = {
-		data,
-		api,
-		reload,
-		busy,
-		run,
-		setNotice,
-		onNavigate,
-		onDialogChange,
-		openConnectAgent: () => setConnectOpen(true),
-		createToken,
-		confirm: setConfirming,
-		onBrowseConnectors,
-		catalogs,
-		checks,
-		loadCatalog,
-		verify,
-		added,
-		addedAddress,
-		addedSignedIn,
-		// Only the URL dialog records an entered address, and only the sign-in landing is a
-		// sign-in; other adds, such as the catalog's, clear both.
-		setAdded: (id: string) => {
-			setAdded(id);
-			setAddedAddress("");
-			setAddedSignedIn(false);
+				setCatalogs((previous) => ({
+					...previous,
+					[connection.id]: { status: "ready", data: catalog, checkedAt },
+				}));
+				setChecks((previous) => ({ ...previous, [connection.id]: "passed" }));
+			}, "Tools refreshed");
 		},
-		renaming,
-		setRenaming,
-		rename,
-		finishRename,
-		accessView,
-		onAccessViewChange,
-		renderAccessLink,
-		everyoneAccess,
-		loadStarters,
-		reportAccessDirty,
-		connectionAccessSummary,
-		pagePending: Boolean(pending),
-		activity,
-	};
+		[run, api, setChecks, catalogScope, setCatalogs],
+	);
+	const openConnectAgent = useCallback(
+		() => setConnectOpen(true),
+		[setConnectOpen],
+	);
+	// Only the URL dialog records an entered address, and only the sign-in landing is a
+	// sign-in; other adds, such as the catalog's, clear both.
+	const markAdded = useCallback((id: string) => {
+		setAdded(id);
+		setAddedAddress("");
+		setAddedSignedIn(false);
+	}, []);
+	const pagePending = Boolean(pending);
+	const shared = useMemo<DashboardContextValue>(
+		() => ({
+			data,
+			api,
+			reload,
+			busy,
+			run,
+			setNotice,
+			onNavigate,
+			onDialogChange,
+			openConnectAgent,
+			createToken,
+			confirm: setConfirming,
+			onBrowseConnectors,
+			catalogs,
+			checks,
+			loadCatalog,
+			verify,
+			added,
+			addedAddress,
+			addedSignedIn,
+			setAdded: markAdded,
+			renaming,
+			setRenaming,
+			rename,
+			finishRename,
+			accessView,
+			onAccessViewChange,
+			renderAccessLink,
+			everyoneAccess,
+			loadStarters,
+			reportAccessDirty,
+			connectionAccessSummary,
+			pagePending,
+			activity,
+		}),
+		[
+			data,
+			api,
+			reload,
+			busy,
+			run,
+			setNotice,
+			onNavigate,
+			onDialogChange,
+			openConnectAgent,
+			createToken,
+			setConfirming,
+			onBrowseConnectors,
+			catalogs,
+			checks,
+			loadCatalog,
+			verify,
+			added,
+			addedAddress,
+			addedSignedIn,
+			markAdded,
+			renaming,
+			setRenaming,
+			rename,
+			finishRename,
+			accessView,
+			onAccessViewChange,
+			renderAccessLink,
+			everyoneAccess,
+			loadStarters,
+			reportAccessDirty,
+			connectionAccessSummary,
+			pagePending,
+			activity,
+		],
+	);
 	const page = (
 		<DashboardContext.Provider value={shared}>
 			{children}

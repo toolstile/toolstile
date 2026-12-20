@@ -148,6 +148,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 	() => {
 		let database: Awaited<ReturnType<typeof createAccountTestDatabase>>;
 		let operator: ReturnType<typeof createOperatorService>;
+		let policy: ReturnType<typeof createInstanceDestinationPolicy>;
 		let admin: Actor, regular: Actor, stale: Actor;
 		const revoked = vi.fn(async (_id: string) => {});
 
@@ -170,11 +171,16 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 		}
 
 		beforeAll(async () => {
-			database = await createAccountTestDatabase();
+			database = await createAccountTestDatabase({ privateNetworks: false });
+			policy = createInstanceDestinationPolicy(database.pool, {
+				embedded: false,
+			});
 			operator = createOperatorService(database.pool, {
 				accounts: createAccountService(database.pool),
 				baseURL: "https://instance.invalid",
 				revokeUserConnections: revoked,
+				privateNetworkDefault: false,
+				settingsSaved: policy.invalidate,
 			});
 			admin = await person(true);
 			regular = await person();
@@ -186,6 +192,17 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 
 		it("enforces operator auth, invites, open registration, suspension/deletion and audit", async () => {
 			expect(await operator.settings(admin)).toEqual(defaultOperatorSettings);
+			// Before an operator saves settings, a server deployment refuses private networks
+			// and local mode allows them.
+			const loopback = new URL("http://127.0.0.1:9");
+			await expect(policy.validateDestination(loopback)).rejects.toThrow(
+				"not permitted",
+			);
+			await expect(
+				createInstanceDestinationPolicy(database.pool, {
+					embedded: true,
+				}).validateDestination(loopback),
+			).resolves.toBeUndefined();
 			expect(
 				await operator.canRegister("nobody@test.invalid", "", false, false),
 			).toBe(false);
@@ -356,7 +373,6 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				...defaultOperatorSettings,
 				allowPrivateNetwork: false,
 			});
-			const policy = createInstanceDestinationPolicy(database.pool);
 			const pinned = runsOnBun ? recordPinnedConnections() : undefined;
 			try {
 				await expect(
@@ -364,7 +380,10 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				).rejects.toThrow("fetch failed");
 				expect(rebinding.preflight).toBe(1);
 				expect(rebinding.connected).toBe(pinned ? 0 : 1);
-				await operator.saveSettings(admin, defaultOperatorSettings);
+				await operator.saveSettings(admin, {
+					...defaultOperatorSettings,
+					allowPrivateNetwork: true,
+				});
 				await expect(
 					policy.fetch("http://rebind-public.fixture.invalid"),
 				).rejects.toThrow("fetch failed");

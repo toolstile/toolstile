@@ -40,18 +40,16 @@ export async function validatedOAuthFlow(query: string, secret: string) {
 }
 
 /** Preserve each browser flow independently, including concurrent browser tabs.
- * A JSON body is read once within size and time limits; `next` receives that
- * buffered request, and an oversized or stalled body ends with 413/408. */
+ * Every request body is read once within size and time limits; `next` receives
+ * that buffered request, and an oversized or stalled body ends with 413/408. A
+ * JSON body may carry the signed `oauth_query` of the flow it continues. */
 export async function withOAuthRequest(
 	request: Request,
 	next: (request: Request) => Promise<Response>,
 ) {
 	let query = new URL(request.url).searchParams;
 	let current = request;
-	if (
-		request.method === "POST" &&
-		request.headers.get("content-type")?.includes("application/json")
-	) {
+	if (request.method !== "GET" && request.method !== "HEAD") {
 		try {
 			current = await boundedRequest(request, {
 				maximum: 1024 * 1024,
@@ -64,17 +62,22 @@ export async function withOAuthRequest(
 				{ status: error.status, headers: { "Cache-Control": "no-store" } },
 			);
 		}
-		const body = await current
-			.clone()
-			.json()
-			.catch(() => null);
 		if (
-			body &&
-			typeof body === "object" &&
-			"oauth_query" in body &&
-			typeof body.oauth_query === "string"
-		)
-			query = new URLSearchParams(body.oauth_query);
+			request.method === "POST" &&
+			request.headers.get("content-type")?.includes("application/json")
+		) {
+			const body = await current
+				.clone()
+				.json()
+				.catch(() => null);
+			if (
+				body &&
+				typeof body === "object" &&
+				"oauth_query" in body &&
+				typeof body.oauth_query === "string"
+			)
+				query = new URLSearchParams(body.oauth_query);
+		}
 	}
 	return oauthRequest.run(query, () => next(current));
 }

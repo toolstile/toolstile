@@ -43,6 +43,20 @@
       "when": 1795330186647,
       "tag": "0005_local_commands",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797745483408,
+      "tag": "0006_private_network_default",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797745484408,
+      "tag": "0007_audit_indexes",
+      "breakpoints": true
     }
   ]
 }

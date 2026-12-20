@@ -55,6 +55,8 @@ ${parsed.error.issues
 	.join("\n")}`);
 export const env = {
 	...parsed.data,
+	/** An embedded PGlite database: Toolstile runs on one person's own computer. */
+	embedded: !postgresUrl(parsed.data.DATABASE_URL),
 	/** Operators may add local commands, and existing ones may run. */
 	localCommands: parsed.data.TOOLSTILE_STDIO === "on",
 };
