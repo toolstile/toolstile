@@ -53,6 +53,22 @@ type PayloadRow = {
 const denied = () => new Error("Debug capture unavailable or access denied");
 const sensitive =
 	/authorization|proxy.?authorization|cookie|password|secret|token|api.?key|oauth|code.?verifier|client.?assertion|headers|^code$/i;
+const redactions: [RegExp, (prefix: string) => string][] = [
+	[
+		/([?&](?:code|access_token|refresh_token|client_secret|api_key)=)[^&\s"'<>]+/gi,
+		(prefix) => `${prefix}[redacted]`,
+	],
+	[/(https?:\/\/)[^/\s@:]+:[^/\s@]+@/gi, (prefix) => `${prefix}[redacted]@`],
+	[
+		/(["'](?:access_token|refresh_token|client_secret|api_key|authorization|password|code_verifier|code)["']\s*:\s*["'])[^"']*/gi,
+		(prefix) => `${prefix}[redacted]`,
+	],
+	[/\b(?:Bearer|Basic)\s+[^\s"'<>]+/gi, () => "[redacted]"],
+	[
+		/((?:access_token|refresh_token|client_secret|api_key|authorization|oauth_code|code_verifier|password)[=:]\s*)[^\s&"'<>]+/gi,
+		(prefix) => `${prefix}[redacted]`,
+	],
+];
 /** Content is bounded before encryption; auth-shaped fields and credential strings are redacted. */
 export function boundedDebugPayload(payload: CapturedPayload) {
 	let remaining = 12000,
@@ -68,29 +84,28 @@ export function boundedDebugPayload(payload: CapturedPayload) {
 			// inside the budget whole, so it is still recognised and redacted.
 			const margin = 4096;
 			const bounded = value.length > budget + margin;
-			let text = (bounded ? value.slice(0, budget + margin) : value)
-				.replace(
-					/([?&](?:code|access_token|refresh_token|client_secret|api_key)=)[^&\s"'<>]+/gi,
-					"$1[redacted]",
-				)
-				.replace(/(https?:\/\/)[^/\s@:]+:[^/\s@]+@/gi, "$1[redacted]@")
-				.replace(
-					/(["'](?:access_token|refresh_token|client_secret|api_key|authorization|password|code_verifier|code)["']\s*:\s*["'])[^"']*/gi,
-					"$1[redacted]",
-				)
-				.replace(/\b(?:Bearer|Basic)\s+[^\s"'<>]+/gi, "[redacted]")
-				.replace(
-					/((?:access_token|refresh_token|client_secret|api_key|authorization|oauth_code|code_verifier|password)[=:]\s*)[^\s&"'<>]+/gi,
-					"$1[redacted]",
-				);
+			// Redaction can also lengthen text (`&code=a` becomes `&code=[redacted]`), which
+			// moves later content right; `growth` adds up every lengthening.
+			let growth = 0;
+			let text = bounded ? value.slice(0, budget + margin) : value;
+			for (const [pattern, replacement] of redactions)
+				text = text.replace(pattern, (match, ...groups: unknown[]) => {
+					// The first argument after the match is its kept prefix, or its offset
+					// for a pattern without a group.
+					const redacted = replacement(
+						typeof groups[0] === "string" ? groups[0] : "",
+					);
+					growth += Math.max(0, redacted.length - match.length);
+					return redacted;
+				});
 			if (bounded || text.length > budget) {
-				// Redaction only shortens text, so whatever came from the prefix's last `margin`
-				// characters, where a credential may have been cut before it could match, lies
-				// within the last `margin` characters here; none of it is kept.
+				// What came from the prefix's last `margin` characters, where a credential may
+				// have been cut before it could match, starts no earlier than
+				// `text.length - margin - growth` here; none of it is kept.
 				text = text.slice(
 					0,
 					bounded
-						? Math.max(0, Math.min(budget, text.length - margin))
+						? Math.max(0, Math.min(budget, text.length - margin - growth))
 						: budget,
 				);
 				truncated = true;

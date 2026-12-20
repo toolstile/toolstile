@@ -269,8 +269,7 @@ describe("approval-gated tools", () => {
 			await expect(
 				client.callTool({ name: "docs__read_docs", arguments: {} }),
 			).rejects.toThrow();
-			expect(events).toContain("begin");
-			expect(events).not.toContain("consumed");
+			expect(events).toEqual(["begin", "invalidated"]);
 			expect(upstream.methods).not.toContain("tools/call");
 		} finally {
 			await client.close();

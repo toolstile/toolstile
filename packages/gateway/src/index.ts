@@ -811,8 +811,8 @@ export async function openUpstream(
 						? (payload as WireMessage)
 						: undefined;
 				// A policy-enforcing fetch validates (and pins) each request itself. An approved
-				// call is still checked first: its approval is spent before it is sent, and a
-				// refused address must leave the approval unspent.
+				// call is still checked first, because its approval is spent before it is sent: a
+				// refused address invalidates the approval instead of consuming it.
 				if (
 					!runtime.fetchEnforcesDestination ||
 					(message?.method === "tools/call" &&

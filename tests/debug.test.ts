@@ -226,3 +226,20 @@ it("drops a credential cut at the redaction margin after earlier redactions shri
 	expect(json).not.toContain("HUNTER2");
 	expect(value.truncated).toBe(true);
 });
+
+it("drops a cut credential that redactions which lengthen the text push right", () => {
+	// Short `code` values grow when redacted, moving the end of a cut credential right.
+	const tokens = Array.from(
+		{ length: 3 },
+		(_, index) => `access_token=${String(index).repeat(2_500)}&`,
+	).join("");
+	const filler = "y".repeat(12_096 - 4_096 + 16 - tokens.length);
+	const value = boundedDebugPayload({
+		arguments: {},
+		result: {
+			text: `${tokens}${filler}https://admin:HUNTER2${"&code=a".repeat(580)}@db/`,
+		},
+	});
+	expect(JSON.stringify(value)).not.toContain("HUNTER2");
+	expect(value.truncated).toBe(true);
+});
