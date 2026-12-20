@@ -205,6 +205,79 @@ describe("one upstream session per call", () => {
 	});
 });
 
+describe("approval-gated tools", () => {
+	const gated = (overrides: Partial<Upstream> = {}) =>
+		source({
+			rules: [{ ...emptyRules(), full: true, requireApproval: ["read_docs"] }],
+			...overrides,
+		});
+	function permits() {
+		const events: string[] = [];
+		const approvals: NonNullable<Runtime["approvals"]> = {
+			begin: vi.fn(async () => {
+				events.push("begin");
+				return { kind: "permit" as const, id: "permit-1" };
+			}),
+			release: async () => void events.push("release"),
+			settle: async (_id, _operation, outcome) => void events.push(outcome),
+		};
+		return { events, approvals };
+	}
+	it("refuses an unreviewed definition before asking for approval", async () => {
+		const upstream = recordedUpstream();
+		const { events, approvals } = permits();
+		const client = await connectGatewayClient(
+			runtimeFor(
+				[
+					gated({
+						toolReview: {
+							reviewed: new Map([["read_docs", "0".repeat(64)]]),
+							observe: async () => {},
+						},
+					}),
+				],
+				upstream.fetch,
+				{ approvals },
+			),
+		);
+		try {
+			await expect(
+				client.callTool({ name: "docs__read_docs", arguments: {} }),
+			).rejects.toThrow();
+			expect(approvals.begin).not.toHaveBeenCalled();
+			expect(events).toEqual([]);
+			expect(upstream.methods).not.toContain("tools/call");
+		} finally {
+			await client.close();
+		}
+	});
+	it("checks the destination before consuming the permit", async () => {
+		const upstream = recordedUpstream();
+		const { events, approvals } = permits();
+		let checks = 0;
+		const client = await connectGatewayClient(
+			runtimeFor([gated()], upstream.fetch, {
+				approvals,
+				fetchEnforcesDestination: true,
+				// The address passes when the session opens and fails before the call.
+				validateDestination: async () => {
+					if (++checks > 1) throw new Error("Destination refused");
+				},
+			}),
+		);
+		try {
+			await expect(
+				client.callTool({ name: "docs__read_docs", arguments: {} }),
+			).rejects.toThrow();
+			expect(events).toContain("begin");
+			expect(events).not.toContain("consumed");
+			expect(upstream.methods).not.toContain("tools/call");
+		} finally {
+			await client.close();
+		}
+	});
+});
+
 describe("list requests across connections", () => {
 	it("reads catalogs concurrently, at most six at once, in connection order", async () => {
 		const upstream = recordedUpstream(20);

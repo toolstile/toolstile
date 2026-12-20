@@ -787,11 +787,6 @@ export async function openUpstream(
 				}
 			};
 			const guardedFetch: typeof fetch = async (input, init) => {
-				// A policy-enforcing fetch validates (and pins) each request itself.
-				if (!runtime.fetchEnforcesDestination)
-					await runtime.validateDestination(
-						new URL(input instanceof Request ? input.url : String(input)),
-					);
 				// A redirect cannot carry stored credentials to a second destination.
 				const contentType = new Headers(init?.headers).get("content-type");
 				const payload: unknown =
@@ -811,6 +806,22 @@ export async function openUpstream(
 					(payload === null || typeof payload !== "object")
 				)
 					throw new Error("Unsupported upstream request body");
+				const message =
+					payload && typeof payload === "object"
+						? (payload as WireMessage)
+						: undefined;
+				// A policy-enforcing fetch validates (and pins) each request itself. An approved
+				// call is still checked first: its approval is spent before it is sent, and a
+				// refused address must leave the approval unspent.
+				if (
+					!runtime.fetchEnforcesDestination ||
+					(message?.method === "tools/call" &&
+						toolDecision(upstream.rules, String(message.params?.name)) ===
+							"approval")
+				)
+					await runtime.validateDestination(
+						new URL(input instanceof Request ? input.url : String(input)),
+					);
 				// Cleanup may follow revocation: it only terminates the captured session,
 				// still validates its destination, and never admits another operation.
 				if (init?.method === "DELETE")

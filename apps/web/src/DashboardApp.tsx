@@ -41,10 +41,12 @@ import {
 } from "@toolstile/ui/shell";
 import { useToastFeedback } from "@toolstile/ui/toast";
 import {
+	type ComponentType,
 	lazy,
 	type ReactNode,
 	Suspense,
 	useCallback,
+	useEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -53,11 +55,22 @@ import { AccountRedirect } from "./AccountRedirect";
 import { useAccountSession } from "./account-session";
 import { createInstanceClient, DashboardAppContext } from "./dashboard-context";
 
+type CatalogDialogProps = { onClose(): void; onUnavailable(): void };
+
+// A chunk that fails to load closes the catalog and reports it instead of
+// unmounting the dashboard.
+function CatalogUnavailable({ onUnavailable }: CatalogDialogProps) {
+	useEffect(onUnavailable, [onUnavailable]);
+	return null;
+}
+
 // Loaded when the catalog first opens; most visits never open it.
-const CatalogDialog = lazy(() =>
-	import("./CatalogDialog").then((module) => ({
-		default: module.CatalogDialog,
-	})),
+const CatalogDialog = lazy(
+	(): Promise<{ default: ComponentType<CatalogDialogProps> }> =>
+		import("./CatalogDialog").then(
+			(module) => ({ default: module.CatalogDialog }),
+			() => ({ default: CatalogUnavailable }),
+		),
 );
 
 const destinations = {
@@ -237,6 +250,18 @@ export function DashboardApp({
 		{},
 	);
 	const closeDialogs = () => setDialogs({});
+	// A dialog the catalog opened in its place stays open.
+	const closeCatalog = useCallback(
+		() => setDialogs((current) => (current.catalog ? {} : current)),
+		[setDialogs],
+	);
+	const catalogUnavailable = useCallback(() => {
+		closeCatalog();
+		notify(
+			"The catalog could not load. Reload the page to try again.",
+			"error",
+		);
+	}, [closeCatalog, notify]);
 	const reload = useCallback(async () => {
 		const identity = session.userId;
 		if (!identity || activeIdentity.current !== identity) return;
@@ -524,10 +549,8 @@ export function DashboardApp({
 				{dialogs.catalog ? (
 					<Suspense fallback={null}>
 						<CatalogDialog
-							// A dialog the catalog opened in its place stays open.
-							onClose={() =>
-								setDialogs((current) => (current.catalog ? {} : current))
-							}
+							onClose={closeCatalog}
+							onUnavailable={catalogUnavailable}
 						/>
 					</Suspense>
 				) : null}

@@ -76,9 +76,11 @@ export function useAccountSession(checkAccess: AccountAccessCheck) {
 	const checkerId = checkerIdentity(checkAccess);
 	const query = useQuery<ResolvedSession>({
 		queryKey: ["accountSession", checkerId],
-		// A returning tab rechecks once this is stale; every request is still authorized by
-		// the server, so a short reuse only saves round trips on navigation and focus.
-		staleTime: 30_000,
+		// Only a signed-in answer is reused, briefly: every request is still authorized by the
+		// server. Any other answer is checked again on mount, so signing in on this page and
+		// moving on within the app never reads a cached "anonymous".
+		staleTime: (query) =>
+			query.state.data?.status === "authenticated" ? 30_000 : 0,
 		refetchOnWindowFocus: true,
 		queryFn: ({ signal }) => resolveAccountSession(checkRef.current, signal),
 	});

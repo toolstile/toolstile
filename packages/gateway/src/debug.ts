@@ -66,8 +66,9 @@ export function boundedDebugPayload(payload: CapturedPayload) {
 			const budget = Math.min(remaining, 8000);
 			// Redaction runs on a bounded prefix: the margin keeps a credential that starts
 			// inside the budget whole, so it is still recognised and redacted.
-			const bounded = value.length > budget + 4096;
-			let text = (bounded ? value.slice(0, budget + 4096) : value)
+			const margin = 4096;
+			const bounded = value.length > budget + margin;
+			let text = (bounded ? value.slice(0, budget + margin) : value)
 				.replace(
 					/([?&](?:code|access_token|refresh_token|client_secret|api_key)=)[^&\s"'<>]+/gi,
 					"$1[redacted]",
@@ -83,7 +84,15 @@ export function boundedDebugPayload(payload: CapturedPayload) {
 					"$1[redacted]",
 				);
 			if (bounded || text.length > budget) {
-				text = text.slice(0, budget);
+				// Redaction only shortens text, so whatever came from the prefix's last `margin`
+				// characters, where a credential may have been cut before it could match, lies
+				// within the last `margin` characters here; none of it is kept.
+				text = text.slice(
+					0,
+					bounded
+						? Math.max(0, Math.min(budget, text.length - margin))
+						: budget,
+				);
 				truncated = true;
 			}
 			remaining -= text.length;
