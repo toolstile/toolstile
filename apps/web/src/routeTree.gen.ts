@@ -10,18 +10,12 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AccessRouteImport } from './routes/access'
-import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthorizeAgentRouteImport } from './routes/authorize-agent'
-import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as ConsentAgentRouteImport } from './routes/consent-agent'
-import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as HealthRouteImport } from './routes/health'
-import { Route as InstanceRouteImport } from './routes/instance'
 import { Route as McpRouteImport } from './routes/mcp'
-import { Route as RecoverAccountRouteImport } from './routes/recover-account'
 import { Route as DotwellKnownSplatRouteImport } from './routes/[.]well-known.$'
 import { Route as ApiAgentOauthRouteImport } from './routes/api.agent-oauth'
 import { Route as AppIndexRouteImport } from './routes/app.index'
@@ -40,11 +34,6 @@ import { Route as AuthSignUpRouteImport } from './routes/auth.sign-up'
 import { Route as AuthDeviceRouteImport } from './routes/auth_.device'
 import { Route as ConnectorLogosFileRouteImport } from './routes/connector-logos.$file'
 import { Route as OauthClientMetadataDotjsonRouteImport } from './routes/oauth.client-metadata[.]json'
-import { Route as SettingsIndexRouteImport } from './routes/settings.index'
-import { Route as SettingsEndpointRouteImport } from './routes/settings.endpoint'
-import { Route as SettingsInstanceRouteImport } from './routes/settings.instance'
-import { Route as SettingsSecurityRouteImport } from './routes/settings.security'
-import { Route as SettingsUsersRouteImport } from './routes/settings.users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiCliSplatRouteImport } from './routes/api.cli.$'
 import { Route as ApiRpcSplatRouteImport } from './routes/api.rpc.$'
@@ -58,16 +47,6 @@ import { Route as OauthUpstreamCallbackRouteImport } from './routes/oauth.upstre
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AccessRoute = AccessRouteImport.update({
-  id: '/access',
-  path: '/access',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ActivityRoute = ActivityRouteImport.update({
-  id: '/activity',
-  path: '/activity',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppRoute = AppRouteImport.update({
@@ -85,19 +64,9 @@ const AuthorizeAgentRoute = AuthorizeAgentRouteImport.update({
   path: '/authorize-agent',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ConnectionsRoute = ConnectionsRouteImport.update({
-  id: '/connections',
-  path: '/connections',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ConsentAgentRoute = ConsentAgentRouteImport.update({
   id: '/consent-agent',
   path: '/consent-agent',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DevicesRoute = DevicesRouteImport.update({
-  id: '/devices',
-  path: '/devices',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthRoute = HealthRouteImport.update({
@@ -105,19 +74,9 @@ const HealthRoute = HealthRouteImport.update({
   path: '/health',
   getParentRoute: () => rootRouteImport,
 } as any)
-const InstanceRoute = InstanceRouteImport.update({
-  id: '/instance',
-  path: '/instance',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const McpRoute = McpRouteImport.update({
   id: '/mcp',
   path: '/mcp',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const RecoverAccountRoute = RecoverAccountRouteImport.update({
-  id: '/recover-account',
-  path: '/recover-account',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DotwellKnownSplatRoute = DotwellKnownSplatRouteImport.update({
@@ -211,31 +170,6 @@ const OauthClientMetadataDotjsonRoute =
     path: '/oauth/client-metadata.json',
     getParentRoute: () => rootRouteImport,
   } as any)
-const SettingsIndexRoute = SettingsIndexRouteImport.update({
-  id: '/settings/',
-  path: '/settings/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsEndpointRoute = SettingsEndpointRouteImport.update({
-  id: '/settings/endpoint',
-  path: '/settings/endpoint',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsInstanceRoute = SettingsInstanceRouteImport.update({
-  id: '/settings/instance',
-  path: '/settings/instance',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsSecurityRoute = SettingsSecurityRouteImport.update({
-  id: '/settings/security',
-  path: '/settings/security',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsUsersRoute = SettingsUsersRouteImport.update({
-  id: '/settings/users',
-  path: '/settings/users',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -284,18 +218,12 @@ const OauthUpstreamCallbackRoute = OauthUpstreamCallbackRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/access': typeof AccessRoute
-  '/activity': typeof ActivityRoute
   '/app': typeof AppRouteWithChildren
   '/auth': typeof AuthRouteWithChildren
   '/authorize-agent': typeof AuthorizeAgentRoute
-  '/connections': typeof ConnectionsRoute
   '/consent-agent': typeof ConsentAgentRoute
-  '/devices': typeof DevicesRoute
   '/health': typeof HealthRoute
-  '/instance': typeof InstanceRoute
   '/mcp': typeof McpRoute
-  '/recover-account': typeof RecoverAccountRoute
   '/.well-known/$': typeof DotwellKnownSplatRoute
   '/api/agent-oauth': typeof ApiAgentOauthRoute
   '/app/access': typeof AppAccessRoute
@@ -312,13 +240,8 @@ export interface FileRoutesByFullPath {
   '/auth/device': typeof AuthDeviceRoute
   '/connector-logos/$file': typeof ConnectorLogosFileRoute
   '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
-  '/settings/endpoint': typeof SettingsEndpointRoute
-  '/settings/instance': typeof SettingsInstanceRoute
-  '/settings/security': typeof SettingsSecurityRoute
-  '/settings/users': typeof SettingsUsersRoute
   '/app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
-  '/settings/': typeof SettingsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
@@ -331,16 +254,10 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/access': typeof AccessRoute
-  '/activity': typeof ActivityRoute
   '/authorize-agent': typeof AuthorizeAgentRoute
-  '/connections': typeof ConnectionsRoute
   '/consent-agent': typeof ConsentAgentRoute
-  '/devices': typeof DevicesRoute
   '/health': typeof HealthRoute
-  '/instance': typeof InstanceRoute
   '/mcp': typeof McpRoute
-  '/recover-account': typeof RecoverAccountRoute
   '/.well-known/$': typeof DotwellKnownSplatRoute
   '/api/agent-oauth': typeof ApiAgentOauthRoute
   '/app/access': typeof AppAccessRoute
@@ -357,13 +274,8 @@ export interface FileRoutesByTo {
   '/auth/device': typeof AuthDeviceRoute
   '/connector-logos/$file': typeof ConnectorLogosFileRoute
   '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
-  '/settings/endpoint': typeof SettingsEndpointRoute
-  '/settings/instance': typeof SettingsInstanceRoute
-  '/settings/security': typeof SettingsSecurityRoute
-  '/settings/users': typeof SettingsUsersRoute
   '/app': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
-  '/settings': typeof SettingsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
@@ -377,18 +289,12 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/access': typeof AccessRoute
-  '/activity': typeof ActivityRoute
   '/app': typeof AppRouteWithChildren
   '/auth': typeof AuthRouteWithChildren
   '/authorize-agent': typeof AuthorizeAgentRoute
-  '/connections': typeof ConnectionsRoute
   '/consent-agent': typeof ConsentAgentRoute
-  '/devices': typeof DevicesRoute
   '/health': typeof HealthRoute
-  '/instance': typeof InstanceRoute
   '/mcp': typeof McpRoute
-  '/recover-account': typeof RecoverAccountRoute
   '/.well-known/$': typeof DotwellKnownSplatRoute
   '/api/agent-oauth': typeof ApiAgentOauthRoute
   '/app/access': typeof AppAccessRoute
@@ -405,13 +311,8 @@ export interface FileRoutesById {
   '/auth_/device': typeof AuthDeviceRoute
   '/connector-logos/$file': typeof ConnectorLogosFileRoute
   '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
-  '/settings/endpoint': typeof SettingsEndpointRoute
-  '/settings/instance': typeof SettingsInstanceRoute
-  '/settings/security': typeof SettingsSecurityRoute
-  '/settings/users': typeof SettingsUsersRoute
   '/app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
-  '/settings/': typeof SettingsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
@@ -426,18 +327,12 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/access'
-    | '/activity'
     | '/app'
     | '/auth'
     | '/authorize-agent'
-    | '/connections'
     | '/consent-agent'
-    | '/devices'
     | '/health'
-    | '/instance'
     | '/mcp'
-    | '/recover-account'
     | '/.well-known/$'
     | '/api/agent-oauth'
     | '/app/access'
@@ -454,13 +349,8 @@ export interface FileRouteTypes {
     | '/auth/device'
     | '/connector-logos/$file'
     | '/oauth/client-metadata.json'
-    | '/settings/endpoint'
-    | '/settings/instance'
-    | '/settings/security'
-    | '/settings/users'
     | '/app/'
     | '/auth/'
-    | '/settings/'
     | '/api/auth/$'
     | '/api/cli/$'
     | '/api/rpc/$'
@@ -473,16 +363,10 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/access'
-    | '/activity'
     | '/authorize-agent'
-    | '/connections'
     | '/consent-agent'
-    | '/devices'
     | '/health'
-    | '/instance'
     | '/mcp'
-    | '/recover-account'
     | '/.well-known/$'
     | '/api/agent-oauth'
     | '/app/access'
@@ -499,13 +383,8 @@ export interface FileRouteTypes {
     | '/auth/device'
     | '/connector-logos/$file'
     | '/oauth/client-metadata.json'
-    | '/settings/endpoint'
-    | '/settings/instance'
-    | '/settings/security'
-    | '/settings/users'
     | '/app'
     | '/auth'
-    | '/settings'
     | '/api/auth/$'
     | '/api/cli/$'
     | '/api/rpc/$'
@@ -518,18 +397,12 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
-    | '/access'
-    | '/activity'
     | '/app'
     | '/auth'
     | '/authorize-agent'
-    | '/connections'
     | '/consent-agent'
-    | '/devices'
     | '/health'
-    | '/instance'
     | '/mcp'
-    | '/recover-account'
     | '/.well-known/$'
     | '/api/agent-oauth'
     | '/app/access'
@@ -546,13 +419,8 @@ export interface FileRouteTypes {
     | '/auth_/device'
     | '/connector-logos/$file'
     | '/oauth/client-metadata.json'
-    | '/settings/endpoint'
-    | '/settings/instance'
-    | '/settings/security'
-    | '/settings/users'
     | '/app/'
     | '/auth/'
-    | '/settings/'
     | '/api/auth/$'
     | '/api/cli/$'
     | '/api/rpc/$'
@@ -566,28 +434,17 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AccessRoute: typeof AccessRoute
-  ActivityRoute: typeof ActivityRoute
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   AuthorizeAgentRoute: typeof AuthorizeAgentRoute
-  ConnectionsRoute: typeof ConnectionsRoute
   ConsentAgentRoute: typeof ConsentAgentRoute
-  DevicesRoute: typeof DevicesRoute
   HealthRoute: typeof HealthRoute
-  InstanceRoute: typeof InstanceRoute
   McpRoute: typeof McpRoute
-  RecoverAccountRoute: typeof RecoverAccountRoute
   DotwellKnownSplatRoute: typeof DotwellKnownSplatRoute
   ApiAgentOauthRoute: typeof ApiAgentOauthRoute
   AuthDeviceRoute: typeof AuthDeviceRoute
   ConnectorLogosFileRoute: typeof ConnectorLogosFileRoute
   OauthClientMetadataDotjsonRoute: typeof OauthClientMetadataDotjsonRoute
-  SettingsEndpointRoute: typeof SettingsEndpointRoute
-  SettingsInstanceRoute: typeof SettingsInstanceRoute
-  SettingsSecurityRoute: typeof SettingsSecurityRoute
-  SettingsUsersRoute: typeof SettingsUsersRoute
-  SettingsIndexRoute: typeof SettingsIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCliSplatRoute: typeof ApiCliSplatRoute
   ApiRpcSplatRoute: typeof ApiRpcSplatRoute
@@ -601,20 +458,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/access': {
-      id: '/access'
-      path: '/access'
-      fullPath: '/access'
-      preLoaderRoute: typeof AccessRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/activity': {
-      id: '/activity'
-      path: '/activity'
-      fullPath: '/activity'
-      preLoaderRoute: typeof ActivityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/app': {
@@ -638,25 +481,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthorizeAgentRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/connections': {
-      id: '/connections'
-      path: '/connections'
-      fullPath: '/connections'
-      preLoaderRoute: typeof ConnectionsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/consent-agent': {
       id: '/consent-agent'
       path: '/consent-agent'
       fullPath: '/consent-agent'
       preLoaderRoute: typeof ConsentAgentRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/devices': {
-      id: '/devices'
-      path: '/devices'
-      fullPath: '/devices'
-      preLoaderRoute: typeof DevicesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/health': {
@@ -666,25 +495,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HealthRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/instance': {
-      id: '/instance'
-      path: '/instance'
-      fullPath: '/instance'
-      preLoaderRoute: typeof InstanceRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/mcp': {
       id: '/mcp'
       path: '/mcp'
       fullPath: '/mcp'
       preLoaderRoute: typeof McpRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/recover-account': {
-      id: '/recover-account'
-      path: '/recover-account'
-      fullPath: '/recover-account'
-      preLoaderRoute: typeof RecoverAccountRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.well-known/$': {
@@ -813,41 +628,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OauthClientMetadataDotjsonRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/': {
-      id: '/settings/'
-      path: '/settings'
-      fullPath: '/settings/'
-      preLoaderRoute: typeof SettingsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/endpoint': {
-      id: '/settings/endpoint'
-      path: '/settings/endpoint'
-      fullPath: '/settings/endpoint'
-      preLoaderRoute: typeof SettingsEndpointRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/instance': {
-      id: '/settings/instance'
-      path: '/settings/instance'
-      fullPath: '/settings/instance'
-      preLoaderRoute: typeof SettingsInstanceRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/security': {
-      id: '/settings/security'
-      path: '/settings/security'
-      fullPath: '/settings/security'
-      preLoaderRoute: typeof SettingsSecurityRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/users': {
-      id: '/settings/users'
-      path: '/settings/users'
-      fullPath: '/settings/users'
-      preLoaderRoute: typeof SettingsUsersRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -968,28 +748,17 @@ const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AccessRoute: AccessRoute,
-  ActivityRoute: ActivityRoute,
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   AuthorizeAgentRoute: AuthorizeAgentRoute,
-  ConnectionsRoute: ConnectionsRoute,
   ConsentAgentRoute: ConsentAgentRoute,
-  DevicesRoute: DevicesRoute,
   HealthRoute: HealthRoute,
-  InstanceRoute: InstanceRoute,
   McpRoute: McpRoute,
-  RecoverAccountRoute: RecoverAccountRoute,
   DotwellKnownSplatRoute: DotwellKnownSplatRoute,
   ApiAgentOauthRoute: ApiAgentOauthRoute,
   AuthDeviceRoute: AuthDeviceRoute,
   ConnectorLogosFileRoute: ConnectorLogosFileRoute,
   OauthClientMetadataDotjsonRoute: OauthClientMetadataDotjsonRoute,
-  SettingsEndpointRoute: SettingsEndpointRoute,
-  SettingsInstanceRoute: SettingsInstanceRoute,
-  SettingsSecurityRoute: SettingsSecurityRoute,
-  SettingsUsersRoute: SettingsUsersRoute,
-  SettingsIndexRoute: SettingsIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCliSplatRoute: ApiCliSplatRoute,
   ApiRpcSplatRoute: ApiRpcSplatRoute,

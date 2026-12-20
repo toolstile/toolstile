@@ -20,6 +20,7 @@ import { dashboardStyles as styles } from "./Dashboard.styles";
 import { DebugPanel } from "./DebugPanel";
 import { formatFullDate } from "./format";
 import { EmptyState, Pagination, StatStrip, Tabs } from "./Primitives";
+import { reviewPane } from "./ReviewPane.styles";
 import { SearchField } from "./SearchField";
 import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { colors, elevation, geometry, space, text } from "./tokens.stylex";
@@ -323,7 +324,7 @@ export function ActivityPanel({
 					/>
 					<section aria-label="Requests" {...stylex.props(local.panel)}>
 						<div {...stylex.props(local.toolbar)}>
-							<nav aria-label="Source" {...stylex.props(local.filters)}>
+							<nav aria-label="Source" {...stylex.props(reviewPane.filters)}>
 								{sources.map((item) => {
 									const selected = item.id === source;
 									const total =
@@ -334,8 +335,8 @@ export function ActivityPanel({
 											type="button"
 											aria-current={selected ? "page" : undefined}
 											{...stylex.props(
-												local.segment,
-												selected && local.segmentSelected,
+												reviewPane.segment,
+												selected && reviewPane.segmentSelected,
 											)}
 											onClick={() =>
 												onViewChange({
@@ -348,8 +349,8 @@ export function ActivityPanel({
 											{item.label}
 											<span
 												{...stylex.props(
-													local.segmentCount,
-													selected && local.segmentCountSelected,
+													reviewPane.segmentCount,
+													selected && reviewPane.segmentCountSelected,
 												)}
 											>
 												{total}
@@ -358,7 +359,7 @@ export function ActivityPanel({
 									);
 								})}
 							</nav>
-							<nav aria-label="Outcome" {...stylex.props(local.filters)}>
+							<nav aria-label="Outcome" {...stylex.props(reviewPane.filters)}>
 								{filters.map((item) => {
 									const selected = item.id === outcome;
 									const total = sourced.filter((entry) =>
@@ -370,8 +371,8 @@ export function ActivityPanel({
 											type="button"
 											aria-current={selected ? "page" : undefined}
 											{...stylex.props(
-												local.segment,
-												selected && local.segmentSelected,
+												reviewPane.segment,
+												selected && reviewPane.segmentSelected,
 											)}
 											onClick={() =>
 												onViewChange({
@@ -384,8 +385,8 @@ export function ActivityPanel({
 											{item.label}
 											<span
 												{...stylex.props(
-													local.segmentCount,
-													selected && local.segmentCountSelected,
+													reviewPane.segmentCount,
+													selected && reviewPane.segmentCountSelected,
 												)}
 											>
 												{total}
@@ -741,60 +742,6 @@ const local = stylex.create({
 		paddingBlock: space.s2,
 		minHeight: 48,
 	},
-	// A compact segmented control: these filter the rows, so they sit below the page tabs.
-	filters: {
-		display: "flex",
-		gap: 2,
-		padding: 2,
-		width: "fit-content",
-		maxWidth: "100%",
-		overflowX: "auto",
-		borderRadius: geometry.cornerRound,
-		backgroundColor: colors.insetTint,
-		scrollbarWidth: "none",
-	},
-	segment: {
-		display: "inline-flex",
-		alignItems: "center",
-		gap: 6,
-		flexShrink: 0,
-		minHeight: { default: 28, "@media (pointer: coarse)": 44 },
-		paddingInline: 10,
-		borderWidth: 0,
-		borderRadius: geometry.cornerRound,
-		backgroundColor: "transparent",
-		color: {
-			default: colors.muted,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		fontFamily: geometry.fontSans,
-		fontSize: text.body,
-		lineHeight: text.bodyLeading,
-		fontWeight: 400,
-		whiteSpace: "nowrap",
-		cursor: "pointer",
-		outline: "none",
-	},
-	segmentSelected: {
-		fontWeight: 500,
-		backgroundColor: colors.surface,
-		color: {
-			default: colors.text,
-			":hover": colors.text,
-			":focus-visible": colors.text,
-		},
-		boxShadow: elevation.low,
-	},
-	segmentCount: {
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
-		fontWeight: 400,
-		fontVariantNumeric: "tabular-nums",
-		opacity: 0.8,
-	},
-	segmentCountSelected: { opacity: 1 },
 	search: {
 		display: "block",
 		flex: { default: "0 1 260px", [narrow]: "1 1 100%" },

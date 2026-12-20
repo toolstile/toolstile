@@ -12,6 +12,34 @@ import {
 
 const reducedMotion = "@media (prefers-reduced-motion: reduce)";
 
+const textFieldBase = {
+	width: "100%",
+	backgroundColor: colors.input,
+	color: colors.text,
+	borderWidth: 1,
+	borderStyle: "solid",
+	borderColor: {
+		default: colors.inputBorder,
+		":hover": colors.inputBorderHover,
+		":focus-visible": colors.action,
+	},
+	"::placeholder": { color: colors.muted, opacity: 0.8 },
+	boxShadow: {
+		default: elevation.inputShadow,
+	},
+	outline: "none",
+	transitionProperty: {
+		default: "border-color, box-shadow",
+		[reducedMotion]: "none",
+	},
+	transitionDuration: motion.base,
+	transitionTimingFunction: motion.easeOut,
+	minHeight: size.control,
+	fontFamily: geometry.fontSans,
+	fontSize: text.input,
+	lineHeight: text.bodyLeading,
+} as const;
+
 /** Intrinsic form controls shared by Toolstile screens. */
 export const controls = stylex.create({
 	/**
@@ -162,64 +190,16 @@ export const controls = stylex.create({
 	iconOnly: { padding: 0, gap: 0 },
 	danger: { color: colors.bad },
 	input: {
-		width: "100%",
-		backgroundColor: colors.input,
-		color: colors.text,
-		borderWidth: 1,
-		borderStyle: "solid",
-		borderColor: {
-			default: colors.inputBorder,
-			":hover": colors.inputBorderHover,
-			":focus-visible": colors.action,
-		},
-		"::placeholder": { color: colors.muted, opacity: 0.8 },
-		boxShadow: {
-			default: elevation.inputShadow,
-		},
-		outline: "none",
-		transitionProperty: {
-			default: "border-color, box-shadow",
-			[reducedMotion]: "none",
-		},
-		transitionDuration: motion.base,
-		transitionTimingFunction: motion.easeOut,
+		...textFieldBase,
 		// 4px + 22px leading + borders = the 32px control height.
 		padding: "4px 14px",
 		borderRadius: geometry.cornerControl,
-		minHeight: size.control,
-		fontFamily: geometry.fontSans,
-		fontSize: text.input,
-		lineHeight: text.bodyLeading,
 	},
 	textarea: {
-		width: "100%",
-		backgroundColor: colors.input,
-		color: colors.text,
-		borderWidth: 1,
-		borderStyle: "solid",
-		borderColor: {
-			default: colors.inputBorder,
-			":hover": colors.inputBorderHover,
-			":focus-visible": colors.action,
-		},
-		"::placeholder": { color: colors.muted, opacity: 0.8 },
-		boxShadow: {
-			default: elevation.inputShadow,
-		},
-		outline: "none",
-		transitionProperty: {
-			default: "border-color, box-shadow",
-			[reducedMotion]: "none",
-		},
-		transitionDuration: motion.base,
-		transitionTimingFunction: motion.easeOut,
+		...textFieldBase,
 		padding: "6px 10px",
 		borderRadius: geometry.corner,
-		minHeight: size.control,
 		resize: "vertical",
-		fontFamily: geometry.fontSans,
-		fontSize: text.input,
-		lineHeight: text.bodyLeading,
 	},
 	label: {
 		display: "grid",

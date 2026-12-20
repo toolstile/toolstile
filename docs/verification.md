@@ -30,7 +30,7 @@ Direct Vitest runs skip HTTP/storage suites without fixture targets. Such a run 
 
 Run [the CI gates](ci.md) for complete acceptance. `vp run test:local [files]` can select suites during development; `vp run test` runs direct Vitest with HTTP/storage suites skipped when fixture targets are absent, and ends with the skip summary.
 
-`vp run test:local` runs `scripts/test-postgres.mjs`. It allocates a private temporary directory, Docker PostgreSQL database, independent keys and loopback port, races fresh migrations, repeats them, starts the built server and runs all suites, each on Bun (`node scripts/test-local.mjs` runs them on Node.js instead). It removes the fixture after completion and does not load development dotenv. PGlite persistence, backup/restore and production assets are exercised separately within the complete suite. See [CI](ci.md) for gates and the explicit final-image acceptance command.
+`vp run test:local` runs `scripts/test-postgres.mjs`. It allocates a private temporary directory, Docker PostgreSQL database, independent keys and loopback port, races fresh migrations, repeats them, starts the built server and runs all suites, each on Bun (`node scripts/test-postgres.mjs` runs them on Node.js instead). It removes the fixture after completion and does not load development dotenv. PGlite persistence, backup/restore and production assets are exercised separately within the complete suite. See [CI](ci.md) for gates and the explicit final-image acceptance command.
 
 ## Not covered
 

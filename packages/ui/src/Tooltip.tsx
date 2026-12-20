@@ -1,6 +1,8 @@
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
+import type { Icon } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
+import { controls } from "./Control.styles";
 import { popupStyles } from "./Popup.styles";
 import {
 	colors,
@@ -53,6 +55,45 @@ export function Tooltip({
 				</BaseTooltip.Positioner>
 			</BaseTooltip.Portal>
 		</BaseTooltip.Root>
+	);
+}
+
+/** A 28px ghost icon-only action labelled by a tooltip. */
+export function IconAction({
+	label,
+	tip = label,
+	icon: IconComponent,
+	danger = false,
+	disabled,
+	onClick,
+	xstyle,
+}: {
+	label: string;
+	tip?: string;
+	icon: Icon;
+	danger?: boolean;
+	disabled: boolean;
+	onClick(): void;
+	xstyle?: stylex.StyleXStyles;
+}) {
+	return (
+		<Tooltip label={tip}>
+			<button
+				type="button"
+				aria-label={label}
+				disabled={disabled}
+				onClick={onClick}
+				{...stylex.props(
+					controls.button,
+					danger ? controls.quietDanger : controls.quiet,
+					controls.small,
+					controls.iconOnly,
+					xstyle,
+				)}
+			>
+				<IconComponent size={16} aria-hidden="true" />
+			</button>
+		</Tooltip>
 	);
 }
 

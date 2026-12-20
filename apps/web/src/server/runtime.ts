@@ -79,8 +79,9 @@ import {
 	signInStatuses,
 } from "@toolstile/database/connection-status";
 import {
-	ConnectorRequestConflict,
 	cleanupConnectorRequests,
+	replayConnectorRequest,
+	withConnectorRequest,
 } from "@toolstile/database/connector-catalog";
 import { type Transaction, transaction } from "@toolstile/database/transaction";
 import {
@@ -115,7 +116,9 @@ import {
 	isNull,
 	notInArray,
 	or,
+	type SQL,
 } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { createEmailVerificationToken } from "better-auth/api";
 import { hashPassword } from "better-auth/crypto";
 import { z } from "zod";
@@ -413,6 +416,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				message: "Sign in again before changing account security",
 			});
 	}
+	const dialect = new PgDialect();
 	/** Runs a Drizzle statement on the caller's transaction. */
 	const run = (
 		tx: Transaction,
@@ -421,6 +425,13 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		const { sql, params } = query.toSQL();
 		return tx.query(sql, params);
 	};
+	/** Adapts a transaction connection to Drizzle's `execute(SQL)` interface. */
+	const sqlExecutor = (tx: Transaction) => ({
+		execute(query: SQL) {
+			const q = dialect.sqlToQuery(query);
+			return tx.query(q.sql, q.params);
+		},
+	});
 	async function deleteAgents(tx: Transaction, ids: string[]) {
 		if (!ids.length) return;
 		const agentIds = JSON.stringify(ids);
@@ -639,35 +650,24 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 	) {
 		const headers = safeHeaders(input.headers);
 		type Response = z.infer<typeof connectionCreatedView>;
-		/** Under the account lock, which serializes this owner's requests: a matching earlier
-		 * response that is still valid, or undefined for a new request. */
-		async function prepared(tx: Transaction) {
-			const {
-				rows: [record],
-			} = await tx.query(
-				`SELECT fingerprint,response FROM connector_requests
-          WHERE owner_id=? AND scope_id=? AND request_id=? AND created_at>=clock_timestamp() - (86400000) * interval '1 millisecond'`,
-				[actor.userId, actor.scopeId, request.requestId],
-			);
-			if (!record) return undefined;
-			if (record.fingerprint !== request.fingerprint)
-				throw new ConnectorRequestConflict(
-					"This connection request was already used with different settings. Start a new connection.",
-				);
-			const response = record.response as Response;
-			const current = await tx.query(
-				'SELECT id FROM connections WHERE id=? AND "ownerId"=?',
-				[response.id, actor.userId],
-			);
-			if (!current.rows.length)
-				throw new ConnectorRequestConflict(
-					"This connection was removed. Start a new connection.",
-				);
-			return response;
-		}
+		const identity = { ownerId: actor.userId, scopeId: actor.scopeId };
+		const replayValid = (tx: Transaction) => async (response: Response) =>
+			(
+				await tx.query(
+					'SELECT id FROM connections WHERE id=? AND "ownerId"=?',
+					[response.id, actor.userId],
+				)
+			).rows.length > 0;
 		try {
-			const first = await accountTransaction(actor, prepared);
-			if (first) return first;
+			const first = await accountTransaction(actor, (tx) =>
+				replayConnectorRequest<Response>(
+					sqlExecutor(tx),
+					identity,
+					request,
+					replayValid(tx),
+				),
+			);
+			if (first) return first.response;
 			let failure: unknown;
 			const checked = await destinationPolicy
 				.validateDestination(new URL(input.url))
@@ -684,48 +684,39 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 					failure = error;
 					return undefined;
 				});
-			return await accountTransaction(actor, async (tx) => {
-				// A concurrent request with the same ID that succeeded meanwhile still replays.
-				const response = await prepared(tx);
-				if (response) return response;
-				if (!checked) throw failure;
-				if (!checked.ok) throw connectionCheckFailed(checked);
-				const id = randomUUID(),
-					label = input.label ?? connectionLabel(input.url);
-				const saved = {
-					transport: checked.transport,
-					authentication: input.authentication,
-					status: checked.status,
-				};
-				const result = { id, label, url: input.url, ...saved };
-				await tx.query(
-					`DELETE FROM connector_requests WHERE owner_id=? AND scope_id=? AND request_id=? AND created_at<clock_timestamp() - (86400000) * interval '1 millisecond'`,
-					[actor.userId, actor.scopeId, request.requestId],
-				);
-				await run(
-					tx,
-					db.insert(connections).values({
-						id,
-						ownerId: actor.userId,
-						label,
-						url: input.url,
-						...saved,
-						encryptedHeaders: box.encrypt(headers),
-						connectorId: request.suggestionId,
-					}),
-				);
-				await tx.query(
-					"INSERT INTO connector_requests(owner_id,scope_id,request_id,fingerprint,response) VALUES(?,?,?,?,?)",
-					[
-						actor.userId,
-						actor.scopeId,
-						request.requestId,
-						request.fingerprint,
-						JSON.stringify(result),
-					],
-				);
-				return result;
-			});
+			return await accountTransaction(actor, (tx) =>
+				withConnectorRequest<Response>(
+					sqlExecutor(tx),
+					identity,
+					request,
+					async () => {
+						if (!checked) throw failure;
+						if (!checked.ok) throw connectionCheckFailed(checked);
+						const id = randomUUID(),
+							label = input.label ?? connectionLabel(input.url);
+						const saved = {
+							transport: checked.transport,
+							authentication: input.authentication,
+							status: checked.status,
+						};
+						const result = { id, label, url: input.url, ...saved };
+						await run(
+							tx,
+							db.insert(connections).values({
+								id,
+								ownerId: actor.userId,
+								label,
+								url: input.url,
+								...saved,
+								encryptedHeaders: box.encrypt(headers),
+								connectorId: request.suggestionId,
+							}),
+						);
+						return result;
+					},
+					replayValid(tx),
+				),
+			);
 		} catch (error) {
 			throw connectorRequestError(error);
 		}
@@ -1286,6 +1277,43 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		inspectionConnectionId?: string,
 		origin: ActivityOrigin = "dashboard",
 	): Runtime {
+		const grantedConnections = (id: string, connectionId?: string) =>
+			db
+				.select({
+					connection: connections,
+					rules: grants.rules,
+					allRules: allAgentGrants.rules,
+					oauthGrantId: connectionOAuth.grantId,
+					local: localCommands,
+				})
+				.from(connections)
+				.leftJoin(
+					grants,
+					and(eq(grants.connectionId, connections.id), eq(grants.agentId, id)),
+				)
+				.leftJoin(
+					allAgentGrants,
+					and(
+						eq(allAgentGrants.connectionId, connections.id),
+						eq(allAgentGrants.ownerId, actor.userId),
+					),
+				)
+				.leftJoin(
+					connectionOAuth,
+					eq(connectionOAuth.connectionId, connections.id),
+				)
+				.leftJoin(localCommands, eq(localCommands.connectionId, connections.id))
+				.where(
+					and(
+						eq(connections.ownerId, actor.userId),
+						connectionId
+							? eq(connections.id, connectionId)
+							: or(
+									eq(grants.agentId, id),
+									eq(allAgentGrants.ownerId, actor.userId),
+								),
+					),
+				);
 		return {
 			approvals: agentId
 				? approvals.forAgent(actor, agentId, agent)
@@ -1327,46 +1355,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 					return inspectionConnectionId
 						? [await inspectionUpstream(actor, inspectionConnectionId)]
 						: [];
-				const found = await db
-					.select({
-						connection: connections,
-						rules: grants.rules,
-						allRules: allAgentGrants.rules,
-						oauthGrantId: connectionOAuth.grantId,
-						local: localCommands,
-					})
-					.from(connections)
-					.leftJoin(
-						grants,
-						and(
-							eq(grants.connectionId, connections.id),
-							eq(grants.agentId, agentId),
-						),
-					)
-					.leftJoin(
-						allAgentGrants,
-						and(
-							eq(allAgentGrants.connectionId, connections.id),
-							eq(allAgentGrants.ownerId, actor.userId),
-						),
-					)
-					.leftJoin(
-						connectionOAuth,
-						eq(connectionOAuth.connectionId, connections.id),
-					)
-					.leftJoin(
-						localCommands,
-						eq(localCommands.connectionId, connections.id),
-					)
-					.where(
-						and(
-							eq(connections.ownerId, actor.userId),
-							or(
-								eq(grants.agentId, agentId),
-								eq(allAgentGrants.ownerId, actor.userId),
-							),
-						),
-					);
+				const found = await grantedConnections(agentId);
 				// Without the switch or an operator owner, local commands are left out rather
 				// than failing every list; opening one is refused again in validateCommand.
 				const runsCommands =
@@ -1432,30 +1421,11 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 						(row.expiresAt && row.expiresAt <= new Date())
 					)
 						throw denied();
-					const [granted] = await db
-						.select({ specific: grants.rules, all: allAgentGrants.rules })
-						.from(connections)
-						.leftJoin(
-							grants,
-							and(
-								eq(grants.connectionId, connections.id),
-								eq(grants.agentId, agentId),
-							),
-						)
-						.leftJoin(
-							allAgentGrants,
-							and(
-								eq(allAgentGrants.connectionId, connections.id),
-								eq(allAgentGrants.ownerId, actor.userId),
-							),
-						)
-						.where(
-							and(
-								eq(connections.id, operation.connectionId),
-								eq(connections.ownerId, actor.userId),
-							),
-						);
-					const effective = [granted?.specific, granted?.all].filter(
+					const [granted] = await grantedConnections(
+						agentId,
+						operation.connectionId,
+					);
+					const effective = [granted?.rules, granted?.allRules].filter(
 						(rule): rule is NonNullable<typeof rule> => !!rule,
 					);
 					const kind = operationCapability(operation);

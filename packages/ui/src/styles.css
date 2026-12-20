@@ -106,7 +106,6 @@
 		--elevation-high:
 			0 0 0 1px var(--ring), 0 10px 20px -8px rgb(16 24 40 / 0.14),
 			0 28px 56px -12px rgb(16 24 40 / 0.22);
-		--space: 16px;
 		/* Dashboard content padding: 24px, 20px at <=1100px, 16px at <=760px. */
 		--page-padding: 24px;
 		--table-padding: 8px 12px;

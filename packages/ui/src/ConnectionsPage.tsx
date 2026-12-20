@@ -1,4 +1,3 @@
-import type { Icon } from "@phosphor-icons/react";
 import {
 	ArrowsClockwiseIcon,
 	CaretRightIcon,
@@ -30,7 +29,7 @@ import {
 	sameServerAddress,
 	specificMessage,
 } from "./status";
-import { Tooltip } from "./Tooltip";
+import { IconAction } from "./Tooltip";
 import { colors, elevation, geometry, space, text } from "./tokens.stylex";
 import { UrlText } from "./UrlText";
 
@@ -288,38 +287,42 @@ export function ConnectionsPage() {
 									<div {...stylex.props(local.footerEnd)}>
 										<div {...stylex.props(local.rowIcons)}>
 											{canCheck && !signInFirst && !checkFirst ? (
-												<RowIcon
+												<IconAction
 													label={`Refresh tools for ${c.label}`}
 													tip="Refresh tools"
 													icon={ArrowsClockwiseIcon}
 													disabled={busy}
+													xstyle={local.rowIcon}
 													onClick={() => verify(c)}
 												/>
 											) : null}
 											{canSignIn && !signInFirst ? (
-												<RowIcon
+												<IconAction
 													label={`Sign in again to ${c.label}`}
 													tip="Sign in again"
 													icon={SignInIcon}
 													disabled={busy}
+													xstyle={local.rowIcon}
 													onClick={signIn}
 												/>
 											) : null}
-											<RowIcon
+											<IconAction
 												label={`Test a tool on ${c.label}`}
 												tip="Test tool"
 												icon={FlaskIcon}
 												disabled={busy}
+												xstyle={local.rowIcon}
 												onClick={() =>
 													onDialogChange("test-tool", { connectionId: c.id })
 												}
 											/>
-											<RowIcon
+											<IconAction
 												label={`Disconnect ${c.label}`}
 												tip="Disconnect"
 												icon={LinkBreakIcon}
 												danger
 												disabled={busy}
+												xstyle={local.rowIcon}
 												onClick={() =>
 													confirm({
 														title: `Disconnect ${c.label}?`,
@@ -427,43 +430,6 @@ export function ConnectionsPage() {
 		</>
 	);
 }
-/** A direct row action: a 28px ghost icon button named by its tooltip. */
-function RowIcon({
-	label,
-	tip,
-	icon: IconComponent,
-	danger = false,
-	disabled,
-	onClick,
-}: {
-	label: string;
-	tip: string;
-	icon: Icon;
-	danger?: boolean;
-	disabled: boolean;
-	onClick(): void;
-}) {
-	return (
-		<Tooltip label={tip}>
-			<button
-				type="button"
-				aria-label={label}
-				disabled={disabled}
-				onClick={onClick}
-				{...stylex.props(
-					controls.button,
-					danger ? controls.quietDanger : controls.quiet,
-					controls.small,
-					controls.iconOnly,
-					local.rowIcon,
-				)}
-			>
-				<IconComponent size={16} aria-hidden="true" />
-			</button>
-		</Tooltip>
-	);
-}
-
 const capabilityIcons = {
 	tools: WrenchIcon,
 	resources: FileTextIcon,

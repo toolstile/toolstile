@@ -349,21 +349,6 @@ export const dashboardStyles = stylex.create({
 		flexDirection: { default: "column", [mobile]: "row" },
 		marginLeft: 0,
 	},
-	// The "leaves the app" arrow on Docs and Help, on the icon's top-right shoulder.
-	// A 12px disc cut out of the sidebar surface, clear of the 16px glyph, like the unread dot.
-	externalBadge: {
-		position: "absolute",
-		top: 2,
-		insetInlineEnd: 2,
-		boxSizing: "border-box",
-		width: 12,
-		height: 12,
-		padding: 2,
-		borderRadius: 999,
-		backgroundColor: colors.sidebarSurface,
-		color: colors.muted,
-		pointerEvents: "none",
-	},
 	// Docs and Help move into the account menu on phones.
 	sidebarExternalLink: { display: { default: "grid", [mobile]: "none" } },
 	// Icon-only sidebar link: the navigation items' muted colour, hover fill and selected tint.
@@ -437,14 +422,6 @@ export const dashboardStyles = stylex.create({
 	},
 	muted: { color: colors.muted },
 	numeric: { fontVariantNumeric: "tabular-nums" },
-	tableScroll: {
-		overflow: "auto",
-		maxWidth: "100%",
-		padding: space.s1,
-		borderRadius: geometry.cornerCard,
-		boxShadow: elevation.low,
-		backgroundColor: colors.surface,
-	},
 	table: { borderCollapse: "collapse", width: "100%", textAlign: "left" },
 	// A quiet label row with no rule and no tinted band.
 	tableHead: { backgroundColor: "transparent" },

@@ -5,8 +5,6 @@ import iconUrl from "./assets/toolstile-square.svg?url";
 import touchIconUrl from "./assets/toolstile-touch-180.png?url";
 import { colors, elevation, geometry } from "./tokens.stylex";
 
-export const toolstileIconUrl = iconUrl;
-
 /** Approved padded square mark, shared by each application's document head. */
 export const toolstileIconLinks = [
 	{ rel: "icon", type: "image/png", sizes: "32x32", href: faviconPngUrl },

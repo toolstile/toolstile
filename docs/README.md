@@ -3,10 +3,9 @@
 ## Contributing and maintaining
 
 - [Contributing](../CONTRIBUTING.md): contributor entry point and commit policy
-- [Development](development.md): task lifecycle, interactive server and ownership/recovery
+- [Development](development.md): local development and validation
 - [CI](ci.md): canonical validation gates and workflow policy
 - [Verification](verification.md): fixture behavior, coverage and compatibility limits
-- [Local environment policy](local-environment.md): generic lifecycle adapter and environment helper contracts
 - [Architecture](architecture.md): storage, authority and runtime boundaries
 - [Packages](packages.md): source export contracts; [auth](../packages/auth/README.md) and [gateway](../packages/gateway/README.md) own their detailed APIs
 - [Design](design.md): interface and interaction rules; [artwork](artwork.md) owns asset provenance

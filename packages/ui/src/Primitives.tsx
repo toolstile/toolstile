@@ -221,32 +221,6 @@ export function EmptyState({
 	);
 }
 
-/** @deprecated Use `Section`; `Panel` renders the same flat section. */
-export function Panel({
-	title,
-	icon,
-	description,
-	action,
-	children,
-}: {
-	title: string;
-	icon?: ReactNode;
-	description?: ReactNode;
-	action?: ReactNode;
-	children: ReactNode;
-}) {
-	return (
-		<Section
-			title={title}
-			icon={icon}
-			description={description}
-			action={action}
-		>
-			{children}
-		</Section>
-	);
-}
-
 /** Underlined tab row; the caller keeps the selected tab in validated URL state. */
 export function Tabs<T extends string>({
 	value,

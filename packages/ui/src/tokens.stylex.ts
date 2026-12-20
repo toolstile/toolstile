@@ -82,7 +82,6 @@ export const geometry = stylex.defineVars({
 	cornerDialog: "14px",
 	/** Tags, filled badges, counts, segmented tracks and thumbs, and progress bars. */
 	cornerRound: "999px",
-	spacing: "var(--space)",
 	fontSans: '"IBM Plex Sans", sans-serif',
 	fontMono: '"IBM Plex Mono", monospace',
 });
@@ -124,14 +123,9 @@ export const typeScale = stylex.defineVars({
 	size13: "14px",
 	size14: "14px",
 	size16: "16px",
-	size20: "20px",
-	size28: "28px",
 	leading12: "16px",
 	leading13: "20px",
 	leading14: "20px",
-	leading16: "24px",
-	leading20: "28px",
-	leading28: "34px",
 	trackingTight: "-0.01em",
 	trackingNormal: "0",
 });
@@ -162,18 +156,12 @@ export const size = stylex.defineVars({
 	tab: { default: "36px", [coarse]: "44px" },
 	/** Single-line list rows. */
 	row: "40px",
-	/** Matrix cells. */
-	rowDense: { default: "32px", [coarse]: "44px" },
 	check: { default: "16px", [coarse]: "20px" },
 	icon: "16px",
-	iconLg: "20px",
 	mark: "32px",
 	markSm: "24px",
 	sidebar: "224px",
 	settingsNav: "200px",
-	rail: "220px",
-	contentMax: "1080px",
-	proseMax: "720px",
 	dialogSm: "420px",
 	dialogMd: "560px",
 	dialogLg: "680px",
@@ -192,9 +180,6 @@ export const text = stylex.defineVars({
 	/** UI default: rows, controls, navigation and tables. */
 	body: "14px",
 	bodyLeading: "22px",
-	/** Markdown and long help only. */
-	prose: "14px",
-	proseLeading: "22px",
 	/** Identifiers, badges and timestamps. */
 	meta: "12px",
 	metaLeading: "16px",

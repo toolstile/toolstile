@@ -819,12 +819,6 @@ const styles = stylex.create({
 	},
 	paragraph: { margin: 0, lineHeight: 1.6 },
 	field: { display: "grid", gap: 8, margin: 0 },
-	client: {
-		margin: 0,
-		lineHeight: 1.6,
-		overflowWrap: "anywhere",
-		color: colors.muted,
-	},
 	note: {
 		margin: 0,
 		fontSize: 13,

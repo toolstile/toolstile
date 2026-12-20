@@ -1,10 +1,4 @@
-import {
-	useCallback,
-	useEffect,
-	useRef,
-	useState,
-	useSyncExternalStore,
-} from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 /** Subscribes to a CSS media query; returns false during SSR or without matchMedia. */
 export function useMediaQuery(query: string): boolean {
@@ -72,25 +66,4 @@ export function useVisibilityPoll(
 			if (onFocus) window.removeEventListener("focus", returned);
 		};
 	}, [enabled, intervalMs, onFocus]);
-}
-
-/** Serializes an async UI action so concurrent clicks cannot double-fire. */
-export function useSingleFlight() {
-	const [busy, setBusy] = useState(false);
-	const inFlight = useRef(false);
-	const run = useCallback(
-		async <T>(work: () => Promise<T>): Promise<T | undefined> => {
-			if (inFlight.current) return undefined;
-			inFlight.current = true;
-			setBusy(true);
-			try {
-				return await work();
-			} finally {
-				inFlight.current = false;
-				setBusy(false);
-			}
-		},
-		[],
-	);
-	return { busy, run };
 }
