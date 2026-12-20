@@ -316,8 +316,7 @@ export const layout = stylex.create({
 	},
 	/**
 	 * Single-line row inside a `list`; rows are separated by spacing alone, no dividers. With the
-	 * list's 4px padding the content keeps its 16px (12px on phones) inset. Add
-	 * `listRowInteractive` for the rounded hover wash.
+	 * list's 4px padding the content keeps its 16px (12px on phones) inset.
 	 */
 	listRow: {
 		display: "flex",
@@ -332,13 +331,6 @@ export const layout = stylex.create({
 		fontSize: text.body,
 		lineHeight: text.bodyLeading,
 		borderRadius: geometry.cornerInset,
-	},
-	listRowInteractive: {
-		backgroundColor: {
-			default: "transparent",
-			":hover": colors.hoverOverlay,
-			":focus-visible": colors.hoverOverlay,
-		},
 	},
 	/** Lets a row's trailing actions drop below its text on narrow screens. */
 	listRowWrap: { flexWrap: "wrap" },
@@ -390,20 +382,6 @@ export const layout = stylex.create({
 			backgroundColor: "GrayText",
 			backgroundImage: "none",
 		},
-	},
-	/** Group label inside a list, such as a device above its agents: an inset band, no border. */
-	listGroupHeader: {
-		display: "flex",
-		alignItems: "center",
-		gap: space.s2,
-		minHeight: 36,
-		minWidth: 0,
-		paddingInline: { default: space.s3, [mobile]: space.s2 },
-		borderRadius: geometry.cornerInset,
-		color: colors.muted,
-		fontSize: typeScale.size13,
-		lineHeight: typeScale.leading13,
-		fontWeight: 600,
 	},
 	spinning: {
 		animationName: { default: spin, [reducedMotion]: "none" },

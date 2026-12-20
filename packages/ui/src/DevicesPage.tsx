@@ -26,7 +26,7 @@ import { layout } from "./Layout.styles";
 import { popupClassName, popupStyles } from "./Popup.styles";
 import { EmptyState } from "./Primitives";
 import { StatusBadge } from "./StatusBadge";
-import { Tooltip } from "./Tooltip";
+import { IconAction as BaseIconAction } from "./Tooltip";
 import {
 	colors,
 	elevation,
@@ -303,11 +303,8 @@ function RenameTrigger({
 
 /** A small icon-only action labelled by a tooltip, shown while its row or card is pointed at. */
 function IconAction({
-	label,
-	icon: IconComponent,
 	danger = false,
-	disabled,
-	onClick,
+	...props
 }: {
 	label: string;
 	icon: Icon;
@@ -316,24 +313,11 @@ function IconAction({
 	onClick(): void;
 }) {
 	return (
-		<Tooltip label={label}>
-			<button
-				type="button"
-				aria-label={label}
-				disabled={disabled}
-				onClick={onClick}
-				{...stylex.props(
-					controls.button,
-					danger ? controls.quietDanger : controls.quiet,
-					controls.small,
-					controls.iconOnly,
-					danger ? local.dangerOnHover : local.mutedIcon,
-					local.revealed,
-				)}
-			>
-				<IconComponent size={16} aria-hidden="true" />
-			</button>
-		</Tooltip>
+		<BaseIconAction
+			{...props}
+			danger={danger}
+			xstyle={[danger ? local.dangerOnHover : local.mutedIcon, local.revealed]}
+		/>
 	);
 }
 

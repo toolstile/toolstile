@@ -20,6 +20,7 @@ import { formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { type DiffLine, lineDiff } from "./line-diff";
 import { EmptyState } from "./Primitives";
+import { ReviewPaneState } from "./ReviewPane";
 import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
 import { StatusBadge } from "./StatusBadge";
@@ -290,21 +291,12 @@ export function ToolReviewPanel({
 						!!selected && styles.listWhileReviewing,
 					)}
 				>
-					{current?.error ? (
-						<div role="alert" {...stylex.props(reviewPane.message)}>
-							<p {...stylex.props(reviewPane.errorText)}>{current.error}</p>
-							<button
-								type="button"
-								{...stylex.props(controls.button)}
-								onClick={() => setRevision((value) => value + 1)}
-							>
-								Try again
-							</button>
-						</div>
-					) : !current ? (
-						<p role="status" {...stylex.props(reviewPane.message, layout.meta)}>
-							Loading connections…
-						</p>
+					{current?.error || !current ? (
+						<ReviewPaneState
+							error={current?.error}
+							loadingLabel="Loading connections…"
+							onRetry={() => setRevision((value) => value + 1)}
+						/>
 					) : (
 						<>
 							{active.length ? (
@@ -523,14 +515,12 @@ function ConnectionReview({
 					/>
 				) : null}
 			</header>
-			{!status && latest?.error ? (
-				<div role="alert" {...stylex.props(reviewPane.reviewBody)}>
-					<p {...stylex.props(reviewPane.errorText)}>{latest.error}</p>
-				</div>
-			) : !status ? (
-				<p role="status" {...stylex.props(reviewPane.reviewBody, layout.meta)}>
-					Loading review…
-				</p>
+			{!status ? (
+				<ReviewPaneState
+					variant="detail"
+					error={latest?.error}
+					loadingLabel="Loading review…"
+				/>
 			) : (
 				<div {...stylex.props(reviewPane.reviewBody)}>
 					{status.enabled ? (

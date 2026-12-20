@@ -4,8 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runtimeEnvironment } from "./local-environment.mjs";
-import { reservePort, waitForHealth, waitUntil } from "./test-helpers.mjs";
+import {
+	reservePort,
+	runtimeEnvironment,
+	waitForHealth,
+	waitUntil,
+} from "./test-helpers.mjs";
 
 process.chdir(dirname(dirname(fileURLToPath(import.meta.url))));
 const directory = mkdtempSync(join(tmpdir(), "toolstile-postgres-test-"));

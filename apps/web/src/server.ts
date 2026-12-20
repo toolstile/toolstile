@@ -1,5 +1,5 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
-
+import { legacyRedirect } from "./account-navigation";
 import { isDraining } from "./server/lifecycle";
 
 /** No page of this instance may be framed (clickjacking on consent and settings pages). */
@@ -20,7 +20,8 @@ function withFrameProtection(response: Response) {
 
 export default createServerEntry({
 	async fetch(request, options) {
-		if (new URL(request.url).pathname === "/live")
+		const url = new URL(request.url);
+		if (url.pathname === "/live")
 			return Response.json(
 				{ status: "ok" },
 				{ headers: { "Cache-Control": "no-store" } },
@@ -33,6 +34,13 @@ export default createServerEntry({
 					headers: { "Cache-Control": "no-store", Connection: "close" },
 				},
 			);
+		if (request.method === "GET" || request.method === "HEAD") {
+			const location = legacyRedirect(url);
+			if (location)
+				return withFrameProtection(
+					new Response(null, { status: 307, headers: { Location: location } }),
+				);
+		}
 		return withFrameProtection(await handler.fetch(request, options));
 	},
 });

@@ -43,6 +43,71 @@ export function postgresStatement(
 		),
 	};
 }
+type ClientExecutor = {
+	query<T>(
+		sql: string,
+		params: readonly unknown[],
+	): Promise<{ rows: T[]; rowCount?: number | null }>;
+	raw(
+		sql: string,
+		params: readonly unknown[],
+	): Promise<{
+		rows: unknown[][];
+		fields: { name: string }[];
+		rowCount?: number | null;
+	}>;
+	rollback(): Promise<unknown>;
+};
+
+function createPoolClient(
+	executor: ClientExecutor,
+	releaseConnection: PoolClient["release"],
+): PoolClient {
+	let released = false,
+		active = false;
+	const assert = () => {
+		if (released) throw new Error("Database client has been released");
+	};
+	const track = (sql: string) => {
+		if (/^\s*BEGIN/i.test(sql)) active = true;
+		if (/^\s*(COMMIT|ROLLBACK)/i.test(sql)) active = false;
+	};
+	return {
+		async query<T>(sql: string, params?: unknown[]) {
+			assert();
+			const q = postgresStatement(sql, params);
+			const r = await executor.query<T>(q.sql, q.params);
+			track(sql);
+			return { rows: r.rows, rowCount: r.rowCount ?? r.rows.length };
+		},
+		async raw(sql, params) {
+			assert();
+			const q = postgresStatement(sql, params);
+			const r = await executor.raw(q.sql, q.params);
+			track(sql);
+			const columns = r.fields.map((f) => ({ name: f.name, origin: null }));
+			return {
+				values: r.rows,
+				rows: r.rows.map((row) =>
+					Object.fromEntries(columns.map((c, i) => [c.name, row[i]])),
+				),
+				columns,
+				changes: r.rowCount ?? 0,
+			};
+		},
+		release(error) {
+			if (released) return;
+			released = true;
+			if (active)
+				void executor.rollback().then(
+					() => releaseConnection(error),
+					() => releaseConnection(true),
+				);
+			else releaseConnection(error);
+		},
+	};
+}
+
 export function openDatabase(url: string, options: DatabasePoolOptions = {}) {
 	const { schema: _schema, ...config } = options;
 	let pool: Pool;
@@ -78,55 +143,25 @@ export function openDatabase(url: string, options: DatabasePoolOptions = {}) {
 		const wrap = (
 			executor: Pick<pg.PoolClient, "query">,
 			releaseConnection: PoolClient["release"],
-		): PoolClient => {
-			let released = false,
-				active = false;
-			const assert = () => {
-				if (released) throw new Error("Database client has been released");
-			};
-			const track = (sql: string) => {
-				if (/^\s*BEGIN/i.test(sql)) active = true;
-				if (/^\s*(COMMIT|ROLLBACK)/i.test(sql)) active = false;
-			};
-			return {
-				async query<T>(sql: string, params?: unknown[]) {
-					assert();
-					const q = postgresStatement(sql, params);
-					const r = await executor.query(q.sql, q.params);
-					track(sql);
-					return { rows: r.rows as T[], rowCount: r.rowCount ?? r.rows.length };
+		): PoolClient =>
+			createPoolClient(
+				{
+					async query<T>(sql: string, params: readonly unknown[]) {
+						const r = await executor.query(sql, [...params]);
+						return { rows: r.rows as T[], rowCount: r.rowCount };
+					},
+					async raw(sql, params) {
+						const r = await executor.query({
+							text: sql,
+							values: [...params],
+							rowMode: "array",
+						});
+						return { rows: r.rows, fields: r.fields, rowCount: r.rowCount };
+					},
+					rollback: () => executor.query("ROLLBACK"),
 				},
-				async raw(sql, params) {
-					assert();
-					const q = postgresStatement(sql, params);
-					const r = await executor.query({
-						text: q.sql,
-						values: q.params,
-						rowMode: "array",
-					});
-					track(sql);
-					const columns = r.fields.map((f) => ({ name: f.name, origin: null }));
-					return {
-						values: r.rows,
-						rows: r.rows.map((row) =>
-							Object.fromEntries(columns.map((c, i) => [c.name, row[i]])),
-						),
-						columns,
-						changes: r.rowCount ?? 0,
-					};
-				},
-				release(error) {
-					if (released) return;
-					released = true;
-					if (active)
-						void executor.query("ROLLBACK").then(
-							() => releaseConnection(error),
-							() => releaseConnection(true),
-						);
-					else releaseConnection(error);
-				},
-			};
-		};
+				releaseConnection,
+			);
 		const root = wrap(native as unknown as pg.PoolClient, () => {});
 		pool = {
 			...root,
@@ -162,51 +197,23 @@ export function openDatabase(url: string, options: DatabasePoolOptions = {}) {
 			await previous;
 			return release;
 		}
-		const client = (unlock: () => void): PoolClient => {
-			let released = false,
-				active = false;
-			const assert = () => {
-				if (released) throw new Error("Database client has been released");
-			};
-			const track = (sql: string) => {
-				if (/^\s*BEGIN/i.test(sql)) active = true;
-				if (/^\s*(COMMIT|ROLLBACK)/i.test(sql)) active = false;
-			};
-			return {
-				async query<T>(sql: string, params?: unknown[]) {
-					assert();
-					await native.waitReady;
-					const q = postgresStatement(sql, params);
-					const r = await native.query<T>(q.sql, q.params);
-					track(sql);
-					return { rows: r.rows, rowCount: r.affectedRows || r.rows.length };
-				},
-				async raw(sql, params) {
-					assert();
-					await native.waitReady;
-					const q = postgresStatement(sql, params);
-					const r = await native.query<unknown[]>(q.sql, q.params, {
-						rowMode: "array",
-					});
-					track(sql);
-					const columns = r.fields.map((f) => ({ name: f.name, origin: null }));
-					return {
-						rows: r.rows.map((row) =>
-							Object.fromEntries(columns.map((c, i) => [c.name, row[i]])),
-						),
-						values: r.rows,
-						columns,
-						changes: r.affectedRows ?? 0,
-					};
-				},
-				release() {
-					if (released) return;
-					released = true;
-					if (active) void native.query("ROLLBACK").finally(unlock);
-					else unlock();
-				},
-			};
+		const pgliteExecutor: ClientExecutor = {
+			async query<T>(sql: string, params: readonly unknown[]) {
+				await native.waitReady;
+				const r = await native.query<T>(sql, [...params]);
+				return { rows: r.rows, rowCount: r.affectedRows || r.rows.length };
+			},
+			async raw(sql, params) {
+				await native.waitReady;
+				const r = await native.query<unknown[]>(sql, [...params], {
+					rowMode: "array",
+				});
+				return { rows: r.rows, fields: r.fields, rowCount: r.affectedRows };
+			},
+			rollback: () => native.query("ROLLBACK"),
 		};
+		const client = (unlock: () => void): PoolClient =>
+			createPoolClient(pgliteExecutor, () => unlock());
 		pool = {
 			async query<T>(sql: string, params?: unknown[]) {
 				const release = await acquire();

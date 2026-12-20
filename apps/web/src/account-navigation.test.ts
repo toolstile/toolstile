@@ -6,7 +6,7 @@ import {
 	safeLocalReturnTo,
 	validateLocalReturnTo,
 } from "../../../packages/ui/src/AccountNavigation";
-import { legacyDashboardHref } from "./account-navigation";
+import { legacyDashboardHref, legacyRedirect } from "./account-navigation";
 
 describe("general account navigation", () => {
 	it.each([
@@ -176,5 +176,43 @@ describe("general account navigation", () => {
 			),
 		).toBe("/app/activity?filter=failed&page=2&pageSize=25");
 		expect(legacyDashboardHref("/instance", "")).toBe("/app/settings/instance");
+	});
+	it("normalizes trailing slashes and preserves safe query strings in legacyRedirect", () => {
+		for (const [input, expected] of [
+			["https://toolstile.invalid/access", "/app/access"],
+			["https://toolstile.invalid/access/", "/app/access"],
+			["https://toolstile.invalid/connections/", "/app/connections"],
+			[
+				"https://toolstile.invalid/connections/?filter=active&page=2",
+				"/app/connections?filter=active&page=2",
+			],
+			[
+				"https://toolstile.invalid/activity///?filter=failed&dialog=debug&code=hidden",
+				"/app/activity?filter=failed",
+			],
+			["https://toolstile.invalid/devices/", "/app/devices"],
+			["https://toolstile.invalid/instance/", "/app/settings/instance"],
+			["https://toolstile.invalid/settings/", "/app/settings"],
+			[
+				"https://toolstile.invalid/settings/security/?tab=keys",
+				"/app/settings/security?tab=keys",
+			],
+			["https://toolstile.invalid/recover-account", "/auth/recover-account"],
+			[
+				"https://toolstile.invalid/recover-account/?email=a%40example.test&returnTo=%2Fapp%2Fconnections",
+				"/auth/recover-account?returnTo=%2Fapp%2Fconnections&email=a%40example.test",
+			],
+		] as const) {
+			expect(legacyRedirect(new URL(input))).toBe(expected);
+		}
+		for (const input of [
+			"https://toolstile.invalid/",
+			"https://toolstile.invalid///",
+			"https://toolstile.invalid/app/connections",
+			"https://toolstile.invalid/access/extra",
+			"https://toolstile.invalid/mcp",
+		]) {
+			expect(legacyRedirect(new URL(input))).toBeUndefined();
+		}
 	});
 });

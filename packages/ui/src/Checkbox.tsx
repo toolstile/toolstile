@@ -70,22 +70,6 @@ export function CheckboxField({
 	);
 }
 
-/** A non-interactive checked box for legends and keys. */
-export function CheckboxSample({ inherited = false }: { inherited?: boolean }) {
-	return (
-		<span
-			aria-hidden="true"
-			{...stylex.props(
-				styles.box,
-				inherited ? styles.inherited : styles.checked,
-				styles.sample,
-			)}
-		>
-			<CheckIcon size={12} weight="bold" {...stylex.props(styles.indicator)} />
-		</span>
-	);
-}
-
 /** The mark pops in from a little smaller as the box fills. */
 const pop = stylex.keyframes({
 	from: { opacity: 0, transform: "scale(0.5)" },
@@ -147,7 +131,6 @@ const styles = stylex.create({
 		cursor: "not-allowed",
 		opacity: 0.5,
 	},
-	sample: { cursor: "default" },
 	field: {
 		display: "flex",
 		alignItems: "flex-start",

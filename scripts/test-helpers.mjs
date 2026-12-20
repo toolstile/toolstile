@@ -48,3 +48,30 @@ export const cookieHeader = (response) =>
 		.getSetCookie()
 		.map((v) => v.split(";")[0])
 		.join("; ");
+
+const runtimeKeys = [
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TMPDIR",
+	"TMP",
+	"TEMP",
+	"LANG",
+	"LC_ALL",
+	"TERM",
+	"COLORTERM",
+	"CI",
+	"FNM_MULTISHELL_PATH",
+	"FNM_DIR",
+	"PNPM_HOME",
+];
+
+export function runtimeEnvironment(source = process.env) {
+	return Object.fromEntries(
+		runtimeKeys
+			.filter((key) => source[key] !== undefined)
+			.map((key) => [key, source[key]]),
+	);
+}

@@ -15,7 +15,7 @@
     "test:binary": "node scripts/test-binary.mjs",
     "check": "tsc --noEmit",
     "test": "bun --no-env-file node_modules/vitest/vitest.mjs run",
-    "test:local": "bun --no-env-file scripts/test-local.mjs",
+    "test:local": "bun --no-env-file scripts/test-postgres.mjs",
     "db:generate": "vp run -F @toolstile/web db:generate",
     "db:migrate": "vp run -F @toolstile/web db:migrate",
     "bootstrap": "vp run -F @toolstile/web bootstrap",

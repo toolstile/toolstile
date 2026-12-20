@@ -23,6 +23,7 @@ import { controls } from "./Control.styles";
 import { formatExpiry, formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { EmptyState, Pagination } from "./Primitives";
+import { ReviewPaneState } from "./ReviewPane";
 import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
 import { SearchField } from "./SearchField";
@@ -303,21 +304,12 @@ export function ApprovalPanel({
 							}
 						/>
 					</div>
-					{current?.error ? (
-						<div role="alert" {...stylex.props(reviewPane.message)}>
-							<p {...stylex.props(reviewPane.errorText)}>{current.error}</p>
-							<button
-								type="button"
-								{...stylex.props(controls.button)}
-								onClick={() => setRevision((value) => value + 1)}
-							>
-								Try again
-							</button>
-						</div>
-					) : !current ? (
-						<p role="status" {...stylex.props(reviewPane.message, layout.meta)}>
-							Loading approval requests…
-						</p>
+					{current?.error || !current ? (
+						<ReviewPaneState
+							error={current?.error}
+							loadingLabel="Loading approval requests…"
+							onRetry={() => setRevision((value) => value + 1)}
+						/>
 					) : requests.length ? (
 						<ul {...stylex.props(reviewPane.list)}>
 							{requests.map((request) => {
@@ -595,17 +587,16 @@ function ApprovalReview({
 				</h2>
 				{state ? <StatusBadge status={state.label} tone={state.tone} /> : null}
 			</header>
-			{!request && detail?.error ? (
-				<div role="alert" {...stylex.props(reviewPane.reviewBody)}>
-					<p {...stylex.props(reviewPane.errorText)}>
-						This request is unavailable or you no longer have access.{" "}
-						{detail.error}
-					</p>
-				</div>
-			) : !request ? (
-				<p role="status" {...stylex.props(reviewPane.reviewBody, layout.meta)}>
-					Loading request…
-				</p>
+			{!request ? (
+				<ReviewPaneState
+					variant="detail"
+					error={
+						detail?.error
+							? `This request is unavailable or you no longer have access. ${detail.error}`
+							: undefined
+					}
+					loadingLabel="Loading request…"
+				/>
 			) : (
 				<div {...stylex.props(reviewPane.reviewBody)}>
 					<p {...stylex.props(layout.muted)}>{state?.detail}</p>

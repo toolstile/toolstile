@@ -41,7 +41,7 @@ jobs:
       # The gateway still supports Node.js (its undici dispatcher path); remove this
       # step when that support ends.
       - name: Complete PostgreSQL suite on Node.js
-        run: node scripts/test-local.mjs
+        run: node scripts/test-postgres.mjs
   # Every push to main that passes checks replaces the rolling edge pre-release.
   edge-version:
     if: github.event_name == 'push'
