@@ -139,4 +139,51 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("tool review store", () => {
 			read: live[0].digest,
 		});
 	});
+	it("baselines and accepts many tools at once, all or nothing", async () => {
+		await store.services.setToolReview(actor, { connectionId, enabled: false });
+		const many = Array.from({ length: 60 }, (_, index) =>
+			observeTool({ name: `tool_${index}`, inputSchema: {} }),
+		);
+		// A server listing a name twice baselines its first version.
+		live = [
+			...many,
+			observeTool({ name: "tool_0", description: "Later", inputSchema: {} }),
+		];
+		await store.services.setToolReview(actor, { connectionId, enabled: true });
+		const baseline = (await review())?.reviewed;
+		expect(baseline?.size).toBe(60);
+		expect(baseline?.get("tool_0")).toBe(many[0].digest);
+
+		const changed = many.map((tool) =>
+			observeTool({ name: tool.name, description: "Changed", inputSchema: {} }),
+		);
+		await (await review())?.observe(changed);
+		const accept = changed.map(({ name, digest }) => ({ name, digest }));
+		// One version that was never observed refuses the whole acceptance.
+		await expect(
+			store.services.acceptToolChanges(actor, {
+				connectionId,
+				tools: [...accept, { name: "tool_5", digest: "f".repeat(64) }],
+			}),
+		).rejects.toThrow(/tool_5 changed again/);
+		expect((await review())?.reviewed.get("tool_1")).toBe(many[1].digest);
+
+		await store.services.acceptToolChanges(actor, {
+			connectionId,
+			tools: accept,
+		});
+		const reviewed = (await review())?.reviewed;
+		expect(
+			changed.every((tool) => reviewed?.get(tool.name) === tool.digest),
+		).toBe(true);
+		// The superseded definitions of accepted tools are gone.
+		expect(
+			(
+				await pool.query(
+					`select count(*)::int as n from tool_definitions where "connectionId"=$1`,
+					[connectionId],
+				)
+			).rows[0].n,
+		).toBe(60);
+	});
 });

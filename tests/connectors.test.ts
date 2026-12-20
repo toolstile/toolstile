@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
 	createConnectorService,
@@ -305,5 +305,47 @@ describe("catalog entries, logos, search and fields", () => {
 					]),
 				),
 			).toThrow("UPSTREAM_OAUTH_CLIENTS");
+	});
+
+	it("fingerprints requests with a key derived for that purpose only", async () => {
+		const key = randomBytes(32).toString("hex");
+		const svc = createConnectorService({
+			source: { read: async () => ({ entries: [] }) as never },
+			key,
+			authorize: async () => {},
+			preview: async () => {
+				throw new Error("unused");
+			},
+			create: async () => {
+				throw new Error("unused");
+			},
+		});
+		const input = {
+			requestId: randomUUID(),
+			url: "https://mcp.example.test/mcp",
+			authentication: "headers" as const,
+			headers: { Authorization: "Bearer a" },
+		};
+		const { fingerprint } = (
+			await svc.prepare({ userId: "u", scopeId: "u" }, input)
+		).request;
+		const body = JSON.stringify({
+			url: input.url,
+			authentication: input.authentication,
+			transport: null,
+			headers: input.headers,
+		});
+		const subkey = createHmac("sha256", Buffer.from(key, "hex"))
+			.update("toolstile/connector-request/v1")
+			.digest();
+		expect(fingerprint).toBe(
+			createHmac("sha256", subkey).update(body).digest("hex"),
+		);
+		expect(fingerprint).not.toBe(
+			createHmac("sha256", key)
+				.update("connector-request:")
+				.update(body)
+				.digest("hex"),
+		);
 	});
 });

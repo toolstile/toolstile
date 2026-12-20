@@ -186,3 +186,60 @@ it.each(["none", "tool", "rpc"])(
 		}
 	},
 );
+
+it("redacts long hostile strings in bounded time", () => {
+	// A long user:password run without `@` once backtracked quadratically (about 30 s here).
+	const hostile = `http://${"a:".repeat(200_000)}`;
+	const started = performance.now();
+	const value = boundedDebugPayload({
+		arguments: { text: hostile },
+		result: {
+			link: "see https://user:hunter2@example.test/path",
+			// A credential that starts inside the budget is still found and redacted.
+			tail: `${"x".repeat(7_990)} https://me:${"p".repeat(3_000)}@host/`,
+		},
+	});
+	expect(performance.now() - started).toBeLessThan(1_000);
+	const json = JSON.stringify(value);
+	expect(json).not.toContain("hunter2");
+	expect(json).toContain("https://[redacted]@example.test/path");
+	expect(json).not.toContain("pppp");
+	expect(value.truncated).toBe(true);
+});
+
+it("drops a credential cut at the redaction margin after earlier redactions shrink the text", () => {
+	// Three long tokens shrink once redacted, which would pull a URL cut at the end of
+	// the redacted prefix back inside the budget with its password still readable.
+	const tokens = Array.from(
+		{ length: 3 },
+		(_, index) => `access_token=${String(index).repeat(2_500)}&`,
+	).join("");
+	// The URL starts 40 characters before the redacted prefix ends, its `@` beyond it.
+	const filler = "y".repeat(12_056 - tokens.length);
+	const value = boundedDebugPayload({
+		arguments: {},
+		result: {
+			text: `${tokens}${filler}https://admin:HUNTER2${"z".repeat(64)}@db/`,
+		},
+	});
+	const json = JSON.stringify(value);
+	expect(json).not.toContain("HUNTER2");
+	expect(value.truncated).toBe(true);
+});
+
+it("drops a cut credential that redactions which lengthen the text push right", () => {
+	// Short `code` values grow when redacted, moving the end of a cut credential right.
+	const tokens = Array.from(
+		{ length: 3 },
+		(_, index) => `access_token=${String(index).repeat(2_500)}&`,
+	).join("");
+	const filler = "y".repeat(12_096 - 4_096 + 16 - tokens.length);
+	const value = boundedDebugPayload({
+		arguments: {},
+		result: {
+			text: `${tokens}${filler}https://admin:HUNTER2${"&code=a".repeat(580)}@db/`,
+		},
+	});
+	expect(JSON.stringify(value)).not.toContain("HUNTER2");
+	expect(value.truncated).toBe(true);
+});

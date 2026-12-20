@@ -49,6 +49,10 @@ export function createConnectorService(options: {
 		request: ConnectorRequest,
 	): Promise<z.infer<typeof connectionCreatedView>>;
 }) {
+	// A subkey for this purpose only, so the instance key is never used directly here.
+	const fingerprintKey = createHmac("sha256", Buffer.from(options.key, "hex"))
+		.update("toolstile/connector-request/v1")
+		.digest();
 	async function catalog(actor: Actor) {
 		await options.authorize(actor);
 		return (await options.source.read()).entries;
@@ -62,8 +66,7 @@ export function createConnectorService(options: {
 		const headers = Object.fromEntries(
 			Object.entries(input.headers).sort(([a], [b]) => a.localeCompare(b)),
 		);
-		const fingerprint = createHmac("sha256", options.key)
-			.update("connector-request:")
+		const fingerprint = createHmac("sha256", fingerprintKey)
 			.update(
 				JSON.stringify({
 					url: input.url,

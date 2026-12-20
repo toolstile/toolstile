@@ -79,6 +79,10 @@ export const toolApprovals = pgTable(
 			.where(sql`${t.status} in ('pending','approved','claimed')`),
 		index("tool_approval_scope_status").on(t.scopeId, t.status, t.createdAt),
 		index("tool_approval_expiry").on(t.expiresAt),
+		// Retention cleanup deletes settled requests by age.
+		index("tool_approval_terminal_age")
+			.on(sql`coalesce(${t.settledAt}, ${t.createdAt})`)
+			.where(sql`${t.status} not in ('pending','approved','claimed')`),
 	],
 );
 export const grants = pgTable(
@@ -208,7 +212,8 @@ export const instanceSettings = pgTable("instance_settings", {
 	id: text().primaryKey(),
 	recoveryWindowDays: integer().notNull().default(7),
 	registrationPolicy: text().notNull().default("invite-only"),
-	allowPrivateNetwork: boolean().notNull().default(true),
+	// Only saved settings write this row; until then the mode decides (network.ts).
+	allowPrivateNetwork: boolean().notNull().default(false),
 	telemetryEnabled: boolean().notNull().default(true),
 	activityRetentionDays: integer().notNull().default(30),
 	payloadRetentionHours: integer().notNull().default(24),
@@ -256,6 +261,8 @@ export const debugPayloads = pgTable(
 	(t) => [
 		index("debug_payload_session").on(t.sessionId),
 		index("debug_payload_expiry").on(t.expiresAt),
+		index("debug_payload_scope_created_at").on(t.scopeId, t.createdAt),
+		index("debug_payload_created_at").on(t.createdAt),
 	],
 );
 export { setupProgress } from "./setup-schema";

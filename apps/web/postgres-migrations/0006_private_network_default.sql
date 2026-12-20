@@ -1,0 +1,1 @@
+ALTER TABLE "instance_settings" ALTER COLUMN "allowPrivateNetwork" SET DEFAULT false;

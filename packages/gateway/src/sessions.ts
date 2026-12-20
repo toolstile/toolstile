@@ -405,9 +405,9 @@ export async function liveConnection(
 	message: string,
 ) {
 	await runtime.authenticate?.();
-	const current = (await runtime.connections()).find(
-		(source) => source.id === expected.id,
-	);
+	const current = runtime.connection
+		? await runtime.connection(expected.id)
+		: (await runtime.connections()).find((source) => source.id === expected.id);
 	if (
 		!current ||
 		upstreamIdentity(current) !== expected.identity ||

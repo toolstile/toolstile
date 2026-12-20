@@ -40,11 +40,38 @@ import {
 	withNavigationCounts,
 } from "@toolstile/ui/shell";
 import { useToastFeedback } from "@toolstile/ui/toast";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import {
+	type ComponentType,
+	lazy,
+	type ReactNode,
+	Suspense,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { AccountRedirect } from "./AccountRedirect";
 import { useAccountSession } from "./account-session";
-import { CatalogDialog } from "./CatalogDialog";
 import { createInstanceClient, DashboardAppContext } from "./dashboard-context";
+
+type CatalogDialogProps = { onClose(): void; onUnavailable(): void };
+
+// A chunk that fails to load closes the catalog and reports it instead of
+// unmounting the dashboard.
+function CatalogUnavailable({ onUnavailable }: CatalogDialogProps) {
+	useEffect(onUnavailable, [onUnavailable]);
+	return null;
+}
+
+// Loaded when the catalog first opens; most visits never open it.
+const CatalogDialog = lazy(
+	(): Promise<{ default: ComponentType<CatalogDialogProps> }> =>
+		import("./CatalogDialog").then(
+			(module) => ({ default: module.CatalogDialog }),
+			() => ({ default: CatalogUnavailable }),
+		),
+);
 
 const destinations = {
 	connections: "/app/connections",
@@ -223,6 +250,18 @@ export function DashboardApp({
 		{},
 	);
 	const closeDialogs = () => setDialogs({});
+	// A dialog the catalog opened in its place stays open.
+	const closeCatalog = useCallback(
+		() => setDialogs((current) => (current.catalog ? {} : current)),
+		[setDialogs],
+	);
+	const catalogUnavailable = useCallback(() => {
+		closeCatalog();
+		notify(
+			"The catalog could not load. Reload the page to try again.",
+			"error",
+		);
+	}, [closeCatalog, notify]);
 	const reload = useCallback(async () => {
 		const identity = session.userId;
 		if (!identity || activeIdentity.current !== identity) return;
@@ -283,6 +322,38 @@ export function DashboardApp({
 		session.userId ?? "",
 	);
 	const navigation = withNavigationCounts(extraNavigation, navigationCounts);
+	const userId = session.userId ?? "";
+	// A stable value: pages re-render for their data, not for every dashboard render.
+	const appContext = useMemo(
+		() =>
+			data && {
+				data,
+				userId,
+				isCurrentUser: (identity: string) =>
+					activeIdentity.current === identity,
+				reload,
+				instanceApi,
+				connectors,
+				endpoint,
+				openDialog: (
+					modal: DashboardDialog,
+					selection?: DashboardDialogSelection,
+				) => setDialogs({ modal, selection }),
+				accountAction: dialogs.accountAction,
+				onAccountAction: (accountAction: LocalDialogs["accountAction"]) =>
+					setDialogs({ accountAction }),
+			},
+		[
+			data,
+			userId,
+			reload,
+			instanceApi,
+			connectors,
+			endpoint,
+			setDialogs,
+			dialogs.accountAction,
+		],
+	);
 	// Keep the dashboard mounted for navigation after the initial authenticated snapshot.
 	const sidebar = {
 		section,
@@ -311,7 +382,7 @@ export function DashboardApp({
 			</AccountSessionBoundary>
 		);
 	if (!data && (loading || !loadError)) return <AuthLoading />;
-	if (!data)
+	if (!data || !appContext)
 		return (
 			<AuthLoading
 				error={
@@ -324,22 +395,8 @@ export function DashboardApp({
 		page !== undefined &&
 		operatorSettingsPages.includes(page) &&
 		!data.user.operator;
-	const userId = session.userId ?? "";
 	return (
-		<DashboardAppContext.Provider
-			value={{
-				data,
-				userId,
-				isCurrentUser: (identity) => activeIdentity.current === identity,
-				reload,
-				instanceApi,
-				connectors,
-				endpoint,
-				openDialog: (modal, selection) => setDialogs({ modal, selection }),
-				accountAction: dialogs.accountAction,
-				onAccountAction: (accountAction) => setDialogs({ accountAction }),
-			}}
-		>
+		<DashboardAppContext.Provider value={appContext}>
 			<DashboardShell
 				onBrowseConnectors={() => setDialogs({ catalog: true })}
 				accessNavigation={{
@@ -490,12 +547,12 @@ export function DashboardApp({
 					children
 				)}
 				{dialogs.catalog ? (
-					<CatalogDialog
-						// A dialog the catalog opened in its place stays open.
-						onClose={() =>
-							setDialogs((current) => (current.catalog ? {} : current))
-						}
-					/>
+					<Suspense fallback={null}>
+						<CatalogDialog
+							onClose={closeCatalog}
+							onUnavailable={catalogUnavailable}
+						/>
+					</Suspense>
 				) : null}
 			</DashboardShell>
 		</DashboardAppContext.Provider>

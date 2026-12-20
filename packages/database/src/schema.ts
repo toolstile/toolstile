@@ -211,44 +211,53 @@ export const upstreamOAuthFlows = pgTable("upstream_oauth_flows", {
 	consumedAt: dateTime(),
 });
 // Schema for the pinned Better Auth 1.7.11 MCP and JWT plugins.
-export const oauthClient = pgTable("oauthClient", {
-	id: text().primaryKey(),
-	clientId: text().notNull().unique(),
-	clientSecret: text(),
-	clientDiscoveryId: text(),
-	disabled: boolean().default(false),
-	skipConsent: boolean(),
-	enableEndSession: boolean(),
-	subjectType: text(),
-	scopes: json().$type<string[]>(),
-	clientCredentialsScopes: json().$type<string[]>().default([]),
-	userId: text().references(() => user.id),
-	createdAt: dateTime(),
-	updatedAt: dateTime(),
-	name: text(),
-	uri: text(),
-	icon: text(),
-	contacts: json().$type<string[]>(),
-	tos: text(),
-	policy: text(),
-	softwareId: text(),
-	softwareVersion: text(),
-	softwareStatement: text(),
-	redirectUris: json().$type<string[]>().notNull(),
-	postLogoutRedirectUris: json().$type<string[]>(),
-	backchannelLogoutUri: text(),
-	backchannelLogoutSessionRequired: boolean(),
-	tokenEndpointAuthMethod: text(),
-	applicationType: text(),
-	jwks: text(),
-	jwksUri: text(),
-	grantTypes: json().$type<string[]>(),
-	responseTypes: json().$type<string[]>(),
-	requirePKCE: boolean(),
-	dpopBoundAccessTokens: boolean().default(false),
-	referenceId: text(),
-	metadata: json(),
-});
+export const oauthClient = pgTable(
+	"oauthClient",
+	{
+		id: text().primaryKey(),
+		clientId: text().notNull().unique(),
+		clientSecret: text(),
+		clientDiscoveryId: text(),
+		disabled: boolean().default(false),
+		skipConsent: boolean(),
+		enableEndSession: boolean(),
+		subjectType: text(),
+		scopes: json().$type<string[]>(),
+		clientCredentialsScopes: json().$type<string[]>().default([]),
+		userId: text().references(() => user.id),
+		createdAt: dateTime(),
+		updatedAt: dateTime(),
+		name: text(),
+		uri: text(),
+		icon: text(),
+		contacts: json().$type<string[]>(),
+		tos: text(),
+		policy: text(),
+		softwareId: text(),
+		softwareVersion: text(),
+		softwareStatement: text(),
+		redirectUris: json().$type<string[]>().notNull(),
+		postLogoutRedirectUris: json().$type<string[]>(),
+		backchannelLogoutUri: text(),
+		backchannelLogoutSessionRequired: boolean(),
+		tokenEndpointAuthMethod: text(),
+		applicationType: text(),
+		jwks: text(),
+		jwksUri: text(),
+		grantTypes: json().$type<string[]>(),
+		responseTypes: json().$type<string[]>(),
+		requirePKCE: boolean(),
+		dpopBoundAccessTokens: boolean().default(false),
+		referenceId: text(),
+		metadata: json(),
+	},
+	(t) => [
+		// Maintenance sweeps abandoned dynamic registrations (not CIMD) by age.
+		index("oauth_client_unclaimed_created_at")
+			.on(t.createdAt)
+			.where(sql`${t.clientDiscoveryId} is null`),
+	],
+);
 export const oauthResource = pgTable("oauthResource", {
 	id: text().primaryKey(),
 	identifier: text().notNull().unique(),
@@ -277,62 +286,89 @@ export const oauthClientResource = pgTable("oauthClientResource", {
 	metadata: json(),
 	createdAt: dateTime(),
 });
-export const oauthRefreshToken = pgTable("oauthRefreshToken", {
-	id: text().primaryKey(),
-	token: text().notNull().unique(),
-	clientId: text()
-		.notNull()
-		.references(() => oauthClient.clientId),
-	sessionId: text().references(() => session.id, { onDelete: "set null" }),
-	userId: text()
-		.notNull()
-		.references(() => user.id),
-	referenceId: text(),
-	authorizationCodeId: text(),
-	resources: json().$type<string[]>(),
-	requestedUserInfoClaims: json().$type<string[]>(),
-	expiresAt: dateTime().notNull(),
-	createdAt: dateTime().notNull(),
-	revoked: dateTime(),
-	rotatedAt: dateTime(),
-	rotationReplayResponse: text(),
-	rotationReplayExpiresAt: dateTime(),
-	authTime: dateTime(),
-	confirmation: json(),
-	scopes: json().$type<string[]>().notNull(),
-});
-export const oauthAccessToken = pgTable("oauthAccessToken", {
-	id: text().primaryKey(),
-	token: text().notNull().unique(),
-	clientId: text()
-		.notNull()
-		.references(() => oauthClient.clientId),
-	sessionId: text().references(() => session.id, { onDelete: "set null" }),
-	userId: text().references(() => user.id),
-	referenceId: text(),
-	authorizationCodeId: text(),
-	resources: json().$type<string[]>(),
-	requestedUserInfoClaims: json().$type<string[]>(),
-	refreshId: text().references(() => oauthRefreshToken.id),
-	expiresAt: dateTime().notNull(),
-	createdAt: dateTime().notNull(),
-	revoked: dateTime(),
-	confirmation: json(),
-	scopes: json().$type<string[]>().notNull(),
-});
-export const oauthConsent = pgTable("oauthConsent", {
-	id: text().primaryKey(),
-	clientId: text()
-		.notNull()
-		.references(() => oauthClient.clientId),
-	userId: text().references(() => user.id),
-	referenceId: text(),
-	resources: json().$type<string[]>(),
-	requestedUserInfoClaims: json().$type<string[]>(),
-	scopes: json().$type<string[]>().notNull(),
-	createdAt: dateTime().notNull(),
-	updatedAt: dateTime().notNull(),
-});
+export const oauthRefreshToken = pgTable(
+	"oauthRefreshToken",
+	{
+		id: text().primaryKey(),
+		token: text().notNull().unique(),
+		clientId: text()
+			.notNull()
+			.references(() => oauthClient.clientId),
+		sessionId: text().references(() => session.id, { onDelete: "set null" }),
+		userId: text()
+			.notNull()
+			.references(() => user.id),
+		referenceId: text(),
+		authorizationCodeId: text(),
+		resources: json().$type<string[]>(),
+		requestedUserInfoClaims: json().$type<string[]>(),
+		expiresAt: dateTime().notNull(),
+		createdAt: dateTime().notNull(),
+		revoked: dateTime(),
+		rotatedAt: dateTime(),
+		rotationReplayResponse: text(),
+		rotationReplayExpiresAt: dateTime(),
+		authTime: dateTime(),
+		confirmation: json(),
+		scopes: json().$type<string[]>().notNull(),
+	},
+	(t) => [
+		index("oauth_refresh_token_expires_at").on(t.expiresAt),
+		index("oauth_refresh_token_client_id").on(t.clientId),
+		index("oauth_refresh_token_reference_id").on(t.referenceId),
+		index("oauth_refresh_token_user_id").on(t.userId),
+	],
+);
+export const oauthAccessToken = pgTable(
+	"oauthAccessToken",
+	{
+		id: text().primaryKey(),
+		token: text().notNull().unique(),
+		clientId: text()
+			.notNull()
+			.references(() => oauthClient.clientId),
+		sessionId: text().references(() => session.id, { onDelete: "set null" }),
+		userId: text().references(() => user.id),
+		referenceId: text(),
+		authorizationCodeId: text(),
+		resources: json().$type<string[]>(),
+		requestedUserInfoClaims: json().$type<string[]>(),
+		refreshId: text().references(() => oauthRefreshToken.id),
+		expiresAt: dateTime().notNull(),
+		createdAt: dateTime().notNull(),
+		revoked: dateTime(),
+		confirmation: json(),
+		scopes: json().$type<string[]>().notNull(),
+	},
+	(t) => [
+		index("oauth_access_token_expires_at").on(t.expiresAt),
+		index("oauth_access_token_refresh_id").on(t.refreshId),
+		index("oauth_access_token_client_id").on(t.clientId),
+		index("oauth_access_token_reference_id").on(t.referenceId),
+		index("oauth_access_token_user_id").on(t.userId),
+	],
+);
+export const oauthConsent = pgTable(
+	"oauthConsent",
+	{
+		id: text().primaryKey(),
+		clientId: text()
+			.notNull()
+			.references(() => oauthClient.clientId),
+		userId: text().references(() => user.id),
+		referenceId: text(),
+		resources: json().$type<string[]>(),
+		requestedUserInfoClaims: json().$type<string[]>(),
+		scopes: json().$type<string[]>().notNull(),
+		createdAt: dateTime().notNull(),
+		updatedAt: dateTime().notNull(),
+	},
+	(t) => [
+		index("oauth_consent_client_id").on(t.clientId),
+		index("oauth_consent_reference_id").on(t.referenceId),
+		index("oauth_consent_user_id").on(t.userId),
+	],
+);
 export const oauthClientAssertion = pgTable("oauthClientAssertion", {
 	id: text().primaryKey(),
 	expiresAt: dateTime().notNull(),
@@ -346,17 +382,24 @@ export const jwks = pgTable("jwks", {
 	alg: text(),
 	crv: text(),
 });
-export const oauthFlowSelection = pgTable("oauth_flow_selection", {
-	id: text().primaryKey(),
-	sessionId: text()
-		.notNull()
-		.references(() => session.id, { onDelete: "cascade" }),
-	userId: text()
-		.notNull()
-		.references(() => user.id, { onDelete: "cascade" }),
-	referenceId: text().notNull(),
-	expiresAt: dateTime().notNull(),
-});
+export const oauthFlowSelection = pgTable(
+	"oauth_flow_selection",
+	{
+		id: text().primaryKey(),
+		sessionId: text()
+			.notNull()
+			.references(() => session.id, { onDelete: "cascade" }),
+		userId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		referenceId: text().notNull(),
+		expiresAt: dateTime().notNull(),
+	},
+	(t) => [
+		index("oauth_flow_selection_expires_at").on(t.expiresAt),
+		index("oauth_flow_selection_reference_id").on(t.referenceId),
+	],
+);
 /**
  * Better Auth's device authorization model (RFC 8628, `deviceCode`): `toolstile auth login`
  * prints a user code that a signed-in browser approves, with no callback URL.

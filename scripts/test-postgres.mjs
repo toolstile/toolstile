@@ -117,6 +117,25 @@ try {
 	for (const result of migrations)
 		if (result.status === "rejected") throw result.reason;
 	await migrate();
+	// A server deployment refuses private networks until an operator allows them; the suite's
+	// upstream fixtures listen on loopback, so this instance allows them from the start.
+	execFileSync(
+		"docker",
+		[
+			"exec",
+			container,
+			"psql",
+			"-h",
+			"127.0.0.1",
+			"-U",
+			"postgres",
+			"-v",
+			"ON_ERROR_STOP=1",
+			"-c",
+			`insert into instance_settings(id,"allowPrivateNetwork") values('instance',true) on conflict(id) do update set "allowPrivateNetwork"=true`,
+		],
+		{ stdio: "pipe" },
+	);
 	if (!process.argv.includes("--migrations-only")) {
 		const entry = resolve("apps/web/.output/server/index.mjs");
 		if (!existsSync(entry))

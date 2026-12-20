@@ -183,6 +183,12 @@ export interface Runtime {
 	): Promise<void>;
 	/** Fresh authorized descriptors, including sources supplied to inspect(). */
 	connections(): Promise<Upstream[]>;
+	/**
+	 * The one descriptor `connections()` would list with this id, or undefined. Live checks use
+	 * it to read only that connection; its identity, rules and tool review must match the
+	 * listed descriptor (`namespace` may be left out).
+	 */
+	connection?(id: string): Promise<Upstream | undefined>;
 	admit(operation: Operation): Promise<void>;
 	record(
 		operation: Operation,
@@ -201,6 +207,11 @@ export interface Runtime {
 		start?: { check(): Promise<void>; spawn(): void },
 	): Promise<void>;
 	fetch?: typeof fetch;
+	/**
+	 * `fetch` applies `validateDestination`'s policy to every request it sends (and pins the
+	 * validated addresses), so upstream requests are not validated a second time first.
+	 */
+	fetchEnforcesDestination?: boolean;
 	/** Required for approval-gated tools; without it they fail closed. */
 	approvals?: RuntimeApprovals;
 	/** A short next step (such as a dashboard link) appended to a refusal the agent sees. */
@@ -369,6 +380,48 @@ const addressed = (upstream: Named, value: string) =>
 	value.startsWith(aliasPrefix(upstream.id));
 const names = (upstream: Named, value: string, name: string) =>
 	value === exposedName(upstream, name) || value === alias(upstream.id, name);
+/** The upstream name a readable `<namespace>__<name>` value names on this connection, or
+ * undefined for a legacy alias (resolved from the catalog) or a name it cannot be. */
+const readableName = (upstream: Named, value: string) => {
+	if (!upstream.namespace || !value.startsWith(`${upstream.namespace}__`))
+		return undefined;
+	const name = value.slice(upstream.namespace.length + 2);
+	return name && exposedName(upstream, name) === value ? name : undefined;
+};
+/** How many connections a list request reads at once. */
+const LIST_CONCURRENCY = 6;
+/**
+ * `work` for each item, at most LIST_CONCURRENCY at once, with results in item order. Every
+ * started call settles before this does; the first failure in item order is then thrown.
+ */
+async function inOrder<T, R>(
+	items: readonly T[],
+	work: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results: PromiseSettledResult<R>[] = new Array(items.length);
+	let next = 0,
+		failed = false;
+	async function worker() {
+		while (!failed && next < items.length) {
+			const index = next++;
+			try {
+				results[index] = {
+					status: "fulfilled",
+					value: await work(items[index]),
+				};
+			} catch (reason) {
+				results[index] = { status: "rejected", reason };
+				failed = true;
+			}
+		}
+	}
+	await Promise.all(
+		Array.from({ length: Math.min(LIST_CONCURRENCY, items.length) }, worker),
+	);
+	for (const result of results)
+		if (result?.status === "rejected") throw result.reason;
+	return results.map((result) => (result as PromiseFulfilledResult<R>).value);
+}
 /** An explicit block names the original; refuse its name before any upstream lookup. */
 const blockedAlias = (upstream: Upstream, kind: Kind, value: string) =>
 	upstream.rules.some((rule) =>
@@ -734,10 +787,6 @@ export async function openUpstream(
 				}
 			};
 			const guardedFetch: typeof fetch = async (input, init) => {
-				const destination = new URL(
-					input instanceof Request ? input.url : String(input),
-				);
-				await runtime.validateDestination(destination);
 				// A redirect cannot carry stored credentials to a second destination.
 				const contentType = new Headers(init?.headers).get("content-type");
 				const payload: unknown =
@@ -757,6 +806,22 @@ export async function openUpstream(
 					(payload === null || typeof payload !== "object")
 				)
 					throw new Error("Unsupported upstream request body");
+				const message =
+					payload && typeof payload === "object"
+						? (payload as WireMessage)
+						: undefined;
+				// A policy-enforcing fetch validates (and pins) each request itself. An approved
+				// call is still checked first, because its approval is spent before it is sent: a
+				// refused address invalidates the approval instead of consuming it.
+				if (
+					!runtime.fetchEnforcesDestination ||
+					(message?.method === "tools/call" &&
+						toolDecision(upstream.rules, String(message.params?.name)) ===
+							"approval")
+				)
+					await runtime.validateDestination(
+						new URL(input instanceof Request ? input.url : String(input)),
+					);
 				// Cleanup may follow revocation: it only terminates the captured session,
 				// still validates its destination, and never admits another operation.
 				if (init?.method === "DELETE")
@@ -792,7 +857,7 @@ export async function openUpstream(
 				fetch: guardedFetch,
 				authProvider: upstream.authProvider,
 			};
-			await assertExpected();
+			// authorizeOpen() has just confirmed the connection; only the address check ran since.
 			transport =
 				upstream.transport === "sse"
 					? new SSEClientTransport(url, options)
@@ -1356,23 +1421,24 @@ export async function testAgentTool(
 			name,
 			refusalReason(upstream.rules, "tools", name),
 		);
-	const tool = (
-		await dashboardCheck(upstream, () =>
-			catalog(runtime, upstream, "tools", true, signal),
-		)
-	).find((tool) => tool.name === name);
-	if (!tool) throw new Error("Tool unavailable");
-	if (!(await reviewedTools(upstream, [tool])).length)
-		return deny(runtime, upstream.id, "tools/call", name, "unreviewed");
 	let result: Awaited<ReturnType<Client["callTool"]>>;
 	try {
+		// One session finds the live definition, checks its review and runs it.
 		result = await dashboardCheck(upstream, () =>
 			invoke(
 				runtime,
 				upstream,
 				"tools/call",
 				name,
-				(client) => client.callTool({ name, arguments: arguments_ }),
+				async (client) => {
+					const tool = (await readCatalog(client, "tools")).find(
+						(item) => item.name === name,
+					);
+					if (!tool) throw new Error("Tool unavailable");
+					if (!(await reviewedTools(upstream, [tool])).length)
+						await deny(runtime, upstream.id, "tools/call", name, "unreviewed");
+					return client.callTool({ name, arguments: arguments_ });
+				},
 				undefined,
 				signal,
 			),
@@ -1527,45 +1593,45 @@ function createGatewayServer(
 		};
 	}
 	async function listEntries(kind: Kind) {
-		const entries: CatalogEntry[] = [];
-		for (const upstream of await runtime.connections()) {
-			if (
-				!upstream.rules.some(
-					(r) =>
-						r.full ||
-						r.allow[kind].length ||
-						(kind === "tools" && r.requireApproval?.length),
+		const lists = await inOrder(
+			await runtime.connections(),
+			async (upstream) => {
+				if (
+					!upstream.rules.some(
+						(r) =>
+							r.full ||
+							r.allow[kind].length ||
+							(kind === "tools" && r.requireApproval?.length),
+					)
 				)
-			)
-				continue;
-			const listed = (await catalog(runtime, upstream, kind)).filter((item) =>
-				permitted(
-					upstream.rules,
-					kind,
-					kind === "resources"
-						? catalogField(item, "uri")
-						: catalogField(item, "name"),
-				),
-			);
-			for (const item of kind === "tools"
-				? await reviewedTools(upstream, listed)
-				: listed) {
-				const name =
-					kind === "resources"
-						? catalogField(item, "uri")
-						: catalogField(item, "name");
-				entries.push(
-					kind === "resources"
+					return [];
+				const listed = (await catalog(runtime, upstream, kind)).filter((item) =>
+					permitted(
+						upstream.rules,
+						kind,
+						kind === "resources"
+							? catalogField(item, "uri")
+							: catalogField(item, "name"),
+					),
+				);
+				return (
+					kind === "tools" ? await reviewedTools(upstream, listed) : listed
+				).map((item): CatalogEntry => {
+					const name =
+						kind === "resources"
+							? catalogField(item, "uri")
+							: catalogField(item, "name");
+					return kind === "resources"
 						? { ...item, uri: resourceAlias(upstream.id, name) }
 						: {
 								...item,
 								name: exposedName(upstream, name),
 								title: `${upstream.label} / ${item.title ?? name}`,
-							},
-				);
-			}
-		}
-		return entries;
+							};
+				});
+			},
+		);
+		return lists.flat();
 	}
 	on("tools/list", async () => ({
 		tools: [
@@ -1577,35 +1643,34 @@ function createGatewayServer(
 		resources: (await listEntries("resources")) as unknown as Resource[],
 	}));
 	on("resources/templates/list", async () => {
-		const templates: ResourceTemplateType[] = [];
-		for (const upstream of await runtime.connections()) {
-			if (!upstream.rules.some((r) => r.full || r.allow.resources.length))
-				continue;
-			for (const item of await catalog(
-				runtime,
-				upstream,
-				"resourceTemplates",
-			)) {
-				if (
-					!permitted(
-						upstream.rules,
-						"resources",
-						catalogField(item, "uriTemplate"),
+		const lists = await inOrder(
+			await runtime.connections(),
+			async (upstream) => {
+				if (!upstream.rules.some((r) => r.full || r.allow.resources.length))
+					return [];
+				return (await catalog(runtime, upstream, "resourceTemplates"))
+					.filter((item) =>
+						permitted(
+							upstream.rules,
+							"resources",
+							catalogField(item, "uriTemplate"),
+						),
 					)
-				)
-					continue;
-				templates.push({
-					...item,
-					uriTemplate: resourceTemplateAlias(
-						upstream.id,
-						catalogField(item, "uriTemplate"),
-					),
-					name: catalogField(item, "name"),
-					title: `${upstream.label} / ${item.title ?? item.name}`,
-				} as ResourceTemplateType);
-			}
-		}
-		return { resourceTemplates: templates };
+					.map(
+						(item) =>
+							({
+								...item,
+								uriTemplate: resourceTemplateAlias(
+									upstream.id,
+									catalogField(item, "uriTemplate"),
+								),
+								name: catalogField(item, "name"),
+								title: `${upstream.label} / ${item.title ?? item.name}`,
+							}) as ResourceTemplateType,
+					);
+			},
+		);
+		return { resourceTemplates: lists.flat() };
 	});
 	on("prompts/list", async () => ({
 		prompts: (await listEntries("prompts")) as unknown as Prompt[],
@@ -1623,33 +1688,29 @@ function createGatewayServer(
 					req.params.name,
 					"blocked",
 				);
-			const tools = await catalog(runtime, upstream, "tools", true);
-			const tool = tools.find((t) =>
-				names(upstream, req.params.name, catalogField(t, "name")),
-			);
-			if (!tool) continue;
-			const name = catalogField(tool, "name") as string;
-			if (!permitted(upstream.rules, "tools", name))
+			// A readable name says which tool it is; a legacy alias is resolved from the catalog.
+			let name = readableName(upstream, req.params.name),
+				live: CatalogEntry | undefined;
+			if (name === undefined) {
+				live = (await catalog(runtime, upstream, "tools", true)).find((t) =>
+					names(upstream, req.params.name, catalogField(t, "name")),
+				);
+				if (!live) continue;
+				name = catalogField(live, "name") as string;
+			}
+			const tool = name;
+			if (!permitted(upstream.rules, "tools", tool))
 				await deny(
 					runtime,
 					upstream.id,
 					"tools/call",
 					req.params.name,
-					refusalReason(upstream.rules, "tools", name),
+					refusalReason(upstream.rules, "tools", tool),
 				);
-			// The live definition is checked on every call, so a change made after the agent
-			// listed tools cannot run until it is reviewed.
-			if (!(await reviewedTools(upstream, [tool])).length)
-				await deny(
-					runtime,
-					upstream.id,
-					"tools/call",
-					req.params.name,
-					"unreviewed",
-				);
+			if (live) await reviewedOrDenied(upstream, req.params.name, live);
 			// Gated calls forward only the reviewed name and arguments; requester _meta and
 			// task augmentation would be unreviewed inputs.
-			const gated = toolDecision(upstream.rules, name) === "approval";
+			const gated = toolDecision(upstream.rules, tool) === "approval";
 			if (gated && "task" in req.params)
 				throw new ApprovalUnsupportedError(
 					"Approval-gated tools cannot run as tasks",
@@ -1659,12 +1720,22 @@ function createGatewayServer(
 					runtime,
 					upstream,
 					"tools/call",
-					name,
+					tool,
 					async (client) => {
+						// The live definition is checked on every call, in the session that runs it, so
+						// a change made after the agent listed tools cannot run until it is reviewed.
+						if (upstream.toolReview && !live) {
+							const current = (await readCatalog(client, "tools")).find(
+								(item) => catalogField(item, "name") === tool,
+							);
+							if (!current)
+								throw new Error("Tool unavailable or access denied");
+							await reviewedOrDenied(upstream, req.params.name, current);
+						}
 						const result = await client.callTool(
 							gated
-								? { name, arguments: req.params.arguments }
-								: { ...req.params, name },
+								? { name: tool, arguments: req.params.arguments }
+								: { ...req.params, name: tool },
 							interactionOptions(),
 						);
 						return {
@@ -1683,6 +1754,15 @@ function createGatewayServer(
 		}
 		throw new Error("Tool unavailable or access denied");
 	});
+	/** Refuses a tool whose live definition is not the reviewed one. */
+	async function reviewedOrDenied(
+		upstream: Upstream,
+		requested: string,
+		tool: CatalogEntry,
+	) {
+		if (!(await reviewedTools(upstream, [tool])).length)
+			await deny(runtime, upstream.id, "tools/call", requested, "unreviewed");
+	}
 	on("prompts/get", async (req) => {
 		for (const upstream of await runtime.connections()) {
 			if (!addressed(upstream, req.params.name)) continue;
@@ -1695,32 +1775,32 @@ function createGatewayServer(
 					"blocked",
 					"prompts",
 				);
-			const prompts = await catalog(runtime, upstream, "prompts", true);
-			const prompt = prompts.find((t) =>
-				names(upstream, req.params.name, catalogField(t, "name")),
-			);
-			if (!prompt) continue;
-			if (!permitted(upstream.rules, "prompts", catalogField(prompt, "name")))
+			let name = readableName(upstream, req.params.name);
+			if (name === undefined) {
+				const prompt = (await catalog(runtime, upstream, "prompts", true)).find(
+					(t) => names(upstream, req.params.name, catalogField(t, "name")),
+				);
+				if (!prompt) continue;
+				name = catalogField(prompt, "name") as string;
+			}
+			const prompt = name;
+			if (!permitted(upstream.rules, "prompts", prompt))
 				await deny(
 					runtime,
 					upstream.id,
 					"prompts/get",
 					req.params.name,
-					refusalReason(
-						upstream.rules,
-						"prompts",
-						catalogField(prompt, "name") as string,
-					),
+					refusalReason(upstream.rules, "prompts", prompt),
 					"prompts",
 				);
 			return invoke(
 				runtime,
 				upstream,
 				"prompts/get",
-				catalogField(prompt, "name"),
+				prompt,
 				async (client) => {
 					const result = await client.getPrompt(
-						{ ...req.params, name: catalogField(prompt, "name") },
+						{ ...req.params, name: prompt },
 						interactionOptions(),
 					);
 					return {
@@ -1782,20 +1862,16 @@ function createGatewayServer(
 				if (!addressed(upstream, ref.name)) continue;
 				if (blockedAlias(upstream, "prompts", ref.name))
 					return deny(runtime, upstream.id, "completion/complete", ref.name);
-				target = (await catalog(runtime, upstream, "prompts", true)).find(
-					(item) => names(upstream, ref.name, catalogField(item, "name")),
-				)?.name;
+				target =
+					readableName(upstream, ref.name) ??
+					(await catalog(runtime, upstream, "prompts", true)).find((item) =>
+						names(upstream, ref.name, catalogField(item, "name")),
+					)?.name;
 			} else {
 				target = originalResource(upstream.id, ref.uri);
 				if (!target) continue;
 				if (!permitted(upstream.rules, "resources", target))
 					return deny(runtime, upstream.id, "completion/complete", target);
-				if (
-					!(await catalog(runtime, upstream, "resourceTemplates", true)).some(
-						(item) => item.uriTemplate === target,
-					)
-				)
-					continue;
 			}
 			if (!target || !permitted(upstream.rules, kind, target))
 				return deny(runtime, upstream.id, "completion/complete", target ?? "");
@@ -1806,6 +1882,14 @@ function createGatewayServer(
 				"completion/complete",
 				target,
 				async (client) => {
+					// Only a template the server lists completes; checked in the session that asks.
+					if (
+						kind === "resources" &&
+						!(await readCatalog(client, "resourceTemplates")).some(
+							(item) => item.uriTemplate === resolvedTarget,
+						)
+					)
+						throw new Error("Completion unavailable or access denied");
 					if (!client.getServerCapabilities()?.completions)
 						throw new Error("Upstream completion is unavailable");
 					const result = await client.complete({

@@ -13,7 +13,7 @@ import type {
 	ToolReviewStatus,
 	ToolReviewSummary,
 } from "@toolstile/api/tool-review-contract";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { ConnectionMark } from "./ConnectionMark";
 import { controls } from "./Control.styles";
 import { formatFullDate, formatRelative } from "./format";
@@ -707,6 +707,15 @@ function ConnectionReview({
 /** The new definition, as a diff against the accepted one when there is one. */
 function Definition({ change }: { change: ToolChange }) {
 	const [full, setFull] = useState(false);
+	const previous = change.previous?.snapshot;
+	// The line diff is quadratic in the definitions' length; compute it once per version.
+	const diff = useMemo(
+		() =>
+			previous && change.snapshot && !full
+				? lineDiff(previous, change.snapshot)
+				: undefined,
+		[previous, change.snapshot, full],
+	);
 	if (!change.snapshot)
 		return (
 			<p {...stylex.props(layout.meta)}>
@@ -714,10 +723,6 @@ function Definition({ change }: { change: ToolChange }) {
 				server.
 			</p>
 		);
-	const diff =
-		change.previous?.snapshot && !full
-			? lineDiff(change.previous.snapshot, change.snapshot)
-			: undefined;
 	return (
 		<div {...stylex.props(styles.definition)}>
 			{diff ? (

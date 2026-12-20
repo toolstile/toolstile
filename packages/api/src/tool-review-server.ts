@@ -295,24 +295,22 @@ export function createToolReviewStore<A extends Actor = Actor>(
 			canReview,
 			reviewedCount: count?.n ?? 0,
 			pendingCount: count?.waiting ?? 0,
-			pending: rows.map(
-				(row): ToolChange => ({
-					name: row.name,
-					digest: row.digest,
-					...(row.snapshot ? { snapshot: row.snapshot } : {}),
-					observedAt: row.observedAt.toISOString(),
-					...(row.previousDigest
-						? {
-								previous: {
-									digest: row.previousDigest,
-									...(row.previousSnapshot
-										? { snapshot: row.previousSnapshot }
-										: {}),
-								},
-							}
-						: {}),
-				}),
-			),
+			pending: rows.map((row): ToolChange => ({
+				name: row.name,
+				digest: row.digest,
+				...(row.snapshot ? { snapshot: row.snapshot } : {}),
+				observedAt: row.observedAt.toISOString(),
+				...(row.previousDigest
+					? {
+							previous: {
+								digest: row.previousDigest,
+								...(row.previousSnapshot
+									? { snapshot: row.previousSnapshot }
+									: {}),
+							},
+						}
+					: {}),
+			})),
 		};
 	}
 	/** This connection's review key, then authorization (the host's fences are already held). */
@@ -393,29 +391,29 @@ export function createToolReviewStore<A extends Actor = Actor>(
 					const accepted = baseline
 						.filter((tool) => tool.digest !== "unrepresentable")
 						.slice(0, MAX_OBSERVED);
-					for (const tool of accepted) {
+					if (accepted.length) {
+						// One statement each; the first entry for a name is kept, as before.
+						const baselineJson = JSON.stringify(
+							accepted.map((tool) => ({
+								id: randomUUID(),
+								name: tool.name,
+								digest: tool.digest,
+								snapshot: tool.snapshot ?? null,
+							})),
+						);
 						await tx.query(
 							`insert into ${definitions} (id, "scopeId", "connectionId", name, digest, snapshot)
-\t\t\t\t\t\tvalues ($1, $2, $3, $4, $5, $6) on conflict ("connectionId", name, digest) do nothing`,
-							[
-								randomUUID(),
-								actor.scopeId,
-								input.connectionId,
-								tool.name,
-								tool.digest,
-								tool.snapshot ?? null,
-							],
+							select i.value->>'id', $1, $2, i.value->>'name', i.value->>'digest', i.value->>'snapshot'
+							from jsonb_array_elements($3::jsonb) with ordinality i order by i.ordinality
+							on conflict ("connectionId", name, digest) do nothing`,
+							[actor.scopeId, input.connectionId, baselineJson],
 						);
 						await tx.query(
 							`insert into ${reviews} ("scopeId", "connectionId", name, digest, "reviewedBy")
-\t\t\t\t\t\tvalues ($1, $2, $3, $4, $5) on conflict ("connectionId", name) do nothing`,
-							[
-								actor.scopeId,
-								input.connectionId,
-								tool.name,
-								tool.digest,
-								actor.userId,
-							],
+							select $1, $2, i.value->>'name', i.value->>'digest', $3
+							from jsonb_array_elements($4::jsonb) with ordinality i order by i.ordinality
+							on conflict ("connectionId", name) do nothing`,
+							[actor.scopeId, input.connectionId, actor.userId, baselineJson],
 						);
 					}
 					await options.record?.(tx, a, {
@@ -445,41 +443,44 @@ export function createToolReviewStore<A extends Actor = Actor>(
 						throw new ORPCError("CONFLICT", {
 							message: "Tool review is off for this connection",
 						});
-					for (const tool of input.tools) {
-						const {
-							rows: [observed],
-						} = await tx.query(
-							`select 1 from ${definitions} where "scopeId" = $1 and "connectionId" = $2
-\t\t\t\t\t\tand name = $3 and digest = $4`,
-							[actor.scopeId, input.connectionId, tool.name, tool.digest],
-						);
-						// Only a version Toolstile observed can be accepted; anything else was never shown.
-						if (!observed)
-							throw new ORPCError("CONFLICT", {
-								message: `${tool.name} changed again; reload and review the latest version`,
-							});
-					}
-					const accepted: string[] = [];
-					for (const tool of input.tools) {
-						await tx.query(
-							`insert into ${reviews} ("scopeId", "connectionId", name, digest, "reviewedBy")
-\t\t\t\t\t\tvalues ($1, $2, $3, $4, $5) on conflict ("connectionId", name)
-\t\t\t\t\t\tdo update set digest = excluded.digest, "reviewedBy" = excluded."reviewedBy",
-\t\t\t\t\t\t\t"reviewedAt" = clock_timestamp()`,
-							[
-								actor.scopeId,
-								input.connectionId,
-								tool.name,
-								tool.digest,
-								actor.userId,
-							],
-						);
-						await tx.query(
-							`delete from ${definitions} where "connectionId" = $1 and name = $2 and digest <> $3`,
-							[input.connectionId, tool.name, tool.digest],
-						);
-						accepted.push(tool.name);
-					}
+					const toolsJson = JSON.stringify(input.tools);
+					// Only a version Toolstile observed can be accepted; anything else was never shown.
+					const {
+						rows: [unobserved],
+					} = await tx.query<{ name: string }>(
+						`select i.value->>'name' as name
+						from jsonb_array_elements($3::jsonb) with ordinality i
+						where not exists (select 1 from ${definitions} d where d."scopeId" = $1 and d."connectionId" = $2
+							and d.name = i.value->>'name' and d.digest = i.value->>'digest')
+						order by i.ordinality limit 1`,
+						[actor.scopeId, input.connectionId, toolsJson],
+					);
+					if (unobserved)
+						throw new ORPCError("CONFLICT", {
+							message: `${unobserved.name} changed again; reload and review the latest version`,
+						});
+					// The last version given for a name is the one accepted.
+					const latest = JSON.stringify([
+						...new Map(
+							input.tools.map((tool) => [tool.name, tool] as const),
+						).values(),
+					]);
+					await tx.query(
+						`insert into ${reviews} ("scopeId", "connectionId", name, digest, "reviewedBy")
+						select $1, $2, i.value->>'name', i.value->>'digest', $3
+						from jsonb_array_elements($4::jsonb) i
+						on conflict ("connectionId", name)
+						do update set digest = excluded.digest, "reviewedBy" = excluded."reviewedBy",
+							"reviewedAt" = clock_timestamp()`,
+						[actor.scopeId, input.connectionId, actor.userId, latest],
+					);
+					await tx.query(
+						`delete from ${definitions} d where d."connectionId" = $1
+						and exists (select 1 from jsonb_array_elements($2::jsonb) i
+							where i.value->>'name' = d.name and i.value->>'digest' <> d.digest)`,
+						[input.connectionId, latest],
+					);
+					const accepted = input.tools.map((tool) => tool.name);
 					await options.record?.(tx, a, {
 						kind: "accepted",
 						connectionId: input.connectionId,

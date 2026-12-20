@@ -589,23 +589,47 @@ export function createApprovalStore<A extends Actor = Actor>(
 	};
 	/**
 	 * Host maintenance: expire every scope's lapsed requests, clear any terminal payload, then
-	 * delete terminal metadata older than the host's retention.
+	 * delete terminal metadata older than the host's retention. Each statement changes at most
+	 * `batch` rows and repeats up to `batches` times; the next run continues.
 	 */
-	async function cleanup(historyDays = 30) {
+	async function cleanup(
+		historyDays = 30,
+		{ batch = 1000, batches = 10 } = {},
+	) {
 		if (!Number.isInteger(historyDays) || historyDays < 1 || historyDays > 3650)
 			throw new Error("Approval history retention must be 1 to 3650 days");
-		const { rowCount } =
-			await pool.query(`update ${table} set status = 'expired', "encryptedRequest" = null, "settledAt" = clock_timestamp()
-\t\t\twhere status in ${active} and "expiresAt" <= clock_timestamp()`);
+		async function batched(
+			condition: string,
+			change: string,
+			values: unknown[] = [],
+		) {
+			let total = 0;
+			for (let round = 0; round < batches; round++) {
+				// The outer condition is checked again on each row, so a concurrent change wins.
+				const { rowCount } = await pool.query(
+					`${change} where id in (select id from ${table} where ${condition} limit ${batch}) and ${condition}`,
+					values,
+				);
+				total += rowCount ?? 0;
+				if ((rowCount ?? 0) < batch) break;
+			}
+			return total;
+		}
+		const expired = await batched(
+			`status in ${active} and "expiresAt" <= clock_timestamp()`,
+			`update ${table} set status = 'expired', "encryptedRequest" = null, "settledAt" = clock_timestamp()`,
+		);
 		// Defensive: no terminal row may keep a payload.
-		await pool.query(`update ${table} set "encryptedRequest" = null
-\t\t\twhere "encryptedRequest" is not null and status not in ${active}`);
-		const { rowCount: deleted } = await pool.query(
-			`delete from ${table} where status not in ${active}
-\t\t\t\tand coalesce("settledAt", "createdAt") < clock_timestamp() - $1::double precision * interval '1 day'`,
+		await batched(
+			`"encryptedRequest" is not null and status not in ${active}`,
+			`update ${table} set "encryptedRequest" = null`,
+		);
+		const deleted = await batched(
+			`status not in ${active} and coalesce("settledAt", "createdAt") < clock_timestamp() - $1::double precision * interval '1 day'`,
+			`delete from ${table}`,
 			[historyDays],
 		);
-		return { expired: rowCount ?? 0, deleted: deleted ?? 0 };
+		return { expired, deleted };
 	}
 	return { runtime, services, cleanup, consume };
 }
