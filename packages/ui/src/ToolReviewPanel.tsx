@@ -85,9 +85,11 @@ export function ToolReviewPanel({
 	scopeKey: string;
 }) {
 	const [revision, setRevision] = useScopedState(scopeKey, 0);
+	// A change reloads the list in place, so rows and a focused switch stay put.
 	const { current } = useLoaded<ToolReviewSummary>({
 		scope: scopeKey,
-		key: String(revision),
+		key: "summary",
+		revision,
 		load: () => api.toolReviewSummary(),
 		failure: failure("Tool reviews could not be loaded."),
 	});

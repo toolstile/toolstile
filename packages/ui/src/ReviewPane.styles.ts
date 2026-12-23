@@ -91,6 +91,8 @@ export const reviewPane = stylex.create({
 		borderColor: "transparent",
 		boxShadow: "none",
 		color: "transparent",
+		// High contrast would drop the fill and show the hidden labels.
+		forcedColorAdjust: "none",
 		animationName: { default: pulse, [reducedMotion]: "none" },
 		animationDuration: "1.4s",
 		animationIterationCount: "infinite",

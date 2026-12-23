@@ -183,10 +183,12 @@ export function ApprovalPanel({
 		page: view.page,
 	};
 	const [revision, setRevision] = useScopedState(scopeKey, 0);
-	const listKey = JSON.stringify([status, query.trim(), page, revision]);
+	const listKey = JSON.stringify([status, query.trim(), page]);
+	// A decision reloads the same list in place; a new filter, search or page loads new rows.
 	const { current } = useLoaded<ApprovalList>({
 		scope: scopeKey,
 		key: listKey,
+		revision,
 		load: () => {
 			const trimmed = query.trim();
 			return api.listApprovals({
@@ -210,7 +212,8 @@ export function ApprovalPanel({
 	// Reuse the main list's total when already showing unfiltered pending page 1.
 	const loadedPendingCount = useLoaded<number>({
 		scope: scopeKey,
-		key: `pending:${revision}`,
+		key: "pending",
+		revision,
 		load: showingDefaultPending
 			? undefined
 			: () =>
@@ -442,11 +445,12 @@ function ApprovalRowContent({
 			: statuses[request.status]
 		: undefined;
 	// Inside the Pending tab every row is pending; the age says enough.
+	// Loading rows draw a badge slot wherever the tab's rows show a status.
 	const showState =
-		!!state && (filter !== "pending" || state !== statuses.pending);
+		filter !== "pending" || (!!state && state !== statuses.pending);
 	const waiting = request
 		? request.status === "pending" && !expired(request)
-		: filter === "pending";
+		: filter === "pending" || filter === "all";
 	return (
 		<>
 			{request ? (
@@ -490,9 +494,13 @@ function ApprovalRowContent({
 					</span>
 				</span>
 			</span>
-			{state && showState ? (
+			{!showState ? null : state ? (
 				<StatusBadge status={state.label} tone={state.tone} />
-			) : null}
+			) : (
+				<StatusBadge status="" tone="neutral">
+					<PlaceholderLine width={4} />
+				</StatusBadge>
+			)}
 			{/* One quiet time column: when it was asked, and for pending requests when it
 			    lapses. Under two hours left is worth noticing, so it becomes a status. */}
 			<span {...stylex.props(styles.rowWhen)}>

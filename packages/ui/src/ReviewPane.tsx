@@ -59,15 +59,20 @@ export function ReviewPaneState(
 	);
 }
 
-/** A placeholder bar inside a real row's text line; `width` is in ems of that line. */
+/**
+ * A placeholder bar inside a real row's text line; `width` is in ems of that line. The outer
+ * span holds the line box, also when a flex parent makes it an item.
+ */
 export function PlaceholderLine({ width }: { width: number }) {
 	return (
-		<span
-			{...stylex.props(
-				reviewPane.placeholder,
-				reviewPane.placeholderLine,
-				reviewPane.placeholderWidth(width),
-			)}
-		/>
+		<span>
+			<span
+				{...stylex.props(
+					reviewPane.placeholder,
+					reviewPane.placeholderLine,
+					reviewPane.placeholderWidth(width),
+				)}
+			/>
+		</span>
 	);
 }

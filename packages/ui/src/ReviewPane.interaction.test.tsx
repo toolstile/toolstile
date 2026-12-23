@@ -10,7 +10,7 @@ import {
 	renderDom,
 	setupDomCleanup,
 } from "./test-helpers";
-import { ApprovalPanel } from "./ApprovalPanel";
+import { ApprovalPanel, type ApprovalView } from "./ApprovalPanel";
 import { reviewPane } from "./ReviewPane.styles";
 import { ToolReviewPanel } from "./ToolReviewPanel";
 
@@ -74,6 +74,7 @@ function expectInertPlaceholder(placeholder: HTMLElement | null) {
 
 async function mountApprovals(
 	listApprovals: () => Promise<ApprovalList>,
+	view: ApprovalView = {},
 ): Promise<HTMLElement> {
 	const api = {
 		listApprovals,
@@ -83,7 +84,7 @@ async function mountApprovals(
 	const { container } = await renderDom(
 		<ApprovalPanel
 			api={api as never}
-			view={{}}
+			view={view}
 			onViewChange={() => undefined}
 			renderLink={link}
 			scopeKey="user-1"
@@ -133,7 +134,38 @@ describe("review list loading", () => {
 	});
 
 	it("keeps the card's top inset when an empty list drops the card", () => {
-		expect(reviewPane.panelFlat.paddingTop).toBe(reviewPane.panel.padding);
+		type Box = {
+			padding?: unknown;
+			paddingBlock?: unknown;
+			paddingTop?: unknown;
+		};
+		const top = (style: Box) =>
+			style.paddingTop ?? style.paddingBlock ?? style.padding;
+		expect(top(reviewPane.panelFlat as Box)).toBeDefined();
+		expect(top(reviewPane.panelFlat as Box)).toBe(top(reviewPane.panel as Box));
+	});
+
+	it("draws compact placeholder buttons while a request is under review", async () => {
+		const container = await mountApprovals(() => new Promise(() => undefined), {
+			approvalId: "r1",
+		});
+		const { placeholder, rows } = loadingParts(container);
+		expect(rows).toHaveLength(3);
+		expect(placeholder?.textContent).toBe("");
+	});
+
+	it("draws a status badge slot on tabs whose rows show a status", async () => {
+		const pending = await mountApprovals(() => new Promise(() => undefined));
+		expect(
+			loadingParts(pending).placeholder?.querySelectorAll("[title]"),
+		).toHaveLength(0);
+		document.body.innerHTML = "";
+		const history = await mountApprovals(() => new Promise(() => undefined), {
+			status: "history",
+		});
+		expect(
+			loadingParts(history).placeholder?.querySelectorAll("[title]"),
+		).toHaveLength(3);
 	});
 
 	it("stops the placeholder pulse for reduced motion", () => {
@@ -193,5 +225,99 @@ describe("review list loading", () => {
 		expect(container.querySelector('[role="status"]')).toBeNull();
 		expect(container.querySelector("h3")?.textContent).toContain("Review on");
 		expect(container.querySelectorAll('[role="switch"]')).toHaveLength(1);
+	});
+
+	it("keeps tool review rows and the focused switch while a change reloads", async () => {
+		const reload = deferred<ToolReviewSummary>();
+		let calls = 0;
+		const api = {
+			toolReviewSummary: () => {
+				calls += 1;
+				return calls === 1
+					? Promise.resolve({
+							connections: [
+								{
+									connectionId: "c1",
+									label: "Tracker",
+									enabled: false,
+									pending: 0,
+								},
+							],
+						})
+					: reload.promise;
+			},
+			toolReviewStatus: () => new Promise(() => undefined),
+			setToolReview: () => Promise.resolve(undefined),
+			acceptToolChanges: () => new Promise(() => undefined),
+		};
+		const { container } = await renderDom(
+			<ToolReviewPanel
+				api={api as never}
+				view={{}}
+				renderLink={link}
+				scopeKey="user-1"
+			/>,
+		);
+		const toggle =
+			container.querySelector<HTMLButtonElement>('[role="switch"]');
+		toggle?.focus();
+		await click(toggle as HTMLButtonElement);
+		await flush();
+		expect(calls).toBe(2);
+		expect(container.querySelector("[inert]")).toBeNull();
+		expect(container.querySelector('[role="switch"]')).toBe(toggle);
+		expect(document.activeElement).toBe(toggle);
+
+		reload.resolve({
+			connections: [
+				{ connectionId: "c1", label: "Tracker", enabled: true, pending: 0 },
+			],
+		});
+		await flush();
+		// Turned on, the row moves to the "Review on" group.
+		expect(
+			container.querySelector('[role="switch"]')?.getAttribute("aria-checked"),
+		).toBe("true");
+	});
+
+	it("keeps the tool reviews error and retry", async () => {
+		let calls = 0;
+		const api = {
+			toolReviewSummary: () => {
+				calls += 1;
+				return calls === 1
+					? Promise.reject(new Error("Tool reviews are unavailable."))
+					: Promise.resolve({
+							connections: [
+								{
+									connectionId: "c1",
+									label: "Tracker",
+									enabled: true,
+									pending: 0,
+								},
+							],
+						});
+			},
+			toolReviewStatus: () => new Promise(() => undefined),
+			setToolReview: () => new Promise(() => undefined),
+			acceptToolChanges: () => new Promise(() => undefined),
+		};
+		const { container } = await renderDom(
+			<ToolReviewPanel
+				api={api as never}
+				view={{}}
+				renderLink={link}
+				scopeKey="user-1"
+			/>,
+		);
+		await flush();
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+			"Tool reviews are unavailable.",
+		);
+		expect(container.querySelector("[inert]")).toBeNull();
+		await click(findButton(container, "Try again"));
+		await flush();
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+		expect(container.textContent).toContain("Tracker");
 	});
 });
