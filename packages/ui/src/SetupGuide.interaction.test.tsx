@@ -12,6 +12,7 @@ import {
 	setupDomCleanup,
 } from "./test-helpers";
 import { emptyRules } from "./access-rules";
+import { DashboardShell } from "./DashboardShell";
 import { SetupGuide, useSetupProgress } from "./SetupGuide";
 import type { SetupApi, SetupState } from "./setup-contract";
 
@@ -292,6 +293,80 @@ describe("guided setup access and first call", () => {
 		expect(inline.container.textContent).toContain(
 			"On the Access page, allow the tools Claude Code may use, then select Save changes.",
 		);
+	});
+
+	it("counts access sources passed to the dashboard shell", async () => {
+		const { state, api, endpoint, onState } = baseProps(verified, makeApi());
+		const { container } = await renderDom(
+			<DashboardShell
+				section="settings"
+				destinations={{}}
+				navigate={() => undefined}
+				renderLink={() => null}
+				dialog={{ onChange: () => undefined, onClose: () => undefined }}
+				setup={{ state, api, endpoint, onState }}
+				onActivityViewChange={() => undefined}
+				data={snap([signedIn])}
+				accessSources={[
+					{
+						agentId: "signed-in",
+						connectionId: "c1",
+						name: "Support team",
+						rules: {
+							...emptyRules(),
+							allow: { ...emptyRules().allow, tools: ["read"] },
+						},
+					},
+				]}
+				api={{} as never}
+				connectionRequests={{
+					previewConnection: vi.fn(),
+					connectConnector: vi.fn(),
+				}}
+				reload={async () => undefined}
+				renderAccountMenu={() => null}
+				connectionAccessSummary={() => ""}
+				onSignOut={() => undefined}
+			>
+				{null}
+			</DashboardShell>,
+		);
+		await click(btnStarting(container, "Show prompt")!);
+		expect(document.body.textContent).toContain(
+			"Claude Code can use 1 tool (read) on deepwiki.com.",
+		);
+	});
+
+	it("checks access again after a failed check only when a source changes", async () => {
+		const verifySetup = vi.fn<SetupApi["verifySetup"]>(async () => {
+			throw new Error("The check failed.");
+		});
+		const api = makeApi({ verifySetup });
+		const unverified: SetupState = {
+			...verified,
+			completed: { ...verified.completed, verify: false },
+		};
+		const node = (tool: string) => (
+			<SetupGuide
+				{...baseProps(unverified, api, snap([signedIn]))}
+				accessSources={[
+					{
+						agentId: "signed-in",
+						connectionId: "c1",
+						name: "Support team",
+						rules: {
+							...emptyRules(),
+							allow: { ...emptyRules().allow, tools: [tool] },
+						},
+					},
+				]}
+			/>
+		);
+		const { rerender } = await renderDom(node("read"));
+		await rerender(node("read"));
+		expect(verifySetup).toHaveBeenCalledTimes(1);
+		await rerender(node("send"));
+		expect(verifySetup).toHaveBeenCalledTimes(2);
 	});
 
 	it("offers Skip again when Finish is rejected and manages focus on first call arrival", async () => {

@@ -13,6 +13,7 @@ import type { DashboardDialog, Snapshot } from "@toolstile/api/contract";
 import { SelectField } from "@toolstile/ui/select";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AgentSteps } from "./AgentSteps";
+import { type AccessSource, agentRuleSets } from "./access-rules";
 import {
 	agentApp,
 	agentApps,
@@ -189,6 +190,7 @@ export function SetupGuide({
 	state,
 	api,
 	data,
+	accessSources,
 	endpoint,
 	onState,
 	onDialog,
@@ -205,6 +207,8 @@ export function SetupGuide({
 	state: SetupState;
 	api: SetupApi;
 	data: Snapshot;
+	/** Read-only access the host adds from outside the snapshot's grants. */
+	accessSources?: readonly AccessSource[];
 	endpoint: string;
 	onState(state: SetupState): void;
 	onDialog(
@@ -340,15 +344,12 @@ export function SetupGuide({
 	const unreachable = !!connection && connectionUnreachable(connection.status);
 	if (position === 1 && state.status === "active" && !knownAgents.current)
 		knownAgents.current = new Set(agents.map((agent) => agent.id));
-	const rules = [
-		...data.grants.filter(
-			(grant) =>
-				grant.agentId === agentId && grant.connectionId === connectionId,
-		),
-		...data.allAgentGrants.filter(
-			(grant) => grant.connectionId === connectionId,
-		),
-	].map((grant) => grant.rules);
+	const rules = agentRuleSets(
+		data,
+		agentId ?? "",
+		connectionId ?? "",
+		accessSources,
+	);
 	// Step 2 also offers to connect another agent while one is selected, so it keeps reloading
 	// until the step ends; only an agent that is new to step 2 moves it on.
 	const waitingForAgent = state.status === "active" && position === 1;
