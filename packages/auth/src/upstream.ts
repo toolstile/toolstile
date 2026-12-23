@@ -9,7 +9,10 @@ import {
 } from "@toolstile/database/transaction";
 import {
 	authorizeUpstream,
+	destinationRefusal,
 	fetchWithoutRedirects,
+	GatewayStateError,
+	gatewayStateFailed,
 	OAuthError,
 	type UpstreamOAuthData,
 	UpstreamOAuthProvider,
@@ -17,11 +20,7 @@ import {
 	upstreamFailureStatus,
 } from "@toolstile/gateway";
 import { digest as hash } from "./digest";
-import {
-	destinationRefused,
-	failureReason,
-	registrationRejected,
-} from "./failure";
+import { failureReason, registrationRejected } from "./failure";
 import {
 	createGrantCoordinator,
 	markGrantReconnect,
@@ -137,14 +136,22 @@ export function createUpstreamOAuthService<Context>(
 			[connectionId, grantId],
 		);
 	}
-	const coordinateGrant = createGrantCoordinator(options.pool);
+	/** Stored sign-ins as an agent's request reads them: a database failure is Toolstile's own,
+	 * never reported as this connection's sign-in failing. */
+	const grantPool: Pick<Pool, "query"> = {
+		query: <T>(sql: string, params?: unknown[]) =>
+			options.pool.query<T>(sql, params).catch((error: unknown) => {
+				throw new GatewayStateError(error);
+			}),
+	};
+	const coordinateGrant = createGrantCoordinator(grantPool);
 	/**
 	 * Marks the connections still using the grant that failed. A connection with no grant was
 	 * never signed in and keeps its status; one signed in again since holds a new grant and is
 	 * left alone, so a late failure cannot undo a fresh sign-in.
 	 */
 	async function needsReconnection(grantId?: string): Promise<never> {
-		if (grantId) await markGrantReconnect(options.pool, grantId);
+		if (grantId) await markGrantReconnect(grantPool, grantId);
 		throw new UpstreamReconnectRequired();
 	}
 	return {
@@ -364,7 +371,8 @@ export function createUpstreamOAuthService<Context>(
 			async function token(refresh = false) {
 				// Permanent outcomes win over a temporary failure seen earlier in the same attempt.
 				let temporaryFailure = false,
-					permanentFailure = false;
+					permanentFailure = false,
+					stateFailure: unknown;
 				let beginExchange: (() => Promise<void>) | undefined;
 				let leasedGrant: string | undefined;
 				const refreshFetch: typeof fetch = async (input, init) => {
@@ -415,8 +423,9 @@ export function createUpstreamOAuthService<Context>(
 						}
 						return response;
 					} catch (error) {
+						if (gatewayStateFailed(error)) stateFailure = error;
 						// A policy refusal repeats on every retry; only network failures are temporary.
-						if (destinationRefused(error)) {
+						if (destinationRefusal(error)) {
 							console.warn(
 								"MCP token refresh refused by network settings; reconnection required",
 							);
@@ -428,8 +437,7 @@ export function createUpstreamOAuthService<Context>(
 				try {
 					return await coordinateGrant(connectionId, async (lease) => {
 						leasedGrant = lease.grantId;
-						const client = options.pool;
-						const status = await client.query(
+						const status = await grantPool.query(
 							"select status from connections where id=$1",
 							[connectionId],
 						);
@@ -477,6 +485,8 @@ export function createUpstreamOAuthService<Context>(
 					if (error instanceof UpstreamReconnectRequired)
 						return needsReconnection(leasedGrant);
 					if (permanentFailure) return needsReconnection(leasedGrant);
+					if (stateFailure) throw stateFailure;
+					if (gatewayStateFailed(error)) throw error;
 					if (temporaryFailure)
 						throw new Error(
 							"MCP authentication is temporarily unavailable. Retry the request.",

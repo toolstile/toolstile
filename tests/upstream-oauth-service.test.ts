@@ -3,7 +3,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { secretBox } from "../packages/auth/src/index";
 import { createUpstreamOAuthService } from "../packages/auth/src/upstream";
 import type { openDatabase } from "../packages/database/src/index";
-import { DestinationError } from "../packages/gateway/src/index";
+import {
+	DestinationError,
+	gatewayStateFailed,
+} from "../packages/gateway/src/index";
 import { createAccountTestDatabase } from "./account-database";
 import { capturedLogs, defined } from "./assertions";
 import { oauthFixture } from "./helpers";
@@ -379,6 +382,36 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				expect(failedRequests).toBe(attempts);
 			},
 		);
+
+		it("reports an unreadable database as its own failure, never as a failed sign-in", async () => {
+			await connect();
+			const failing = createUpstreamOAuthService<void>({
+				pool: {
+					...pool,
+					query: async () => {
+						throw Object.assign(new Error("connect 10.0.0.5:5432"), {
+							code: "ECONNREFUSED",
+						});
+					},
+				},
+				box,
+				baseURL: "http://gateway.localhost",
+				validateDestination: async () => {},
+				authorize: async () => ({ url: authorizedUrl }),
+				saveContext: async () => {},
+				loadContext: async () => undefined,
+			});
+			const error = await failing
+				.runtimeProvider(connectionId, fixture.server)
+				.token()
+				.then(
+					() => undefined,
+					(reason: unknown) => reason,
+				);
+			expect(gatewayStateFailed(error)).toBe(true);
+			expect(String(error)).not.toContain("10.0.0.5");
+			expect(await connStatus()).toBe("authenticated");
+		});
 
 		it("preserves newer sign-in during late refresh failure, leaves unsigned unconnected, and serializes concurrent refreshes", async () => {
 			capturedLogs("warn");

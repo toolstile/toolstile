@@ -297,28 +297,6 @@ describe("list requests across connections", () => {
 			await client.close();
 		}
 	});
-	it("fails the list when any connection fails", async () => {
-		const upstream = recordedUpstream();
-		const failing: typeof fetch = async (input, init) =>
-			new URL(input instanceof Request ? input.url : String(input)).host ===
-			"broken"
-				? new Response("down", { status: 503 })
-				: upstream.fetch(input, init);
-		const client = await connectGatewayClient(
-			runtimeFor(
-				[
-					source(),
-					source({ id: "b", namespace: "other", url: "http://broken/mcp" }),
-				],
-				failing,
-			),
-		);
-		try {
-			await expect(client.listTools()).rejects.toThrow();
-		} finally {
-			await client.close();
-		}
-	});
 });
 
 describe("live checks on an open upstream", () => {

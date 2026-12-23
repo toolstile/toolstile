@@ -12,13 +12,18 @@ import {
 	RPCHandler,
 	RPCLink,
 } from "../apps/web/test-support/setup-rpc";
-import { emptyRules, type Runtime } from "../packages/gateway/src/index";
+import {
+	DestinationError,
+	emptyRules,
+	type Runtime,
+} from "../packages/gateway/src/index";
 import { createAccountTestDatabase } from "./account-database";
 
 describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 	const first = randomUUID(),
 		second = randomUUID();
 	let storage: Awaited<ReturnType<typeof createAccountTestDatabase>>;
+	let refusal: DestinationError | undefined;
 	let catalogRequests = 0,
 		allowed = false,
 		revoked = false,
@@ -81,6 +86,7 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 			snapshot: async (c: Actor) => data(c),
 			agentCatalog: async () => {
 				if (!allowed || revoked) throw new ORPCError("FORBIDDEN");
+				if (refusal) throw refusal;
 				catalogRequests++;
 				return { tools: [] };
 			},
@@ -234,6 +240,10 @@ describe.skipIf(!process.env.DATABASE_URL)("persisted guided setup", () => {
 			access: true,
 			verify: false,
 		});
+		refusal = new DestinationError("fixture", "private");
+		// The refused address keeps its own advice instead of "try again".
+		await expect(svc.verify(actor, baseInput)).rejects.toBe(refusal);
+		refusal = undefined;
 		const verified = await svc.verify(actor, baseInput);
 		expect(verified.completed.verify).toBe(true);
 		expect(catalogRequests).toBe(1);

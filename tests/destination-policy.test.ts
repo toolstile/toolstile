@@ -57,7 +57,7 @@ it("enforces HTTPS/443, private network HTTP rules, IPv6 literals, metadata IP b
 		],
 		[
 			"http://localhost/mcp",
-			"Private and local network addresses can't be connected.",
+			"This address is on a private network, and this server doesn't allow those. An operator can allow private networks in Settings, under Instance.",
 		],
 		[
 			"http://169.254.169.254/latest/meta-data",

@@ -2,7 +2,7 @@ import type { Context } from "@orpc/server";
 import { ORPCError, onError, os, ValidationError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
 import {
-	DestinationError,
+	destinationRefusal,
 	UpstreamUnavailableError,
 	upstreamFailureStatus,
 } from "@toolstile/gateway";
@@ -333,16 +333,17 @@ function readableError(error: unknown) {
 			});
 	}
 	if (error instanceof ORPCError) return;
+	const refusal = destinationRefusal(error);
+	if (refusal)
+		throw new ORPCError("BAD_REQUEST", {
+			message: refusal.advice,
+			cause: error,
+		});
 	for (
 		let current = error, depth = 0;
 		current instanceof Error && depth < 5;
 		current = current.cause, depth++
 	) {
-		if (current instanceof DestinationError)
-			throw new ORPCError("BAD_REQUEST", {
-				message: current.advice,
-				cause: error,
-			});
 		if (current instanceof UpstreamUnavailableError) {
 			console.warn("MCP server unreachable", current.reason);
 			throw new ORPCError("BAD_GATEWAY", {

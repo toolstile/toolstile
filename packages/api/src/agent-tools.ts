@@ -125,7 +125,7 @@ export function agentTools(source: {
 			});
 			return {
 				connections,
-				note: "Only this agent's own access is shown. Tools held for review do not appear in tools/list until someone reviews them in Toolstile.",
+				note: "Only this agent's own access is shown. Tools held for review do not appear in tools/list until someone reviews them in Toolstile. A connection that fails is left out of tools/list until it works again; its tools were not removed. List tools again later, or ask the person who manages it to check the connection in Toolstile.",
 			};
 		},
 	};
@@ -176,7 +176,7 @@ export function agentTools(source: {
 				name: accessTool.name,
 				title: accessTool.title,
 				description:
-					"List the connections this agent can reach through Toolstile and the tools it is granted, including which need approval for each call. Shows only this agent's own access.",
+					"List the connections this agent can reach through Toolstile and the tools it is granted, including which need approval for each call. Use it when a tool you expect is missing from your tool list. Shows only this agent's own access.",
 				inputSchema: { type: "object", properties: {} },
 				annotations: { title: accessTool.title, ...readOnly },
 			},

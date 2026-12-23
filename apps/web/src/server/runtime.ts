@@ -91,6 +91,8 @@ import {
 	closeLocalCommands,
 	connectionLabel,
 	createMcpGateway,
+	destinationRefusal,
+	gatewayStateFailed,
 	type DebugSql,
 	detectServerAddress,
 	inspect,
@@ -1225,11 +1227,12 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 					);
 				return result;
 			} catch (error) {
-				// A server that did not answer may be briefly down, and a cancelled check proved
-				// nothing; keep its stored status.
+				// A server that did not answer may be briefly down, and a check that was cancelled or
+				// could not read Toolstile's own data proved nothing; keep its stored status.
 				if (
 					error instanceof UpstreamUnavailableError ||
 					error instanceof ORPCError ||
+					gatewayStateFailed(error) ||
 					signal?.aborted
 				)
 					throw error;
@@ -1244,9 +1247,11 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 					);
 				throw new ORPCError("BAD_GATEWAY", {
 					status: upstreamFailureStatus,
-					message: isSignInStatus(connection.status)
-						? "Sign in to this server, then check its tools again."
-						: "Couldn't load this server's tools. Check its address and sign-in, then try again.",
+					message:
+						destinationRefusal(error)?.advice ??
+						(isSignInStatus(connection.status)
+							? "Sign in to this server, then check its tools again."
+							: "Couldn't load this server's tools. Check its address and sign-in, then try again."),
 				});
 			}
 		},
