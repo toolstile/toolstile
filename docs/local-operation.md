@@ -8,7 +8,17 @@ A local instance runs the production server with PGlite, which embeds PostgreSQL
 npx toolstile server start
 ```
 
-The `toolstile` CLI downloads `toolstile-server` for your platform from the latest [release](https://github.com/toolstile/toolstile/releases), checks it against the release's SHA-256 checksum, initializes an instance in `~/.local/share/toolstile` on first use and runs `start` in the foreground. Stop it with Ctrl-C. The rest of this page applies unchanged: run the commands below as `npx toolstile server <command>`, or run the installed executable directly.
+The `toolstile` CLI downloads `toolstile-server` for your platform from the latest [release](https://github.com/toolstile/toolstile/releases), checks it against the release's SHA-256 checksum, initializes an instance in `~/.local/share/toolstile` on first use and starts the server in the background. The command returns once the server answers, and the server keeps running after you close the terminal. Stop it with:
+
+```sh
+npx toolstile server stop
+```
+
+`stop` waits until the server has exited. If the instance is in another directory, give `stop` the same `--data-dir` as `start`. The server writes its output to `server.log` in the data directory, readable only by you. Each start begins a new log and keeps the one before it as `server.log.previous`.
+
+To run the server in the terminal until Ctrl-C, for example under systemd or launchd, use `npx toolstile server start --foreground`. Background start, `stop` and `--foreground` need CLI version 0.10.0 or later; earlier versions always run in the foreground.
+
+The rest of this page applies to both: run the commands below as `npx toolstile server <command>`, or run the installed executable directly. Run directly, `toolstile-server start` and `vp run local start` stay in the foreground until Ctrl-C.
 
 ## Single executable
 
@@ -70,7 +80,7 @@ vp run local start
 
 While `start` is running, open the printed invitation URL (valid for 24 hours) and register. That account can add connections, connect agents and set access straight away.
 
-To invite other people or change instance settings, the account needs operator access. The setup-link account already has it. For an invited account, stop the server (Ctrl-C) first, because the administrative commands open the same PGlite directory, then start it again:
+To invite other people or change instance settings, the account needs operator access. The setup-link account already has it. For an invited account, stop the server first (`npx toolstile server stop`, or Ctrl-C if it runs in a terminal), because the administrative commands open the same PGlite directory, then start it again:
 
 ```sh
 vp run local operator you@example.com
@@ -83,7 +93,7 @@ Operators manage registration and users without viewing another user's connectio
 
 The default origin is `http://127.0.0.1:4310`. The persistent directory defaults to `~/.local/share/toolstile`. Use `--data-dir /absolute/path` consistently on every command, or set `TOOLSTILE_DATA_DIR`. `instance.json` contains the stable authentication and encryption keys and listening configuration; `pglite/` contains the application data. Keep both private, on the server's local disk. Do not put the database on NFS, SMB, a cloud-synced folder or a file share. Devices connect to the server's HTTP endpoint and never open the database file. Keep the machine awake while clients need the gateway.
 
-`init` never replaces an existing configuration and applies pending migrations. `start` also migrates before accepting requests. Stop with SIGINT/SIGTERM. After a restart, accounts, encrypted credentials, grants, approval deadlines and persistent maintenance/outbox work remain. Open protocol connections can be interrupted; reconnect the client. Uncertain upstream actions must not be replayed automatically. Maintenance retries due work every minute while the server is running. The bundled catalog works without toolstile.com; fetching a remote catalog is optional through `TOOLSTILE_CATALOG_FETCH`.
+`init` never replaces an existing configuration and applies pending migrations. `start` also migrates before accepting requests. Stop with `npx toolstile server stop`, Ctrl-C in its terminal, or SIGINT/SIGTERM. After a restart, accounts, encrypted credentials, grants, approval deadlines and persistent maintenance/outbox work remain. Open protocol connections can be interrupted; reconnect the client. Uncertain upstream actions must not be replayed automatically. Maintenance retries due work every minute while the server is running. The bundled catalog works without toolstile.com; fetching a remote catalog is optional through `TOOLSTILE_CATALOG_FETCH`.
 
 ## Local commands
 
