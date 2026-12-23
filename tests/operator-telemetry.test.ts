@@ -179,7 +179,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				accounts: createAccountService(database.pool),
 				baseURL: "https://instance.invalid",
 				revokeUserConnections: revoked,
-				privateNetworkDefault: false,
+				embedded: false,
 				settingsSaved: policy.invalidate,
 			});
 			admin = await person(true);

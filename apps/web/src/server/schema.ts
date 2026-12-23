@@ -212,11 +212,22 @@ export const instanceSettings = pgTable("instance_settings", {
 	id: text().primaryKey(),
 	recoveryWindowDays: integer().notNull().default(7),
 	registrationPolicy: text().notNull().default("invite-only"),
-	// Only saved settings write this row; until then the mode decides (network.ts).
+	// Only saved settings write this row; until then instanceDefaults or the mode decides
+	// (network.ts).
 	allowPrivateNetwork: boolean().notNull().default(false),
 	telemetryEnabled: boolean().notNull().default(true),
 	activityRetentionDays: integer().notNull().default(30),
 	payloadRetentionHours: integer().notNull().default(24),
+});
+/**
+ * Defaults an upgraded instance keeps while it has no saved settings; at most one row.
+ * Migration 0008 wrote it for instances in use while private networks were allowed by
+ * default. It is separate from instanceSettings because a row there also turns on
+ * telemetry delivery (telemetry.ts).
+ */
+export const instanceDefaults = pgTable("instance_defaults", {
+	id: text().primaryKey(),
+	allowPrivateNetwork: boolean().notNull(),
 });
 export const accountEmailOutbox = pgTable("account_email_outbox", {
 	claimToken: text(),

@@ -187,8 +187,9 @@ export function OperatorPanel({
 								Allow MCP destinations on private networks
 							</CheckboxField>
 							<p {...stylex.props(styles.hint)}>
-								On by default in local mode and off on a PostgreSQL server.
-								Link-local and reserved infrastructure addresses remain blocked.
+								On by default in local mode and off on a new PostgreSQL server;
+								a server in use since 0.4.0 or earlier keeps them on. Link-local
+								and reserved infrastructure addresses remain blocked.
 							</p>
 						</SettingsRow>
 						<SettingsRow
