@@ -354,32 +354,37 @@ describe("Devices page with extra sources", () => {
 		},
 	);
 
-	it.each<[Partial<Rules>, string[], string]>([
-		[{ allow: names({ tools: ["read"] }) }, ["read"], "1/1 tool"],
-		[{ allow: names({ tools: ["read"] }) }, ["read", "send"], "1/2 tools"],
+	it.each<[Partial<Rules>, string[], string, "beside" | "below"]>([
+		[{ allow: names({ tools: ["read"] }) }, ["read"], "1/1 tool", "beside"],
+		[
+			{ allow: names({ tools: ["read"] }) },
+			["read", "send"],
+			"1/2 tools",
+			"beside",
+		],
 		[
 			{ full: true, requireApproval: ["read"] },
 			["read", "send"],
 			"full access, 1 needs approval",
+			"below",
 		],
-	])("labels %j of the known tools %j as %s", async (own, tools, label) => {
-		const data = makeSnapshot({ grants: direct(rules(own)) });
-		const [{ id, url }] = data.connections;
-		writeCatalogCache(
-			data.user.email,
-			id,
-			url,
-			{ tools, resources: [], prompts: [] },
-			new Date().toISOString(),
-		);
-		await mount("devices", { data });
-		await openConnections();
-		const shown = Array.from(
-			document.querySelectorAll('[role="dialog"] li span'),
-			(span) => span.textContent,
-		);
-		expect(shown).toContain(label);
-	});
+	])(
+		"labels %j of the known tools %j as %s",
+		async (own, tools, label, place) => {
+			const data = makeSnapshot({ grants: direct(rules(own)) });
+			const [{ id, url }] = data.connections;
+			writeCatalogCache(
+				data.user.email,
+				id,
+				url,
+				{ tools, resources: [], prompts: [] },
+				new Date().toISOString(),
+			);
+			await mount("devices", { data });
+			await openConnections();
+			expect(accessText(place)).toBe(label);
+		},
+	);
 
 	it("shows full access that comes from a source over a named tool", async () => {
 		await mount("devices", {
