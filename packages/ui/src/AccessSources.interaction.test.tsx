@@ -172,6 +172,17 @@ const openConnections = async () => {
 	await flush();
 	return document.querySelector('[role="dialog"]')?.textContent ?? "";
 };
+/** Each line of the open connection list's first row, in reading order. */
+const rowLines = () =>
+	Array.from(
+		document.querySelector('[role="dialog"] li [data-access-summary]')
+			?.parentElement?.children ?? [],
+		(line) => line.textContent,
+	);
+/** The row's access text placed "beside" the connection name or "below" it. */
+const accessText = (place: "beside" | "below") =>
+	document.querySelector(`[role="dialog"] li [data-access-summary="${place}"]`)
+		?.textContent;
 
 describe("access summaries with extra sources", () => {
 	it("counts an agent whose access comes only from a source", () => {
@@ -255,7 +266,7 @@ describe("Devices page with extra sources", () => {
 		expect(list).not.toContain("Includes rules from");
 	});
 
-	it.each<[string, Partial<Rules>, string]>([
+	it.each<[string, Partial<Rules>, string, ("beside" | "below")?]>([
 		["plain full access", { full: true }, "full access"],
 		[
 			"full access with a named tool",
@@ -270,11 +281,13 @@ describe("Devices page with extra sources", () => {
 				block: names({ tools: ["send"] }),
 			},
 			"full access, 1 blocked",
+			"below",
 		],
 		[
 			"full access with an approval",
 			{ full: true, requireApproval: ["drop"] },
 			"full access, 1 needs approval",
+			"below",
 		],
 		[
 			"full access with a block and an approval",
@@ -284,6 +297,7 @@ describe("Devices page with extra sources", () => {
 				requireApproval: ["drop"],
 			},
 			"full access, 1 blocked, 1 needs approval",
+			"below",
 		],
 		["one named tool", { allow: names({ tools: ["read"] }) }, "1 tool"],
 		[
@@ -291,14 +305,54 @@ describe("Devices page with extra sources", () => {
 			{ allow: names({ tools: ["read", "send"] }) },
 			"2 tools",
 		],
-	])("labels %s", async (_, own, label) => {
+		[
+			"a tool that needs approval beside a resource",
+			{ allow: names({ resources: ["docs://a"] }), requireApproval: ["drop"] },
+			"1 tool",
+		],
+		[
+			"a resource and prompts",
+			{ allow: names({ resources: ["docs://a"], prompts: ["x", "y"] }) },
+			"1 resource, 2 prompts",
+			"below",
+		],
+	])("labels %s", async (_, own, label, place = "beside") => {
 		await mount("devices", {
 			data: makeSnapshot({ grants: direct(rules(own)) }),
 		});
 		await openConnections();
-		const shown = document.querySelector(`[role="dialog"] [title="${label}"]`);
-		expect(shown?.textContent).toBe(label);
+		expect(accessText(place)).toBe(label);
+		expect(rowLines()).toEqual(["Tracker", label]);
 	});
+
+	it.each<[string, Partial<Rules>, string, "beside" | "below"]>([
+		["short", { full: true }, "full access", "beside"],
+		[
+			"long",
+			{
+				full: true,
+				block: names({ tools: ["send"] }),
+				requireApproval: ["drop"],
+			},
+			"full access, 1 blocked, 1 needs approval",
+			"below",
+		],
+	])(
+		"reads the name, %s access and source once each, in that order",
+		async (_, own, label, place) => {
+			await mount("devices", {
+				data: makeSnapshot({ grants: direct(rules(own)) }),
+				sources: [support],
+			});
+			await openConnections();
+			expect(accessText(place)).toBe(label);
+			expect(rowLines()).toEqual([
+				"Tracker",
+				label,
+				"Includes rules from Support team",
+			]);
+		},
+	);
 
 	it.each<[Partial<Rules>, string[], string]>([
 		[{ allow: names({ tools: ["read"] }) }, ["read"], "1/1 tool"],

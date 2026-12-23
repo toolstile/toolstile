@@ -535,6 +535,9 @@ function AgentAccess({
 								const from = added.length
 									? `Includes rules from ${sourceNames(added)}`
 									: "";
+								const access = tools ?? summary;
+								// One part ("3 tools") fits beside the name; several get their own line.
+								const long = access.includes(", ");
 								return (
 									<li key={connection.id}>
 										{renderLink({
@@ -543,7 +546,7 @@ function AgentAccess({
 											className:
 												stylex.props(
 													local.popupLink,
-													!!from && local.popupLinkTall,
+													(long || !!from) && local.popupLinkTall,
 												).className ?? "",
 											children: (
 												<>
@@ -556,26 +559,45 @@ function AgentAccess({
 														/>
 													</span>
 													<span
-														{...stylex.props(layout.truncate, local.popupName)}
+														{...stylex.props(
+															local.popupText,
+															!long && local.popupTextBeside,
+														)}
 													>
-														{connection.label}
+														<span {...stylex.props(layout.truncate)}>
+															{connection.label}
+														</span>
+														{long ? (
+															<span
+																data-access-summary="below"
+																{...stylex.props(local.popupDetail)}
+															>
+																{access}
+															</span>
+														) : (
+															<span
+																data-access-summary="beside"
+																title={summary}
+																{...stylex.props(
+																	layout.truncate,
+																	local.popupDetail,
+																	local.popupMeta,
+																)}
+															>
+																{access}
+															</span>
+														)}
 														{from ? (
 															<span
 																title={from}
 																{...stylex.props(
 																	layout.truncate,
-																	local.popupSource,
+																	local.popupDetail,
 																)}
 															>
 																{from}
 															</span>
 														) : null}
-													</span>
-													<span
-														title={summary}
-														{...stylex.props(layout.truncate, local.popupMeta)}
-													>
-														{tools ?? summary}
 													</span>
 												</>
 											),
@@ -841,7 +863,12 @@ const local = stylex.create({
 		flexShrink: 0,
 		objectFit: "contain",
 	},
-	popup: { minWidth: 248 },
+	// Scrolls when a long list would leave the screen.
+	popup: {
+		minWidth: 248,
+		maxHeight: "var(--available-height)",
+		overflowY: "auto",
+	},
 	popupList: { listStyle: "none", margin: 0, padding: 0 },
 	// Each connection is a menu-like row linking to its access page.
 	popupLink: {
@@ -860,7 +887,7 @@ const local = stylex.create({
 			":focus-visible": colors.hoverOverlay,
 		},
 	},
-	// Two lines of text need their own room inside the hover wash.
+	// Several lines of text need their own room inside the hover wash.
 	popupLinkTall: { paddingBlock: 4 },
 	popupAvatar: {
 		display: "inline-grid",
@@ -871,21 +898,29 @@ const local = stylex.create({
 		borderRadius: "50%",
 		overflow: "hidden",
 	},
-	popupName: { flex: "1 1 auto" },
-	// A second line under the connection's name, saying which source adds to its access.
-	popupSource: {
-		display: "block",
-		color: colors.muted,
-		fontSize: text.meta,
-		lineHeight: text.metaLeading,
+	// The connection's name, its access and any source that adds to it, read in that order.
+	popupText: {
+		flex: "1 1 auto",
+		display: "grid",
+		gridTemplateColumns: "minmax(0, 1fr)",
+		alignItems: "center",
+		minWidth: 0,
 	},
-	popupMeta: {
-		flexShrink: 0,
-		maxWidth: 120,
+	popupTextBeside: {
+		gridTemplateColumns: "minmax(0, 1fr) auto",
+		columnGap: space.s2,
+	},
+	popupDetail: {
 		color: colors.muted,
 		fontSize: text.meta,
 		lineHeight: text.metaLeading,
 		fontVariantNumeric: "tabular-nums",
+	},
+	// Beside the name, centred on the row when a source line sits under the name.
+	popupMeta: {
+		gridColumn: 2,
+		gridRow: "1 / span 2",
+		maxWidth: 120,
 	},
 	popupAction: {
 		width: "100%",
