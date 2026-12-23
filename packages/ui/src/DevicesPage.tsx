@@ -392,10 +392,11 @@ function ConnectionAvatar({
 }
 
 /**
- * How many of a connection's tools a limited grant allows, as "13/31" when the catalog is
- * known in this browser, else "13". Undefined when the grant names no tools.
+ * How many of a connection's tools a limited grant allows, as "13/31 tools" when the catalog is
+ * known in this browser, else "13 tools". Undefined under full access, which named tools do not
+ * limit, and when the grant names no tools.
  */
-function allowedFraction(
+function allowedTools(
 	data: Snapshot,
 	agentId: string,
 	connectionId: string,
@@ -403,6 +404,7 @@ function allowedFraction(
 	sources?: readonly AccessSource[],
 ) {
 	const sets = agentRuleSets(data, agentId, connectionId, sources);
+	if (sets.some((r) => r.full)) return undefined;
 	const blocked = new Set(sets.flatMap((r) => r.block.tools));
 	const allowed = new Set(
 		sets
@@ -410,7 +412,8 @@ function allowedFraction(
 			.filter((tool) => !blocked.has(tool)),
 	);
 	if (!allowed.size) return undefined;
-	return total ? `${allowed.size}/${total}` : String(allowed.size);
+	const count = total ? `${allowed.size}/${total}` : allowed.size;
+	return `${count} ${(total || allowed.size) === 1 ? "tool" : "tools"}`;
 }
 
 /** Circles in an avatar group: four connections, or three and "+N" for the rest. */
@@ -520,18 +523,15 @@ function AgentAccess({
 						<ul {...stylex.props(local.popupList)}>
 							{summaries.map(({ connection, summary, sources: added }) => {
 								const catalog = catalogs[connection.id];
-								const fraction =
-									summary === "full access"
-										? undefined
-										: allowedFraction(
-												data,
-												agentId,
-												connection.id,
-												catalog?.status === "ready"
-													? catalog.data.tools.length
-													: undefined,
-												sources,
-											);
+								const tools = allowedTools(
+									data,
+									agentId,
+									connection.id,
+									catalog?.status === "ready"
+										? catalog.data.tools.length
+										: undefined,
+									sources,
+								);
 								const from = added.length
 									? `Includes rules from ${sourceNames(added)}`
 									: "";
@@ -575,7 +575,7 @@ function AgentAccess({
 														title={summary}
 														{...stylex.props(layout.truncate, local.popupMeta)}
 													>
-														{fraction ? `${fraction} tools` : summary}
+														{tools ?? summary}
 													</span>
 												</>
 											),
