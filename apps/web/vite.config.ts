@@ -29,7 +29,11 @@ export default defineConfig({
 		tanstackStart(),
 		nitro({
 			preset: "node-server",
-			plugins: ["./server/plugins/host.ts", "./server/plugins/lifecycle.ts"],
+			plugins: [
+				"./server/plugins/host.ts",
+				"./server/plugins/lifecycle.ts",
+				"./server/plugins/shutdown-signals.ts",
+			],
 			traceDeps: ["@electric-sql/pglite*", "react*", "react-dom*"],
 			rolldownConfig: {
 				// Nitro names its dependency chunk group with a function and no

@@ -78,8 +78,9 @@ try {
 		throw new Error("bootstrap printed no invitation link");
 	await fails("operator", "owner@example.com");
 
+	// Hosts that set CI must not lose the clean stop checked below.
 	server = spawn(binary, ["start", "--data-dir", data], {
-		env: environment,
+		env: { ...environment, CI: "1" },
 		cwd: work,
 		stdio: ["ignore", "pipe", "inherit"],
 	});

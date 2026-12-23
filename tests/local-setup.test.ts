@@ -1,8 +1,8 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { request } from "node:http";
-import { createServer } from "node:net";
+import { createServer as createHttpServer, request } from "node:http";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -288,3 +288,108 @@ test("local start prints setup link, enforces Host/Origin, creates operator once
 	const third = await start(data);
 	expect(third.output).not.toContain("Finish setup");
 }, 180_000);
+
+test("local start reaches its own server directly when a proxy is configured", async () => {
+	const proxied: (string | undefined)[] = [];
+	const proxy = createHttpServer((req, res) => {
+		proxied.push(req.url);
+		res.writeHead(502).end();
+	});
+	await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+	try {
+		const data = join(await temporary(), "instance");
+		const port = await freePort();
+		await execute(process.execPath, [
+			"scripts/local.mjs",
+			"init",
+			"--port",
+			String(port),
+			"--data-dir",
+			data,
+		]);
+		const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+		const { output } = await start(data, {
+			HTTP_PROXY: url,
+			http_proxy: url,
+			NO_PROXY: "",
+			no_proxy: "",
+			// Node.js reads the proxy variables only when asked to; Bun always does.
+			NODE_USE_ENV_PROXY: "1",
+		});
+		expect(output).toMatch(/\/auth\/setup#[\w-]{43}\n/);
+		expect(proxied).toEqual([]);
+	} finally {
+		proxy.close();
+	}
+}, 90_000);
+
+test.each([
+	{ signal: "SIGTERM", replies: false },
+	{ signal: "SIGINT", replies: true },
+] as const)(
+	"$signal ends a local start that is still waiting for its address (answered while stopping: $replies)",
+	async ({ signal, replies }) => {
+		// The instance's origin leads here instead of to the server, so start keeps waiting.
+		let stopping = false;
+		let release = () => {};
+		const held = new Promise<void>((done) => (release = done));
+		let asked = () => {};
+		const waiting = new Promise<void>((done) => (asked = done));
+		const address = createHttpServer(async (_req, res) => {
+			asked();
+			if (!stopping) await held;
+			res.end();
+		});
+		await new Promise<void>((done) => address.listen(0, "127.0.0.1", done));
+		try {
+			const data = join(await temporary(), "instance");
+			const port = await freePort();
+			await execute(process.execPath, [
+				"scripts/local.mjs",
+				"init",
+				"--origin",
+				`http://127.0.0.1:${(address.address() as AddressInfo).port}`,
+				"--port",
+				String(port),
+				"--data-dir",
+				data,
+			]);
+			const server = spawn(
+				process.execPath,
+				["scripts/local.mjs", "start", "--data-dir", data],
+				{ env: process.env, stdio: ["ignore", "pipe", "pipe"] },
+			);
+			servers.push(server);
+			let output = "";
+			server.stdout?.on("data", (chunk) => (output += chunk));
+			server.stderr?.on("data", (chunk) => (output += chunk));
+			const exited = new Promise<number | null>((done) =>
+				server.once("exit", (code) => done(code)),
+			);
+			await waiting;
+			server.kill(signal);
+			const force = setTimeout(() => server.kill("SIGKILL"), 10_000);
+			if (replies) {
+				// The server says it is stopping once it has seen the signal.
+				while (
+					!output.includes("Stopping server") &&
+					server.exitCode === null &&
+					server.signalCode === null
+				)
+					await new Promise((done) => setTimeout(done, 10));
+				stopping = true;
+				release();
+			}
+			const code = await exited;
+			clearTimeout(force);
+			expect({ code, output }).toEqual({
+				code: 0,
+				output: expect.not.stringContaining("Toolstile is running"),
+			});
+		} finally {
+			address.closeAllConnections();
+			address.close();
+		}
+	},
+	60_000,
+);
