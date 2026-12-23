@@ -166,6 +166,10 @@ it("checks the saved opt-out in the claim itself", async () => {
 	await createTelemetryService(interrupted, { destination, deliver }).tick();
 	expect(deliver).not.toHaveBeenCalled();
 	expect(await rows("telemetry_outbox")).toMatchObject([{ claimToken: null }]);
+	// The next run clears what an opt-out left behind.
+	await createTelemetryService(pool, { destination, deliver }).tick();
+	expect(await rows("telemetry_outbox")).toEqual([]);
+	expect(deliver).not.toHaveBeenCalled();
 });
 
 it("does not retry a delivery that was in flight during an opt-out", async () => {

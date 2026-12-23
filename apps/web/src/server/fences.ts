@@ -7,8 +7,9 @@ import type { Fence } from "@toolstile/database/transaction";
  * (PostgreSQL detects read/write dependencies between them), except idempotent work queues and
  * the auth library's own transactions. Fences are advisory locks taken before the snapshot, in
  * this order:
- *   0. the operators fence, exclusive for every operator change and telemetry delivery: the
- *      last active operator, settings and telemetry opt-out span rows with no single row;
+ *   0. the operators fence, exclusive for every operator change and for queueing telemetry: the
+ *      last active operator, settings and telemetry opt-out span rows with no single row.
+ *      Telemetry delivery runs outside it, so its claim checks the opt-out itself;
  *   1. an account fence, exclusive for any change to that account's lifecycle, recovery,
  *      credentials, connections, grants, devices, agents, tool review or capture; shared for
  *      approvals, which read what those changes write.
