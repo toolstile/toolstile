@@ -56,7 +56,7 @@ Servers that only offer client ID metadata documents (MongoDB, Bubble, Crunchbas
 Excluded, and why:
 
 - OAuth requires a pre-registered app or an approved-client list: Slack, Asana, HubSpot, Box, Xero, Discord, Front, Smartsheet, PagerDuty, Dropbox, Lovable, Gong, Greenhouse, PitchBook.
-- Credentials must be sent in a custom header, the URL or a separate key exchange: Firecrawl, Browserbase, Alpaca, Instacart, Kaggle, Google Maps, BigQuery, Gorgias.
+- Credentials must be sent in a custom header, the URL or a separate key exchange: Browserbase, Alpaca, Instacart, Kaggle, Google Maps, BigQuery, Gorgias.
 - No published documentation, or the endpoint is per tenant, unreleased or possibly retired: Zendesk, Wise, Product Hunt, Retool, Coda, Moody's, Salesforce, Pipedrive.
 - Not a working MCP endpoint when probed: Angular, Storyblok, Linkup, Polygon.
 
