@@ -275,9 +275,10 @@ export function OperatorPanel({
 								“day”, and buckets for users, connections, agents, operations
 								and errors: 0, 1–9, 10–99, 100–999, 1,000–9,999 or 10,000+. It
 								contains no names, emails, URLs, tool names, arguments, results,
-								tokens or stable identifiers. Delivery requires
-								TOOLSTILE_TELEMETRY_URL on the server. Saving opt-out deletes
-								queued reports and stops retries.
+								tokens or stable identifiers. Reports are sent only when
+								TOOLSTILE_TELEMETRY_URL is set on the server, even if these
+								settings were never saved. To stop them, clear this box and save
+								settings; that also deletes queued reports.
 							</p>
 						</SettingsRow>
 					</SettingsSection>

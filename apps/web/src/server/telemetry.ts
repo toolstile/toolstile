@@ -141,6 +141,7 @@ export function createTelemetryService(
 			);
 			if (!destination) return;
 			// Claim is the opt-out boundary. A delivery already in flight may finish.
+			// Without saved settings telemetry is on; only a saved opt-out stops a claim.
 			// SMTP/HTTP success followed by a crash is at-least-once, without identity.
 			const claim = randomUUID();
 			const {
@@ -149,7 +150,7 @@ export function createTelemetryService(
 				`update telemetry_outbox set "claimToken"=$1,"claimedUntil"=$2
                 where day=(select day from telemetry_outbox where "availableAt"<=clock_timestamp()
                     and ("claimedUntil" is null or "claimedUntil"<=clock_timestamp()) order by day limit 1 FOR UPDATE SKIP LOCKED)
-                and exists(select 1 from instance_settings where id='instance' and "telemetryEnabled"=true)
+                and not exists(select 1 from instance_settings where id='instance' and "telemetryEnabled"=false)
                 returning *`,
 				[claim, new Date(Date.now() + 30000)],
 			);

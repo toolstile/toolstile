@@ -8,12 +8,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { createAccountService } from "../apps/web/src/server/accounts";
 import { createInstanceDestinationPolicy } from "../apps/web/src/server/network";
 import { createOperatorService } from "../apps/web/src/server/operator";
 import { defaultOperatorSettings } from "../apps/web/src/server/operator-schema";
-import { createTelemetryService } from "../apps/web/src/server/telemetry";
 import { migrateDatabase } from "../packages/database/src/index";
 import { createAccountTestDatabase } from "./account-database";
 
@@ -132,21 +131,6 @@ describe("private networks after an upgrade", { timeout: 60_000 }, () => {
 		await server.upgrade(7);
 		await server.upgrade();
 		expect(await server.effective(operator)).toBe(true);
-	});
-
-	it("does not start telemetry delivery, which needs saved settings", async () => {
-		const server = await instance(5);
-		await server.operator();
-		await server.upgrade();
-		const deliver = vi.fn(async () => {});
-		await createTelemetryService(server.pool, {
-			destination: "https://collector.invalid/",
-			deliver,
-		}).tick();
-		expect(deliver).not.toHaveBeenCalled();
-		expect(
-			(await server.pool.query("select id from instance_settings")).rows,
-		).toEqual([]);
 	});
 
 	it.each([true, false])("keep a saved value of %s", async (allowed) => {
