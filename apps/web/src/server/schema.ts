@@ -222,8 +222,8 @@ export const instanceSettings = pgTable("instance_settings", {
 /**
  * Defaults an upgraded instance keeps while it has no saved settings; at most one row.
  * Migration 0008 wrote it for instances in use while private networks were allowed by
- * default. It is separate from instanceSettings because a row there also turns on
- * telemetry delivery (telemetry.ts).
+ * default. It is separate from instanceSettings because a row there holds the values an
+ * operator saved.
  */
 export const instanceDefaults = pgTable("instance_defaults", {
 	id: text().primaryKey(),
