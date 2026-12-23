@@ -26,11 +26,11 @@ Every path opens the same guided setup in the dashboard and ends with Claude Cod
 
 ### On your machine
 
-`npx toolstile server start` downloads the `toolstile-server` executable for your platform (macOS on Apple silicon, Linux x64 or Linux arm64), checks it against its published checksum and runs it. The database is embedded, so there is no Docker or database server to set up. Data and keys live in `~/.local/share/toolstile`.
+`npx toolstile server start` downloads the `toolstile-server` executable for your platform (macOS on Apple silicon, Linux x64 or Linux arm64), checks it against its published checksum and runs it in the background. The database is embedded, so there is no Docker or database server to set up. Data and keys live in `~/.local/share/toolstile`.
 
-1. Run `npx toolstile server start`. On a new instance it prints a setup link that works once and expires in 15 minutes. Open it and create your account; it stays on this machine. If the link expires, stop the server with Ctrl-C and start it again for a new one.
+1. Run `npx toolstile server start`. On a new instance it prints a setup link that works once and expires in 15 minutes. Open it and create your account; it stays on this machine. The server keeps running after you close the terminal. If the link expires, run `npx toolstile server stop`, then start it again for a new one.
 2. On **MCP connections**, select **Add an MCP connection**, choose **DeepWiki**, then **Add connection**. DeepWiki needs no sign-in.
-3. Keep the server running. In another terminal, in the directory where you use Claude Code, run:
+3. In the directory where you use Claude Code, run:
 
    ```sh
    claude mcp add --transport http toolstile http://127.0.0.1:4310/mcp
