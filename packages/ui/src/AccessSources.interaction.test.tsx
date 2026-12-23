@@ -586,3 +586,60 @@ describe("Access page with extra sources", () => {
 		expect(text()).toContain("Unset tools are not allowed.");
 	});
 });
+
+describe("tool menu under an Everyone approval", () => {
+	const blocks = rules({ block: names({ tools: ["drop"] }) });
+	const approves = rules({ requireApproval: ["drop"] });
+	const allAgentGrants = [{ connectionId: "c1", rules: approves }];
+	const disabled = (item: HTMLElement) =>
+		item.getAttribute("aria-disabled") === "true";
+
+	it.each([
+		["Block", blocks, "Require approval", approves],
+		["Require approval", approves, "Block", blocks],
+	])(
+		"offers no Allow over an agent's own %s and keeps the other modes",
+		async (own, before, other, after) => {
+			const { saveGrant } = await mount("access", {
+				everyone: true,
+				data: makeSnapshot({ grants: direct(before), allAgentGrants }),
+			});
+			let mode = await openMode("drop");
+			expect(mode("Allow").textContent).toBe("AllowEveryone requires approval");
+			expect(disabled(mode("Allow"))).toBe(true);
+			expect(mode(own).getAttribute("aria-checked")).toBe("true");
+			for (const label of ["Require approval", "Block", "Use default"])
+				expect(disabled(mode(label))).toBe(false);
+
+			await click(mode("Use default"));
+			expect(state("drop")).toBe("Requires approval from Everyone");
+			mode = await openMode("drop");
+			await click(mode(other));
+			await click(findButton(document.body, "Save changes"));
+			expect(saveGrant.mock.calls).toEqual([
+				[{ agentId: "a1", connectionId: "c1", rules: after }],
+			]);
+		},
+	);
+
+	it("still offers Allow in the Everyone column", async () => {
+		await mount("access", {
+			everyone: true,
+			data: makeSnapshot({ allAgentGrants }),
+			view: { server: "c1", agent: "everyone" },
+		});
+		const mode = await openMode("drop");
+		expect(mode("Allow").textContent).toBe("AllowRuns without review");
+		expect(disabled(mode("Allow"))).toBe(false);
+	});
+
+	it("still offers Allow over an own Block without an approval", async () => {
+		await mount("access", {
+			everyone: true,
+			data: makeSnapshot({ grants: direct(blocks) }),
+		});
+		const mode = await openMode("drop");
+		expect(mode("Allow").textContent).toBe("AllowRuns without review");
+		expect(disabled(mode("Allow"))).toBe(false);
+	});
+});

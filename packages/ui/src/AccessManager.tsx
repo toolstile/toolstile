@@ -1596,11 +1596,8 @@ function ServerAccess({
 				everyoneFor(target.column),
 				columnSources(target.column),
 			);
-		// An own entry hides a source's approval from the cell, but Allow still could not lift it.
-		const approvalLock =
-			cell.everyoneLock === "approval" ||
-			(columnSources(target.column).length > 0 &&
-				fallback.everyoneLock === "approval");
+		// An own entry hides an inherited approval from the cell, but Allow still could not lift it.
+		const approvalLock = fallback.everyoneLock === "approval";
 		const approvers = from(fallback);
 		return {
 			inherited,
