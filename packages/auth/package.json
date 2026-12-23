@@ -10,14 +10,14 @@
     }
   },
   "dependencies": {
-    "@better-auth/cimd": "1.7.11",
-    "@better-auth/drizzle-adapter": "1.7.11",
-    "@better-auth/mcp": "1.7.11",
-    "@better-auth/oauth-provider": "1.7.11",
+    "@better-auth/cimd": "1.7.16",
+    "@better-auth/drizzle-adapter": "1.7.16",
+    "@better-auth/mcp": "1.7.16",
+    "@better-auth/oauth-provider": "1.7.16",
     "@orpc/server": "1.15.7",
     "@toolstile/database": "workspace:*",
     "@toolstile/gateway": "workspace:*",
-    "better-auth": "1.7.11",
+    "better-auth": "1.7.16",
     "nodemailer": "10.1.6",
     "zod": "4.6.7"
   },

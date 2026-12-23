@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createAccountEmail } from "../apps/web/src/server/account-email";
 import { createAccountService } from "../apps/web/src/server/accounts";
@@ -366,6 +366,65 @@ describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 		} finally {
 			tx.release();
 		}
+	});
+
+	it("verifies email links that are unbound or bound to the account, and refuses one bound to another account", async () => {
+		// The HS256 token Better Auth's createEmailVerificationToken signs.
+		const verificationToken = (payload: Record<string, string>) => {
+			const now = Math.floor(Date.now() / 1000);
+			const part = (value: unknown) =>
+				Buffer.from(JSON.stringify(value)).toString("base64url");
+			const signed = `${part({ alg: "HS256" })}.${part({ ...payload, iat: now, exp: now + 3600 })}`;
+			const signature = createHmac(
+				"sha256",
+				accountTestEnv("BETTER_AUTH_SECRET"),
+			)
+				.update(signed)
+				.digest("base64url");
+			return `${signed}.${signature}`;
+		};
+		const verify = (token: string) =>
+			runtime.handleAuth(
+				new Request(`${base}/api/auth/verify-email?token=${token}`),
+			);
+		const verified = async (id: string) =>
+			(
+				await runtime.pool.query(
+					'select "emailVerified" from "user" where id=$1',
+					[id],
+				)
+			).rows[0].emailVerified;
+		const setupAccount = await signup();
+		const signUpAccount = await signup();
+
+		const foreign = await verify(
+			verificationToken({
+				email: setupAccount.identifier,
+				userId: signUpAccount.id,
+			}),
+		);
+		expect(foreign.status).toBe(401);
+		expect((await foreign.json()).code).toBe("INVALID_TOKEN");
+		expect(await verified(setupAccount.id)).toBe(false);
+
+		// The guided setup flow sends a link without a user binding.
+		expect(
+			(await verify(verificationToken({ email: setupAccount.identifier })))
+				.status,
+		).toBe(200);
+		expect(await verified(setupAccount.id)).toBe(true);
+
+		expect(
+			(
+				await verify(
+					verificationToken({
+						email: signUpAccount.identifier,
+						userId: signUpAccount.id,
+					}),
+				)
+			).status,
+		).toBe(200);
+		expect(await verified(signUpAccount.id)).toBe(true);
 	});
 
 	it("enforces deletion, restoration, operator suspension, emergency reset and purge deadlines", async () => {
