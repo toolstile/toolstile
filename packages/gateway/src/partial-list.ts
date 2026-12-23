@@ -48,7 +48,9 @@ export async function readConnection<T>(
 		rules: accessState(upstream),
 	};
 	let hostFailed = false;
-	let last: { operation: Operation; outcome: string } | undefined;
+	/** The latest operation and its recorded outcome; none while its record is still to come. */
+	let last: { operation: Operation; outcome?: string } | undefined;
+	const recording = new Set<Promise<void>>();
 	const host =
 		<A extends unknown[], R>(work: (...args: A) => Promise<R>) =>
 		async (...args: A) => {
@@ -63,10 +65,15 @@ export async function readConnection<T>(
 	const watched: Runtime = {
 		...runtime,
 		connections: host(runtime.connections),
-		admit: host(runtime.admit),
+		admit: host(async (operation) => {
+			last = { operation };
+			await runtime.admit(operation);
+		}),
 		record: host(async (operation, outcome, durationMs) => {
-			await runtime.record(operation, outcome, durationMs);
 			last = { operation, outcome };
+			const write = runtime.record(operation, outcome, durationMs);
+			recording.add(write);
+			await write;
 		}),
 		...(authenticate ? { authenticate: host(authenticate) } : {}),
 		...(check ? { check: host(check) } : {}),
@@ -103,6 +110,9 @@ export async function readConnection<T>(
 	try {
 		return { items: await read(watched) };
 	} catch (error) {
+		// A timed-out request is still recording its outcome when the SDK reports the timeout.
+		const recorded = await Promise.allSettled(recording);
+		if (recorded.some(({ status }) => status === "rejected")) hostFailed = true;
 		if (hostFailed || request?.aborted || gatewayStateFailed(error))
 			throw error;
 		// The agent may have been revoked, or this connection changed, while the upstream failed.
@@ -112,7 +122,7 @@ export async function readConnection<T>(
 			"Upstream authorization changed; reconnect before retrying",
 		);
 		const reason = connectionFailure(error);
-		// Activity shows one row for the failure: the recorded request's outcome is corrected (a
+		// Activity shows one row for the failure: the sent request's outcome is corrected (a
 		// JSON-RPC error arrives as a forwarded response), or a row is added when nothing was sent.
 		if (last?.outcome !== reason)
 			await runtime.record(

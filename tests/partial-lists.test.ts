@@ -8,6 +8,7 @@ import {
 	createDestinationPolicy,
 	createMcpGateway,
 	emptyRules,
+	GatewayStateError,
 	type Operation,
 	observeTool,
 	type Runtime,
@@ -400,6 +401,110 @@ describe("a failure of the request itself", () => {
 	});
 });
 
+describe("a connection over HTTP+SSE", () => {
+	it.each([
+		[new UpstreamReconnectRequired(), "sign_in_failed"],
+		[new Error("provider is down"), "upstream_error"],
+	])("keeps the reason its sign-in failed: %s", async (error, reason) => {
+		const { runtime, failures } = setup(healthy, {}, [
+			source("broken", {
+				transport: "sse",
+				authProvider: {
+					token: async () => {
+						throw error;
+					},
+				},
+			}),
+			source("good"),
+		]);
+		const client = await connectGatewayClient(runtime);
+		try {
+			const result = await client.listTools();
+			expect(result.tools).toHaveLength(2);
+			expect(result._meta?.["toolstile/unavailable"]).toMatchObject({
+				connections: [{ reason }],
+			});
+			expect(failures().map(([, , outcome]) => outcome)).toEqual([reason]);
+		} finally {
+			await client.close();
+		}
+	});
+	it("fails the list when its stored sign-in or the network settings cannot be read", async () => {
+		const unreadable = async () => {
+			throw new GatewayStateError(new Error("db"));
+		};
+		for (const [connection, failure] of [
+			[{ authProvider: { token: unreadable } }, healthy],
+			[{}, unreadable],
+		] as [Partial<Upstream>, typeof fetch][]) {
+			const { runtime } = setup(failure, {}, [
+				source("broken", { transport: "sse", ...connection }),
+				source("good"),
+			]);
+			const client = await connectGatewayClient(runtime);
+			try {
+				await expect(client.listTools()).rejects.toThrow(
+					"Toolstile could not read its own data",
+				);
+			} finally {
+				await client.close();
+			}
+		}
+	});
+});
+
+describe("a local command", () => {
+	const command = (args: string[], program = process.execPath) =>
+		source("broken", {
+			url: "",
+			transport: "stdio",
+			command: { command: program, args, env: {} },
+		});
+	const allow: NonNullable<Runtime["validateCommand"]> = async (_u, start) => {
+		await start?.check();
+		start?.spawn();
+	};
+	it.each([
+		["is missing", command([], "/nonexistent/toolstile-test-command")],
+		["exits before answering", command(["-e", "process.exit(3)"])],
+	])("that %s is left out, with one row", async (_name, connection) => {
+		const { runtime, failures } = setup(healthy, { validateCommand: allow }, [
+			connection,
+			source("good"),
+		]);
+		const client = await connectGatewayClient(runtime);
+		try {
+			const result = await client.listTools();
+			expect(result.tools).toHaveLength(2);
+			expect(result._meta?.["toolstile/unavailable"]).toMatchObject({
+				connections: [{ connection: "BROKEN", reason: "upstream_error" }],
+			});
+			expect(failures()).toEqual([["broken", "initialize", "upstream_error"]]);
+		} finally {
+			await client.close();
+		}
+	});
+	it("the host no longer allows fails the list, before or at its start", async () => {
+		for (const atStart of [false, true]) {
+			const { runtime } = setup(
+				healthy,
+				{
+					validateCommand: async (_u, start) => {
+						if (!!start === atStart) throw new Error("not an operator");
+					},
+				},
+				[command(["-e", ""]), source("good")],
+			);
+			const client = await connectGatewayClient(runtime);
+			try {
+				await expect(client.listTools()).rejects.toThrow("not an operator");
+			} finally {
+				await client.close();
+			}
+		}
+	});
+});
+
 describe("a connection that never answers", () => {
 	const hang: typeof fetch = (_input, init) =>
 		new Promise((_resolve, reject) => {
@@ -407,6 +512,10 @@ describe("a connection that never answers", () => {
 			signal?.addEventListener("abort", () => reject(signal.reason), {
 				once: true,
 			});
+		});
+	const silentStream: typeof fetch = async () =>
+		new Response(new ReadableStream(), {
+			headers: { "content-type": "text/event-stream" },
 		});
 	/** Shortens the list's limits; every other timeout keeps its length. */
 	const shorten = () => {
@@ -432,6 +541,16 @@ describe("a connection that never answers", () => {
 			"its sign-in",
 			healthy,
 			{ authProvider: { token: () => new Promise<string>(() => {}) } },
+		],
+		["an SSE stream that does not open", hang, { transport: "sse" }],
+		["an SSE stream without its endpoint", silentStream, { transport: "sse" }],
+		[
+			"an SSE sign-in",
+			healthy,
+			{
+				transport: "sse",
+				authProvider: { token: () => new Promise<string>(() => {}) },
+			},
 		],
 	])(
 		"is left out once its time is up: %s",
@@ -459,6 +578,35 @@ describe("a connection that never answers", () => {
 			}
 		},
 	);
+	it("records one row when the database is slower than the timeout, and fails the list when that write fails", async () => {
+		shorten();
+		const listHangs: typeof fetch = async (input, init) =>
+			JSON.parse(String(init?.body ?? "{}")).method === "tools/list"
+				? hang(input, init)
+				: healthy(input, init);
+		for (const broken of [false, true]) {
+			const { runtime, failures } = setup(listHangs, {}, [source("broken")]);
+			const record = runtime.record;
+			runtime.record = async (...row) => {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				if (broken) throw new Error("database unavailable");
+				await record(...row);
+			};
+			const client = await connectGatewayClient(runtime);
+			try {
+				if (broken) await expect(client.listTools()).rejects.toThrow();
+				else {
+					expect((await client.listTools()).tools).toHaveLength(1);
+					await new Promise((resolve) => setTimeout(resolve, 60));
+					expect(failures()).toEqual([
+						["broken", "tools/list", "upstream_error"],
+					]);
+				}
+			} finally {
+				await client.close();
+			}
+		}
+	});
 	it("reads at most six at once and still reaches the connections behind them", async () => {
 		shorten();
 		let running = 0,

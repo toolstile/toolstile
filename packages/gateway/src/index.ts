@@ -12,6 +12,7 @@ import {
 	SdkErrorCode,
 	SdkHttpError,
 	SSEClientTransport,
+	SseError,
 	StreamableHTTPClientTransport,
 	type Transport,
 	UriTemplate,
@@ -402,8 +403,9 @@ const readableName = (upstream: Named, value: string) => {
 };
 /** How many connections a list request reads at once. */
 const LIST_CONCURRENCY = 6;
-/** A list answers before MCP clients' usual 60-second timeout: a connection has until this long
- * after the list began, and one that had to wait its turn has at least the second limit. */
+/** A connection has until this long after the list began, below MCP clients' usual 60-second
+ * timeout. One that had to wait its turn has at least the second limit, so each further six
+ * connections that never answer add that much. */
 const LIST_TIME_LIMIT_MS = 45_000;
 const LIST_MIN_CONNECTION_MS = 10_000;
 /**
@@ -584,6 +586,17 @@ export async function openUpstream(
 	let connected = false,
 		unreachable = false;
 	let local: LocalCommandTransport | undefined;
+	// An SSE stream that fails to open reports only the message of what was thrown; the error
+	// itself says whose failure it is.
+	let streamFailure: { error: unknown } | undefined;
+	const noted = async <T>(work: () => T | Promise<T>) => {
+		try {
+			return await work();
+		} catch (error) {
+			streamFailure = { error };
+			throw error;
+		}
+	};
 	/**
 	 * Admission, approval and metering for one outgoing JSON-RPC message, whichever transport
 	 * carries it: the HTTP transports call this for each request body, the stdio transport for
@@ -868,27 +881,44 @@ export async function openUpstream(
 					},
 				);
 			};
+			const provider = upstream.authProvider;
+			const sse = upstream.transport === "sse";
 			const options = {
 				requestInit: { headers: upstream.headers },
-				fetch: guardedFetch,
-				authProvider: upstream.authProvider,
+				fetch: (sse
+					? (input, init) => noted(() => guardedFetch(input, init))
+					: guardedFetch) as typeof fetch,
+				authProvider:
+					sse && provider && "token" in provider
+						? {
+								token: () => noted(() => provider.token()),
+								onUnauthorized: provider.onUnauthorized?.bind(provider),
+							}
+						: provider,
 			};
 			// authorizeOpen() has just confirmed the connection; only the address check ran since.
-			transport =
-				upstream.transport === "sse"
-					? new SSEClientTransport(url, options)
-					: new StreamableHTTPClientTransport(url, options);
+			transport = sse
+				? new SSEClientTransport(url, options)
+				: new StreamableHTTPClientTransport(url, options);
 		}
 		withSessionCleanup(client, transport);
-		// The SDK's version probe does not watch the signal; closing the transport ends it.
+		// The SDK's version probe and SSE start do not watch the signal: the open stops waiting
+		// for them, and closing the transport ends what they sent.
 		const stop = () => void transport.close().catch(() => {});
 		signal?.throwIfAborted();
 		signal?.addEventListener("abort", stop, { once: true });
 		try {
-			await client.connect(transport, {
-				...interactionOptions(),
-				...(signal ? { signal } : {}),
-			});
+			await untilAborted(
+				client.connect(transport, {
+					...interactionOptions(),
+					...(signal ? { signal } : {}),
+				}),
+				signal,
+			);
+		} catch (error) {
+			throw error instanceof SseError && streamFailure
+				? streamFailure.error
+				: error;
 		} finally {
 			signal?.removeEventListener("abort", stop);
 		}

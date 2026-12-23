@@ -109,7 +109,7 @@ export function createTelemetryService(
                         (select count(*) from "user" u left join profiles p on p."userId"=u.id where p."deletedAt" is null) users,
                         (select count(*) from connections) connections, (select count(*) from agents) agents,
                         (select count(*) from activity where "createdAt">=date_trunc('day',clock_timestamp()) - interval '1 day' and "createdAt"<date_trunc('day',clock_timestamp())) operations,
-                        (select count(*) from activity where outcome in ('error','upstream_error') and "createdAt">=date_trunc('day',clock_timestamp()) - interval '1 day' and "createdAt"<date_trunc('day',clock_timestamp())) errors`);
+                        (select count(*) from activity where outcome in ('error','upstream_error','address_refused','sign_in_failed') and "createdAt">=date_trunc('day',clock_timestamp()) - interval '1 day' and "createdAt"<date_trunc('day',clock_timestamp())) errors`);
 						payload = telemetryPayload.parse({
 							schemaVersion: 1,
 							period: "day",

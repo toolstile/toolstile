@@ -90,7 +90,7 @@ A list request (`tools/list`, `resources/list`, `resources/templates/list`,
 `prompts/list`) reads up to six connections at once and leaves out one whose upstream
 fails: unreachable, signed out, refused by the destination policy, answering with an
 error, or not done within 45 seconds of the list starting (a connection that waited for
-its turn gets at least 10). The result's `_meta["toolstile/unavailable"]` names each
+its turn gets at least 10, so every further six that never answer add 10 seconds). The result's `_meta["toolstile/unavailable"]` names each
 connection left out and a `reason`, never upstream error text:
 
 - `address_refused`: the destination policy refuses its address
