@@ -70,7 +70,7 @@ A new server refuses upstream connections to private, loopback and unique-local 
 
 ## Upgrade and shutdown
 
-1. Read release/schema notes. An upgrade never changes the private-network setting of a server in use; see [above](#https-and-reverse-proxy). Retain the old image and a tested manual backup with the matching auth/encryption keys and origin.
+1. Read release/schema notes. Upgrading from 0.4.0 or earlier keeps private networks as they were; see [above](#https-and-reverse-proxy). If you have since run an unreleased build that turned them off, this upgrade turns them back on unless you save them as off first. Retain the old image and a tested manual backup with the matching auth/encryption keys and origin.
 2. Build the new immutable image. Pause client traffic and stop the application: `docker compose stop app`. Keep PostgreSQL and its volume.
 3. Select the new `TOOLSTILE_IMAGE`, then run `docker compose run --rm --no-deps app migrate`. A failure leaves the app stopped; inspect redacted logs and correct the cause. Do not edit applied SQL files or bypass migration hashes.
 4. Run `docker compose up -d --no-deps --wait app`. Check `/health`, password sign-in, a client MCP initialize/list/call and an upstream connection. Clients reconnect after replacement; in-memory MCP sessions are not durable.

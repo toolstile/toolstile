@@ -47,8 +47,11 @@ async function instance(last?: number) {
 	const { pool } = database;
 	return {
 		pool,
-		upgrade: () =>
-			migrateDatabase(database.db, { migrationsFolder: migrations }),
+		upgrade: (through?: number) =>
+			migrateDatabase(database.db, {
+				migrationsFolder:
+					through === undefined ? migrations : migrationsThrough(through),
+			}),
 		async operator() {
 			const id = randomUUID();
 			const sessionId = randomUUID();
@@ -121,6 +124,14 @@ describe("private networks after an upgrade", { timeout: 60_000 }, () => {
 		expect(await server.effective(operator)).toBe(false);
 		await server.upgrade();
 		expect(await server.effective(operator)).toBe(false);
+	});
+
+	it("come back for a 0.4.0 instance in use that already ran a build refusing them", async () => {
+		const server = await instance(5);
+		const operator = await server.operator();
+		await server.upgrade(7);
+		await server.upgrade();
+		expect(await server.effective(operator)).toBe(true);
 	});
 
 	it("does not start telemetry delivery, which needs saved settings", async () => {
