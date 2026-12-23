@@ -210,7 +210,7 @@ export const upstreamOAuthFlows = pgTable("upstream_oauth_flows", {
 	expiresAt: dateTime().notNull(),
 	consumedAt: dateTime(),
 });
-// Schema for the pinned Better Auth 1.7.11 MCP and JWT plugins.
+// Schema for the pinned Better Auth 1.7.31 MCP and JWT plugins.
 export const oauthClient = pgTable(
 	"oauthClient",
 	{
