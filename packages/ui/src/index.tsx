@@ -11,7 +11,11 @@ export {
 	oauthSearchSerialization,
 } from "./AuthNavigation";
 export { AuthScreen } from "./AuthScreen";
-export { connectionAccess, connectionAccessLabel } from "./access-rules";
+export {
+	type AccessSource,
+	connectionAccess,
+	connectionAccessLabel,
+} from "./access-rules";
 export { type AgentStep, agentClientLabels } from "./agent-clients";
 export { Brand, toolstileIconLinks } from "./Brand";
 export { Checkbox, CheckboxField } from "./Checkbox";

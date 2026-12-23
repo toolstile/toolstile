@@ -1,6 +1,18 @@
 import type { Rules, Snapshot } from "@toolstile/api/contract";
 import { defaultAccessConnection } from "./status";
 
+/**
+ * Read-only access a host application adds to one agent on one connection, besides the agent's
+ * own grant and the all-agent rule. The dashboard shows it and never saves it.
+ */
+export interface AccessSource {
+	agentId: string;
+	connectionId: string;
+	/** Shown to people as where the access comes from. */
+	name: string;
+	rules: Rules;
+}
+
 /** One connection keeps drafts across agent switches. Bulk edits belong to a specific pair of selectors. */
 export function accessDraftKey(
 	search: object,
@@ -255,6 +267,78 @@ export function capabilityRows(
 	return rows;
 }
 
+/** The sources that apply to one agent on one connection. */
+export const sourcesFor = (
+	sources: readonly AccessSource[],
+	agentId: string,
+	connectionId: string,
+) =>
+	sources.filter(
+		(source) =>
+			source.agentId === agentId && source.connectionId === connectionId,
+	);
+
+/** Distinct source names as "A", "A and B" or "A, B, and C". */
+export const sourceNames = (
+	sources: readonly Pick<AccessSource, "name">[],
+	type: "conjunction" | "disjunction" = "conjunction",
+) =>
+	new Intl.ListFormat("en", { type }).format(
+		new Set(sources.map((source) => source.name)),
+	);
+
+/** One entry per source name, with everything that source sets for the agent. */
+export const groupSources = (sources: readonly AccessSource[]) =>
+	[...new Set(sources.map(({ name }) => name))].map((name) => ({
+		name,
+		rules:
+			mergeRules(
+				sources
+					.filter((source) => source.name === name)
+					.map((source) => source.rules),
+			) ?? emptyRules(),
+	}));
+
+/**
+ * Several rule sets as the one an agent column inherits. Blocks, approvals and allows are kept
+ * side by side, so the usual precedence still decides each name.
+ */
+export function mergeRules(sets: Rules[]): Rules | undefined {
+	if (sets.length < 2) return sets[0];
+	const union = (part: "allow" | "block", kind: Capability) => [
+		...new Set(sets.flatMap((rules) => rules[part][kind])),
+	];
+	const names = (part: "allow" | "block") => ({
+		tools: union(part, "tools"),
+		resources: union(part, "resources"),
+		prompts: union(part, "prompts"),
+	});
+	return compact({
+		full: sets.some((rules) => rules.full),
+		allow: names("allow"),
+		block: names("block"),
+		requireApproval: [...new Set(sets.flatMap(approvals))],
+	});
+}
+
+/** Every rule set that applies to one agent on one connection. */
+export function agentRuleSets(
+	data: Snapshot,
+	agentId: string,
+	connectionId: string,
+	sources: readonly AccessSource[] = [],
+) {
+	return [
+		data.grants.find(
+			(grant) =>
+				grant.agentId === agentId && grant.connectionId === connectionId,
+		)?.rules,
+		data.allAgentGrants.find((grant) => grant.connectionId === connectionId)
+			?.rules,
+		...sourcesFor(sources, agentId, connectionId).map(({ rules }) => rules),
+	].filter((rules): rules is Rules => !!rules);
+}
+
 /** One-line effective access for an agent on a server, or null when it may use nothing. */
 export function accessSummary(sets: Rules[]) {
 	const blocked = new Set(
@@ -301,10 +385,25 @@ export function accessSummary(sets: Rules[]) {
 	return parts.length ? parts.join(", ") : null;
 }
 
+/** One source's own rules in one line, naming its blocks even when it allows nothing. */
+export function sourceSummary(rules: Rules) {
+	const summary = accessSummary([rules]);
+	// Full access already counts its blocks.
+	if (rules.full && summary) return summary;
+	const blocked = capabilityKinds.reduce(
+		(total, kind) => total + new Set(rules.block[kind]).size,
+		0,
+	);
+	return (
+		[summary, blocked ? `${blocked} blocked` : ""].filter(Boolean).join(", ") ||
+		"no access"
+	);
+}
+
 /**
- * Effective access on one connection from the snapshot's own rules. `agents` counts active
- * agents (not revoked, on an active device, not expired) whose own rules plus the all-agent
- * rule still allow something after blocks; `active` is how many agents were considered.
+ * Effective access on one connection from the snapshot's own rules and any `sources` the host
+ * adds. `agents` counts active agents (not revoked, on an active device, not expired) whose own
+ * rules, the all-agent rule and those sources still allow something after blocks; `active` is how many agents were considered.
  * `allAgentRule` reports that an all-agent rule allows something; it does not mean every
  * agent has access, since an agent's own blocks still apply.
  */
@@ -312,6 +411,7 @@ export function connectionAccess(
 	data: Snapshot,
 	connectionId: string,
 	now = Date.now(),
+	sources: readonly AccessSource[] = [],
 ) {
 	const everyoneRules = data.allAgentGrants.find(
 		(grant) => grant.connectionId === connectionId,
@@ -325,15 +425,7 @@ export function connectionAccess(
 		if (agent.revoked || !devices.has(agent.deviceId)) continue;
 		if (agent.expiresAt && Date.parse(agent.expiresAt) <= now) continue;
 		active++;
-		const own = data.grants.find(
-			(grant) =>
-				grant.agentId === agent.id && grant.connectionId === connectionId,
-		)?.rules;
-		if (
-			accessSummary(
-				[own, everyoneRules].filter((rules): rules is Rules => !!rules),
-			)
-		)
+		if (accessSummary(agentRuleSets(data, agent.id, connectionId, sources)))
 			agents++;
 	}
 	return {
@@ -366,18 +458,27 @@ export function connectionAccessLabel(
 	return allAgentRule ? `${base} · All-agent rule` : base;
 }
 
-/** Effective summary per server for one agent, including the Everyone rule. */
-export function agentAccessSummaries(data: Snapshot, agentId: string) {
+/**
+ * Effective summary per server for one agent, including the Everyone rule and any `sources`
+ * the host adds, which are returned beside the connection they apply to.
+ */
+export function agentAccessSummaries(
+	data: Snapshot,
+	agentId: string,
+	sources: readonly AccessSource[] = [],
+) {
 	return data.connections.flatMap((connection) => {
-		const sets = [
-			data.grants.find(
-				(grant) =>
-					grant.agentId === agentId && grant.connectionId === connection.id,
-			)?.rules,
-			data.allAgentGrants.find((grant) => grant.connectionId === connection.id)
-				?.rules,
-		].filter((rules): rules is Rules => !!rules);
-		const summary = accessSummary(sets);
-		return summary ? [{ connection, summary }] : [];
+		const summary = accessSummary(
+			agentRuleSets(data, agentId, connection.id, sources),
+		);
+		return summary
+			? [
+					{
+						connection,
+						summary,
+						sources: sourcesFor(sources, agentId, connection.id),
+					},
+				]
+			: [];
 	});
 }

@@ -12,10 +12,15 @@ import {
 	TrashIcon,
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
-import type { Rules, Snapshot } from "@toolstile/api/contract";
+import type { Snapshot } from "@toolstile/api/contract";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 import { AgentMark } from "./AgentMark";
-import { agentAccessSummaries } from "./access-rules";
+import {
+	type AccessSource,
+	agentAccessSummaries,
+	agentRuleSets,
+	sourceNames,
+} from "./access-rules";
 import { ConnectionMark } from "./ConnectionMark";
 import { darkMonochrome } from "./ConnectorLogo";
 import { controls } from "./Control.styles";
@@ -67,6 +72,7 @@ export function DevicesPage() {
 		onAccessViewChange,
 		renderAccessLink,
 		catalogs,
+		accessSources,
 	} = useDashboard();
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
 	const toggle = (id: string) =>
@@ -217,6 +223,7 @@ export function DevicesPage() {
 												<AgentAccess
 													data={data}
 													catalogs={catalogs}
+													sources={accessSources}
 													agentId={a.id}
 													agentLabel={`${a.label} on ${d.label}`}
 													renderLink={renderAccessLink}
@@ -393,13 +400,9 @@ function allowedFraction(
 	agentId: string,
 	connectionId: string,
 	total: number | undefined,
+	sources?: readonly AccessSource[],
 ) {
-	const sets = [
-		data.grants.find(
-			(g) => g.agentId === agentId && g.connectionId === connectionId,
-		)?.rules,
-		data.allAgentGrants.find((g) => g.connectionId === connectionId)?.rules,
-	].filter((rules): rules is Rules => !!rules);
+	const sets = agentRuleSets(data, agentId, connectionId, sources);
 	const blocked = new Set(sets.flatMap((r) => r.block.tools));
 	const allowed = new Set(
 		sets
@@ -421,6 +424,7 @@ const avatarSlots = 4;
 function AgentAccess({
 	data,
 	catalogs,
+	sources,
 	agentId,
 	agentLabel,
 	renderLink,
@@ -430,6 +434,8 @@ function AgentAccess({
 }: {
 	data: Snapshot;
 	catalogs: ReturnType<typeof useDashboard>["catalogs"];
+	/** Read-only access the host adds; each connection it applies to names it. */
+	sources?: readonly AccessSource[];
 	agentId: string;
 	/** "Codex on Akshits-Mac-mini", naming the agent in the trigger and its actions. */
 	agentLabel: string;
@@ -438,7 +444,7 @@ function AgentAccess({
 	onGrant(): void;
 	onRemove(): void;
 }) {
-	const summaries = agentAccessSummaries(data, agentId);
+	const summaries = agentAccessSummaries(data, agentId, sources);
 	if (!summaries.length) {
 		return (
 			<span {...stylex.props(local.access)}>
@@ -465,7 +471,6 @@ function AgentAccess({
 		summaries.length > avatarSlots ? avatarSlots - 1 : avatarSlots,
 	);
 	const more = summaries.length - shown.length;
-	const linkClass = stylex.props(local.popupLink).className ?? "";
 	return (
 		<Popover.Root>
 			<Popover.Trigger
@@ -513,7 +518,7 @@ function AgentAccess({
 							{`MCP connections for ${agentLabel}`}
 						</Popover.Title>
 						<ul {...stylex.props(local.popupList)}>
-							{summaries.map(({ connection, summary }) => {
+							{summaries.map(({ connection, summary, sources: added }) => {
 								const catalog = catalogs[connection.id];
 								const fraction =
 									summary === "full access"
@@ -525,13 +530,21 @@ function AgentAccess({
 												catalog?.status === "ready"
 													? catalog.data.tools.length
 													: undefined,
+												sources,
 											);
+								const from = added.length
+									? `Includes rules from ${sourceNames(added)}`
+									: "";
 								return (
 									<li key={connection.id}>
 										{renderLink({
 											server: connection.id,
 											agentId,
-											className: linkClass,
+											className:
+												stylex.props(
+													local.popupLink,
+													!!from && local.popupLinkTall,
+												).className ?? "",
 											children: (
 												<>
 													<span {...stylex.props(local.popupAvatar)}>
@@ -546,6 +559,17 @@ function AgentAccess({
 														{...stylex.props(layout.truncate, local.popupName)}
 													>
 														{connection.label}
+														{from ? (
+															<span
+																title={from}
+																{...stylex.props(
+																	layout.truncate,
+																	local.popupSource,
+																)}
+															>
+																{from}
+															</span>
+														) : null}
 													</span>
 													<span
 														title={summary}
@@ -836,6 +860,8 @@ const local = stylex.create({
 			":focus-visible": colors.hoverOverlay,
 		},
 	},
+	// Two lines of text need their own room inside the hover wash.
+	popupLinkTall: { paddingBlock: 4 },
 	popupAvatar: {
 		display: "inline-grid",
 		placeItems: "center",
@@ -846,6 +872,13 @@ const local = stylex.create({
 		overflow: "hidden",
 	},
 	popupName: { flex: "1 1 auto" },
+	// A second line under the connection's name, saying which source adds to its access.
+	popupSource: {
+		display: "block",
+		color: colors.muted,
+		fontSize: text.meta,
+		lineHeight: text.metaLeading,
+	},
 	popupMeta: {
 		flexShrink: 0,
 		maxWidth: 120,

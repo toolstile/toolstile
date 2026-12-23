@@ -15,6 +15,7 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect } from "react";
 import type { CatalogState } from "./AccessManager";
 import { AgentMark } from "./AgentMark";
+import { accessSummary as summarize, agentRuleSets } from "./access-rules";
 import { ConnectionMark } from "./ConnectionMark";
 import { controls } from "./Control.styles";
 import { dashboardStyles as styles } from "./Dashboard.styles";
@@ -57,6 +58,7 @@ export function ConnectionsPage() {
 		onBrowseConnectors,
 		renderAccessLink,
 		connectionAccessSummary,
+		accessSources = [],
 	} = useDashboard();
 	const addedConnection = data.connections.find(({ id }) => id === added);
 	const addedUnreachable =
@@ -198,8 +200,15 @@ export function ConnectionsPage() {
 								.filter((grant) => grant.connectionId === c.id)
 								.map((grant) => grant.agentId),
 						);
+						// A source can add access or block what a grant allows, so the rules decide together.
 						const agentsWithAccess = data.agents.filter(
-							(agent) => !agent.revoked && (everyone || granted.has(agent.id)),
+							(agent) =>
+								!agent.revoked &&
+								(accessSources.length
+									? summarize(
+											agentRuleSets(data, agent.id, c.id, accessSources),
+										)
+									: everyone || granted.has(agent.id)),
 						);
 						// The badge names the problem; the line under it says what to check, or when it was checked.
 						const badgeLabel = signInFirst
