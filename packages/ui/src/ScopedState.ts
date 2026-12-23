@@ -39,7 +39,8 @@ type Loaded<T> = { key: string; data?: T; error?: string };
  * Loads `key`'s data via TanStack Query within `scope`, deduplicating in-flight requests and
  * caching results across mounts. `current` is the settled result for this key (null while
  * loading); `latest` keeps the previous result in this scope while a newer key loads. `set`
- * updates the cached value for the current key.
+ * updates the cached value for the current key. Bumping `revision` reloads the same key: until
+ * that reload settles, `current` keeps the key's last result, so a refresh never blanks a view.
  */
 export function useLoaded<T>({
 	scope = "",
@@ -47,6 +48,7 @@ export function useLoaded<T>({
 	load,
 	failure,
 	staleTime,
+	revision = 0,
 }: {
 	scope?: string;
 	key: string;
@@ -55,6 +57,7 @@ export function useLoaded<T>({
 	/** The error shown on failure, or how to describe the thrown error. */
 	failure: string | ((error: unknown) => string);
 	staleTime?: number;
+	revision?: number;
 }) {
 	const queryClient = useQueryClient();
 	const work = useRef(load);
@@ -62,7 +65,10 @@ export function useLoaded<T>({
 	const describe = useRef(failure);
 	describe.current = failure;
 	const enabled = Boolean(load);
-	const queryKey = ["loaded", scope, key] as const;
+	const queryKey = ["loaded", scope, key, revision] as const;
+	// The key whose result was last shown, so a revision reload can keep showing it.
+	const [shown, setShown] = useState<{ scope: string; key: string }>();
+	const keepsShown = shown?.scope === scope && shown.key === key;
 	const query = useQuery<T>({
 		queryKey,
 		enabled,
@@ -77,9 +83,9 @@ export function useLoaded<T>({
 	});
 	const set = useCallback(
 		(data: T) => {
-			queryClient.setQueryData<T>(["loaded", scope, key], data);
+			queryClient.setQueryData<T>(["loaded", scope, key, revision], data);
 		},
-		[queryClient, scope, key],
+		[queryClient, scope, key, revision],
 	);
 	let current: Loaded<T> | null = null;
 	let latest: Loaded<T> | null = null;
@@ -94,9 +100,11 @@ export function useLoaded<T>({
 		} else if (!query.isPending) {
 			if (query.isPlaceholderData) {
 				latest = { key, data: query.data };
+				if (keepsShown) current = latest;
 			} else {
 				current = { key, data: query.data };
 				latest = current;
+				if (!keepsShown) setShown({ scope, key });
 			}
 		}
 	}

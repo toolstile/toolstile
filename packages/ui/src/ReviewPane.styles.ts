@@ -10,6 +10,13 @@ import {
 
 const mobile = "@media (max-width: 760px)";
 const wide = "@media (min-width: 1100px)";
+const reducedMotion = "@media (prefers-reduced-motion: reduce)";
+const pulse = stylex.keyframes({
+	"0%, 100%": { opacity: 0.45 },
+	"50%": { opacity: 1 },
+});
+/** The list card's inner padding; a flat empty list keeps its top so the toolbar stays put. */
+const panelInset = space.s1;
 
 /** Shared master/detail split-pane styles for ApprovalPanel and ToolReviewPanel. */
 export const reviewPane = stylex.create({
@@ -32,9 +39,11 @@ export const reviewPane = stylex.create({
 		backgroundColor: colors.surface,
 		color: colors.text,
 		borderRadius: geometry.cornerCard,
-		padding: space.s1,
+		padding: panelInset,
 		boxShadow: elevation.low,
 	},
+	// An empty list sits flat on the page, at the card's top inset, so nothing above it moves.
+	panelFlat: { minWidth: 0, paddingTop: panelInset },
 	list: { listStyle: "none", margin: 0, padding: 0 },
 	item: {
 		borderRadius: geometry.cornerInset,
@@ -74,6 +83,29 @@ export const reviewPane = stylex.create({
 		margin: 0,
 		padding: { default: space.s4, [mobile]: space.s3 },
 	},
+	// Loading rows draw the real row's parts as quiet fills.
+	placeholderList: { pointerEvents: "none", userSelect: "none" },
+	placeholder: {
+		backgroundColor: colors.lineTint,
+		backgroundImage: "none",
+		borderColor: "transparent",
+		boxShadow: "none",
+		color: "transparent",
+		// High contrast would drop the fill and show the hidden labels.
+		forcedColorAdjust: "none",
+		animationName: { default: pulse, [reducedMotion]: "none" },
+		animationDuration: "1.4s",
+		animationIterationCount: "infinite",
+	},
+	// A bar inside a real text line, so the line keeps its own height.
+	placeholderLine: {
+		display: "inline-block",
+		verticalAlign: "middle",
+		height: "0.6em",
+		maxWidth: "100%",
+		borderRadius: geometry.cornerSmall,
+	},
+	placeholderWidth: (em: number) => ({ width: `${em}em` }),
 	review: {
 		position: { default: "static", [wide]: "sticky" },
 		top: "var(--page-padding)",
