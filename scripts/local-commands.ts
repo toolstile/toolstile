@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { get } from "node:http";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -7,6 +8,7 @@ import {
 	grantOperator,
 	inviteUser,
 } from "../apps/web/scripts/admin-operations";
+import { isDraining } from "../apps/web/src/server/lifecycle";
 import {
 	issueSetupLink,
 	offersSetupLink,
@@ -196,18 +198,31 @@ async function withDatabase<T>(
 	}
 }
 
-/** Waits until the server answers, so the printed links work when shown. */
+/** Waits until the server answers, so the printed links work when shown, or until it
+ * starts to shut down, when waiting on would keep the process alive. */
 async function listening(origin: string) {
 	const deadline = Date.now() + 60_000;
-	while (Date.now() < deadline) {
-		try {
-			const response = await fetch(`${origin}/live`);
-			await response.body?.cancel();
-			if (response.ok) return true;
-		} catch {}
+	while (Date.now() < deadline && !isDraining()) {
+		// A server that began to stop during the request may still have answered it.
+		if (await answers(`${origin}/live`)) return !isDraining();
 		await new Promise((done) => setTimeout(done, 100));
 	}
 	return false;
+}
+
+/** Requests this server's own address directly: Bun's fetch, and Node.js when asked to,
+ * would send it through the proxy that HTTP_PROXY names. */
+function answers(url: string) {
+	return new Promise<boolean>((done) => {
+		get(
+			url,
+			{ agent: false, signal: AbortSignal.timeout(2000) },
+			(response) => {
+				response.destroy();
+				done(response.statusCode === 200);
+			},
+		).once("error", () => done(false));
+	});
 }
 
 /** Configure this process for the instance; the server reads it when imported. */
