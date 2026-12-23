@@ -84,6 +84,17 @@ describe("activity panel", () => {
 		expect(onlyDash).not.toContain("<table");
 	});
 
+	it("names why a connection failed and counts it as an error", () => {
+		const html = render([
+			entry("a1", { outcome: "address_refused", method: "initialize" }),
+			entry("a2", { outcome: "sign_in_failed", method: "initialize" }),
+			entry("a3"),
+		]);
+		expect(html).toContain("Address not allowed");
+		expect(html).toContain("Sign-in failed");
+		expect(segments(html, "Outcome")).toContain("Errors 2");
+	});
+
 	it("marks linked requests across pages, switches to All for linked dashboard rows, and waits for missing ones", () => {
 		const activity = Array.from({ length: 60 }, (_, i) =>
 			entry(`a${i}`, { target: `tool_${i}` }),

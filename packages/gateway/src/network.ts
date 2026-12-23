@@ -44,17 +44,46 @@ const destinationAdvice = {
 	credentials: "Remove the user name, password or # part from the address.",
 	port: "Use an https:// address without a port number.",
 	network: "Private and local network addresses can't be connected.",
+	private:
+		"This address is on a private network, and this server doesn't allow those. An operator can allow private networks in Settings, under Instance.",
 	unresolved:
 		"No server was found at this address. Check the address, then try again.",
 };
 /** A destination refused by policy, with plain advice for the person who entered it. */
 export class DestinationError extends Error {
 	readonly advice: string;
-	constructor(message: string, reason: keyof typeof destinationAdvice) {
+	constructor(
+		message: string,
+		readonly reason: keyof typeof destinationAdvice,
+	) {
 		super(message);
 		this.name = "DestinationError";
 		this.advice = destinationAdvice[reason];
 	}
+}
+/**
+ * Toolstile's own settings or records could not be read while serving a connection. Never the
+ * upstream's fault, so the whole request fails; the cause stays out of the message.
+ */
+export class GatewayStateError extends Error {
+	constructor(cause: unknown) {
+		super("Toolstile could not read its own data. Try again.", { cause });
+		this.name = "GatewayStateError";
+	}
+}
+/** An error and the errors that caused it, outermost first. */
+export function* causes(error: unknown) {
+	let current = error;
+	for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
+		yield current;
+		current = current.cause;
+	}
+}
+/** The policy refusal behind an error, including one raised at connection time inside "fetch failed". */
+export function destinationRefusal(error: unknown) {
+	for (const current of causes(error))
+		if (current instanceof DestinationError) return current;
+	return undefined;
 }
 const upstreamAttemptTimeout = 2_000;
 /** Syntax checks shared by every destination: http(s) only, no credentials, fragments or metadata hosts. */
@@ -75,7 +104,10 @@ export async function validateHttpDestination(url: URL) {
  * Settles with `work`, or rejects with the signal's reason as soon as it aborts. `work` has
  * already started, so its own later rejection is always observed (never left unhandled).
  */
-function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function untilAborted<T>(
+	work: Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
 	if (!signal) return work;
 	work.catch(() => {});
 	if (signal.aborted) return Promise.reject(signal.reason);
@@ -107,10 +139,15 @@ export type DestinationOptions = {
  */
 export function createDestinationPolicy(options: DestinationOptions = {}) {
 	const protocols = options.protocols ?? ["http:", "https:"];
-	const allowPrivate = async () =>
-		typeof options.allowPrivateNetworks === "function"
-			? options.allowPrivateNetworks()
-			: (options.allowPrivateNetworks ?? false);
+	const allowPrivate = async () => {
+		if (typeof options.allowPrivateNetworks !== "function")
+			return options.allowPrivateNetworks ?? false;
+		try {
+			return await options.allowPrivateNetworks();
+		} catch (error) {
+			throw new GatewayStateError(error);
+		}
+	};
 	const addresses = options.resolve ?? resolveDestination;
 	const check = (entries: readonly { address: string }[], allow: boolean) => {
 		if (
@@ -119,7 +156,13 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 		)
 			throw new DestinationError(
 				"Destination address is not permitted by network settings",
-				"network",
+				// Advise the setting only when there is one and turning it on would let this
+				// address through. A fixed policy has nothing to change.
+				typeof options.allowPrivateNetworks === "function" &&
+					entries.length &&
+					entries.every((entry) => permittedAddress(entry.address, true))
+					? "private"
+					: "network",
 			);
 	};
 	const checkPlain = (entries: readonly { address: string }[]) => {
@@ -303,7 +346,11 @@ export function upstreamUnreachable(error: unknown): string | undefined {
 	let current = error;
 	for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
 		// A connection-time policy refusal also surfaces as "fetch failed".
-		if (current instanceof DestinationError) return undefined;
+		if (
+			current instanceof DestinationError ||
+			current instanceof GatewayStateError
+		)
+			return undefined;
 		const { code } = current as { code?: unknown };
 		if (
 			typeof code === "string" &&

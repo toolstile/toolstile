@@ -4,6 +4,7 @@ import { afterAll, expect, it } from "vitest";
 import {
 	createDestinationPolicy,
 	DestinationError,
+	type DestinationOptions,
 	fetchWithoutRedirects,
 	permittedAddress,
 	upstreamUnreachable,
@@ -30,7 +31,7 @@ const server = createServer(async (req, res) => {
 afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
 it("enforces HTTPS/443, private network HTTP rules, IPv6 literals, metadata IP blocking and advice", async () => {
-	const strict = createDestinationPolicy({
+	const options: DestinationOptions = {
 		protocols: ["https:"],
 		ports: [443],
 		resolve: async (h) => {
@@ -40,6 +41,10 @@ it("enforces HTTPS/443, private network HTTP rules, IPv6 literals, metadata IP b
 				{ address: h === "localhost" ? "127.0.0.1" : "1.1.1.1", family: 4 },
 			];
 		},
+	};
+	const strict = createDestinationPolicy({
+		...options,
+		allowPrivateNetworks: async () => false,
 	});
 	await expect(
 		strict.validateDestination(new URL("https://example.invalid/mcp")),
@@ -57,7 +62,7 @@ it("enforces HTTPS/443, private network HTTP rules, IPv6 literals, metadata IP b
 		],
 		[
 			"http://localhost/mcp",
-			"Private and local network addresses can't be connected.",
+			"This address is on a private network, and this server doesn't allow those. An operator can allow private networks in Settings, under Instance.",
 		],
 		[
 			"http://169.254.169.254/latest/meta-data",
@@ -75,6 +80,15 @@ it("enforces HTTPS/443, private network HTTP rules, IPv6 literals, metadata IP b
 		expect(err, url).toBeInstanceOf(DestinationError);
 		expect((err as DestinationError).advice, url).toBe(advice);
 	}
+	// A policy fixed in code has no setting to change, so its advice names none.
+	for (const fixed of [{}, { allowPrivateNetworks: false }])
+		await expect(
+			createDestinationPolicy({ ...options, ...fixed }).validateDestination(
+				new URL("https://localhost/mcp"),
+			),
+		).rejects.toMatchObject({
+			advice: "Private and local network addresses can't be connected.",
+		});
 	for (const entries of [
 		[],
 		[

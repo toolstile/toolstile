@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ORPCError, os } from "@orpc/server";
 import {
+	destinationRefusal,
 	permitted,
 	type Rules,
 	type Runtime,
@@ -317,7 +318,9 @@ export function createSetupService(deps: SetupDependencies) {
 			try {
 				await deps.services.agentCatalog(actor, input);
 			} catch (error) {
-				if (error instanceof ORPCError) throw error;
+				// A refused address keeps its own advice; trying again would not help.
+				if (error instanceof ORPCError || destinationRefusal(error))
+					throw error;
 				const label =
 					data.connections.find((entry) => entry.id === input.connectionId)
 						?.label ?? "the MCP server";

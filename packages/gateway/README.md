@@ -86,6 +86,22 @@ A runtime passed to `inspect()` must include the inspected source in
 `connections()`, resolved freshly with the same identity and rules shape as the
 descriptor supplied to `inspect()`. A stale descriptor is not a live lookup.
 
+A list request (`tools/list`, `resources/list`, `resources/templates/list`,
+`prompts/list`) reads up to six connections at once and leaves out one whose upstream
+fails: unreachable, signed out, refused by the destination policy, answering with an
+error, or not done within 45 seconds of the list starting (a connection that waited for
+its turn gets at least 10, so every further six that never answer add 10 seconds). The result's `_meta["toolstile/unavailable"]` names each
+connection left out and a `reason`, never upstream error text:
+
+- `address_refused`: the destination policy refuses its address
+- `sign_in_failed`: it needs signing in again, or refused its token
+- `upstream_error`: anything else the server did
+
+The same value is recorded as the outcome in Activity. A failure of the runtime hooks
+(authentication, access, admission, recording) or a `GatewayStateError` still fails the
+whole request, as does access that changed while the list ran. Lists carry the SDK's
+default `ttlMs: 0`, so a partial list is not reused from a client's cache.
+
 Actual Claude Code, Codex, Cursor and Claude Desktop acceptance still requires
 the corresponding installed clients and authenticated accounts. No native-client
 acceptance is claimed by these fixtures.

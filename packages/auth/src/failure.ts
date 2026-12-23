@@ -1,24 +1,10 @@
 import {
+	causes,
 	DestinationError,
 	OAuthError,
 	RegistrationRejectedError,
 	upstreamUnreachable,
 } from "@toolstile/gateway";
-
-function* causes(error: unknown) {
-	let current = error;
-	for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
-		yield current;
-		current = current.cause;
-	}
-}
-
-/** A network-policy refusal, including one raised at connection time inside "fetch failed". */
-export function destinationRefused(error: unknown) {
-	for (const current of causes(error))
-		if (current instanceof DestinationError) return true;
-	return false;
-}
 
 /** The authorization server refused dynamic client registration (for example an allowlist). */
 export function registrationRejected(error: unknown) {

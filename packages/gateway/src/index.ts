@@ -12,6 +12,7 @@ import {
 	SdkErrorCode,
 	SdkHttpError,
 	SSEClientTransport,
+	SseError,
 	StreamableHTTPClientTransport,
 	type Transport,
 	UriTemplate,
@@ -30,8 +31,18 @@ import {
 } from "./approval";
 import { type ContinuationOptions, continuationHandler } from "./continuations";
 import { connectionLabel } from "./detect";
+import { connectionFailure } from "./failures";
 import { type ListenOptions, modernSubscriptions } from "./listen";
-import { fetchWithoutRedirects, upstreamUnreachable } from "./network";
+import {
+	fetchWithoutRedirects,
+	untilAborted,
+	upstreamUnreachable,
+} from "./network";
+import {
+	readConnection,
+	type UnavailableConnection,
+	unavailableMeta,
+} from "./partial-list";
 import {
 	AccessRefusedError,
 	type RefusalReason,
@@ -71,6 +82,7 @@ import { withSessionCleanup } from "./upstream-cleanup";
 export * from "./approval";
 export * from "./debug";
 export * from "./detect";
+export { gatewayStateFailed } from "./failures";
 export * from "./oauth";
 export * from "./refusal";
 export * from "./review";
@@ -190,6 +202,7 @@ export interface Runtime {
 	 */
 	connection?(id: string): Promise<Upstream | undefined>;
 	admit(operation: Operation): Promise<void>;
+	/** May run again for the same operation id: the later outcome replaces the earlier one. */
 	record(
 		operation: Operation,
 		outcome: string,
@@ -390,6 +403,11 @@ const readableName = (upstream: Named, value: string) => {
 };
 /** How many connections a list request reads at once. */
 const LIST_CONCURRENCY = 6;
+/** A connection has until this long after the list began, below MCP clients' usual 60-second
+ * timeout. One that had to wait its turn has at least the second limit, so each further six
+ * connections that never answer add that much. */
+const LIST_TIME_LIMIT_MS = 45_000;
+const LIST_MIN_CONNECTION_MS = 10_000;
 /**
  * `work` for each item, at most LIST_CONCURRENCY at once, with results in item order. Every
  * started call settles before this does; the first failure in item order is then thrown.
@@ -470,7 +488,9 @@ export async function openUpstream(
 	purpose: string,
 	_target: string | undefined,
 	capability?: Kind,
-	signal?: AbortSignal,
+	signal: AbortSignal | undefined = (
+		interactionOptions() as { signal?: AbortSignal }
+	).signal,
 ): Promise<Client> {
 	const upstream: Upstream = {
 		...selected,
@@ -568,6 +588,17 @@ export async function openUpstream(
 	let connected = false,
 		unreachable = false;
 	let local: LocalCommandTransport | undefined;
+	// An SSE stream that fails to open reports only the message of what was thrown; the error
+	// itself says whose failure it is.
+	let streamFailure: { error: unknown } | undefined;
+	const noted = async <T>(work: () => T | Promise<T>) => {
+		try {
+			return await work();
+		} catch (error) {
+			streamFailure = { error };
+			throw error;
+		}
+	};
 	/**
 	 * Admission, approval and metering for one outgoing JSON-RPC message, whichever transport
 	 * carries it: the HTTP transports call this for each request body, the stdio transport for
@@ -747,8 +778,7 @@ export async function openUpstream(
 			};
 			local = new LocalCommandTransport(upstream.command, {
 				// A request cancelled while it waits for a slot never starts the command.
-				signal:
-					signal ?? (interactionOptions() as { signal?: AbortSignal }).signal,
+				signal,
 				// Waiting for a slot can outlast the checks above. The host repeats the caller's
 				// checks, then the owner's role and the switch, and starts the child while holding
 				// the lock that access changes take, so none can commit in between.
@@ -768,7 +798,7 @@ export async function openUpstream(
 			transport = local;
 		} else {
 			const url = new URL(upstream.url);
-			await runtime.validateDestination(url);
+			await untilAborted(runtime.validateDestination(url), signal);
 			const handshake = async (
 				input: RequestInfo | URL,
 				init?: RequestInit,
@@ -852,22 +882,57 @@ export async function openUpstream(
 					},
 				);
 			};
+			const provider = upstream.authProvider;
+			const sse = upstream.transport === "sse";
 			const options = {
 				requestInit: { headers: upstream.headers },
-				fetch: guardedFetch,
-				authProvider: upstream.authProvider,
+				fetch: (sse
+					? (input, init) => noted(() => guardedFetch(input, init))
+					: guardedFetch) as typeof fetch,
+				authProvider:
+					sse && provider && "token" in provider
+						? {
+								token: () => noted(() => provider.token()),
+								onUnauthorized:
+									provider.onUnauthorized &&
+									(async (
+										context: Parameters<
+											NonNullable<typeof provider.onUnauthorized>
+										>[0],
+									) => {
+										await provider.onUnauthorized?.(context);
+										// The SDK opens a new stream next, even on a closed transport.
+										signal?.throwIfAborted();
+									}),
+							}
+						: provider,
 			};
 			// authorizeOpen() has just confirmed the connection; only the address check ran since.
-			transport =
-				upstream.transport === "sse"
-					? new SSEClientTransport(url, options)
-					: new StreamableHTTPClientTransport(url, options);
+			transport = sse
+				? new SSEClientTransport(url, options)
+				: new StreamableHTTPClientTransport(url, options);
 		}
 		withSessionCleanup(client, transport);
-		await client.connect(transport, {
-			...interactionOptions(),
-			...(signal ? { signal } : {}),
-		});
+		// The SDK's version probe and SSE start do not watch the signal: the open stops waiting
+		// for them, and closing the transport ends what they sent.
+		const stop = () => void transport.close().catch(() => {});
+		signal?.throwIfAborted();
+		signal?.addEventListener("abort", stop, { once: true });
+		try {
+			await untilAborted(
+				client.connect(transport, {
+					...interactionOptions(),
+					...(signal ? { signal } : {}),
+				}),
+				signal,
+			);
+		} catch (error) {
+			throw error instanceof SseError && streamFailure
+				? streamFailure.error
+				: error;
+		} finally {
+			signal?.removeEventListener("abort", stop);
+		}
 		connected = true;
 
 		const capture = runtime.capture;
@@ -1003,7 +1068,9 @@ export async function openUpstream(
 		// A local command that started but never completed the handshake is unreachable too,
 		// unless the handshake stopped because access changed.
 		const stopped = !!local?.spawned && !connected && !invalidated;
-		if (unreachable || stopped)
+		// So is one that was refused before anything was sent: its address or its sign-in.
+		const failure = connectionFailure(error);
+		if (unreachable || stopped || failure !== "upstream_error")
 			await runtime
 				.record(
 					{
@@ -1012,7 +1079,7 @@ export async function openUpstream(
 						method: "initialize",
 						maintenance: purpose === "maintenance",
 					},
-					"upstream_error",
+					failure,
 					Date.now() - opened,
 				)
 				.catch(() => {});
@@ -1086,8 +1153,13 @@ function catalogField(
 async function readCatalog(
 	client: Client,
 	kind: CatalogKind,
+	signal?: AbortSignal,
 ): Promise<CatalogEntry[]> {
 	const capability = kind === "resourceTemplates" ? "resources" : kind;
+	const options = () => ({
+		...interactionOptions(),
+		...(signal ? { signal } : {}),
+	});
 	if (!client.getServerCapabilities()?.[capability]) return [];
 	const all: CatalogEntry[] = [];
 	let cursor: string | undefined;
@@ -1103,15 +1175,12 @@ async function readCatalog(
 		try {
 			page =
 				kind === "tools"
-					? await client.listTools({ cursor }, interactionOptions())
+					? await client.listTools({ cursor }, options())
 					: kind === "resources"
-						? await client.listResources({ cursor }, interactionOptions())
+						? await client.listResources({ cursor }, options())
 						: kind === "resourceTemplates"
-							? await client.listResourceTemplates(
-									{ cursor },
-									interactionOptions(),
-								)
-							: await client.listPrompts({ cursor }, interactionOptions());
+							? await client.listResourceTemplates({ cursor }, options())
+							: await client.listPrompts({ cursor }, options());
 		} catch (error) {
 			if (kind === "resourceTemplates" && missingOptionalMethod(error))
 				return [];
@@ -1125,6 +1194,8 @@ async function readCatalog(
 	}
 	throw new Error("Upstream catalog exceeds 100 pages");
 }
+const catalogMethod = (kind: CatalogKind) =>
+	kind === "resourceTemplates" ? "resources/templates/list" : `${kind}/list`;
 async function catalog(
 	runtime: Runtime,
 	upstream: Upstream,
@@ -1132,14 +1203,12 @@ async function catalog(
 	routing = false,
 	signal?: AbortSignal,
 ): Promise<CatalogEntry[]> {
-	const method =
-		kind === "resourceTemplates" ? "resources/templates/list" : `${kind}/list`;
 	return invoke(
 		runtime,
 		upstream,
-		routing ? "routing" : method,
+		routing ? "routing" : catalogMethod(kind),
 		undefined,
-		(client) => readCatalog(client, kind),
+		(client) => readCatalog(client, kind, signal),
 		kind === "resourceTemplates" ? "resources" : kind,
 		signal,
 	);
@@ -1592,63 +1661,100 @@ function createGatewayServer(
 			void subscriptions.close();
 		};
 	}
-	async function listEntries(kind: Kind) {
+	/**
+	 * `read` for each connection that grants something of this kind, in connection order. One
+	 * whose upstream fails is left out and named in the result's `_meta`; a failure of the
+	 * request itself (the agent, its access, the database) still fails the list.
+	 */
+	async function listConnections<T>(
+		kind: CatalogKind,
+		read: (upstream: Upstream, entries: CatalogEntry[]) => Promise<T[]> | T[],
+	) {
+		const capability = kind === "resourceTemplates" ? "resources" : kind;
+		const began = Date.now();
+		const request = origins.getStore()?.context.mcpReq.signal;
 		const lists = await inOrder(
 			await runtime.connections(),
-			async (upstream) => {
+			async (
+				upstream,
+			): Promise<{ items: T[]; unavailable?: UnavailableConnection }> => {
 				if (
 					!upstream.rules.some(
 						(r) =>
 							r.full ||
-							r.allow[kind].length ||
+							r.allow[capability].length ||
 							(kind === "tools" && r.requireApproval?.length),
 					)
 				)
-					return [];
-				const listed = (await catalog(runtime, upstream, kind)).filter((item) =>
-					permitted(
-						upstream.rules,
-						kind,
-						kind === "resources"
-							? catalogField(item, "uri")
-							: catalogField(item, "name"),
+					return { items: [] };
+				const limit = AbortSignal.timeout(
+					Math.max(
+						LIST_MIN_CONNECTION_MS,
+						began + LIST_TIME_LIMIT_MS - Date.now(),
 					),
 				);
-				return (
-					kind === "tools" ? await reviewedTools(upstream, listed) : listed
-				).map((item): CatalogEntry => {
-					const name =
-						kind === "resources"
-							? catalogField(item, "uri")
-							: catalogField(item, "name");
-					return kind === "resources"
-						? { ...item, uri: resourceAlias(upstream.id, name) }
-						: {
-								...item,
-								name: exposedName(upstream, name),
-								title: `${upstream.label} / ${item.title ?? name}`,
-							};
-				});
+				return readConnection(
+					runtime,
+					upstream,
+					catalogMethod(kind),
+					async (watched) =>
+						read(
+							upstream,
+							await catalog(
+								watched,
+								upstream,
+								kind,
+								false,
+								request ? AbortSignal.any([request, limit]) : limit,
+							),
+						),
+					request,
+				);
 			},
 		);
-		return lists.flat();
+		return {
+			items: lists.flatMap((list) => list.items),
+			meta: unavailableMeta(lists.flatMap((list) => list.unavailable ?? [])),
+		};
 	}
-	on("tools/list", async () => ({
-		tools: [
-			...(runtime.tools?.definitions ?? []),
-			...((await listEntries("tools")) as unknown as Tool[]),
-		],
-	}));
-	on("resources/list", async () => ({
-		resources: (await listEntries("resources")) as unknown as Resource[],
-	}));
+	const listEntries = (kind: Kind) =>
+		listConnections(kind, async (upstream, entries) => {
+			const field = kind === "resources" ? "uri" : "name";
+			const listed = entries.filter((item) =>
+				permitted(upstream.rules, kind, catalogField(item, field)),
+			);
+			return (
+				kind === "tools" ? await reviewedTools(upstream, listed) : listed
+			).map((item): CatalogEntry => {
+				const name = catalogField(item, field);
+				return kind === "resources"
+					? { ...item, uri: resourceAlias(upstream.id, name) }
+					: {
+							...item,
+							name: exposedName(upstream, name),
+							title: `${upstream.label} / ${item.title ?? name}`,
+						};
+			});
+		});
+	on("tools/list", async () => {
+		const { items, meta } = await listEntries("tools");
+		return {
+			tools: [
+				...(runtime.tools?.definitions ?? []),
+				...(items as unknown as Tool[]),
+			],
+			...meta,
+		};
+	});
+	on("resources/list", async () => {
+		const { items, meta } = await listEntries("resources");
+		return { resources: items as unknown as Resource[], ...meta };
+	});
 	on("resources/templates/list", async () => {
-		const lists = await inOrder(
-			await runtime.connections(),
-			async (upstream) => {
-				if (!upstream.rules.some((r) => r.full || r.allow.resources.length))
-					return [];
-				return (await catalog(runtime, upstream, "resourceTemplates"))
+		const { items, meta } = await listConnections(
+			"resourceTemplates",
+			(upstream, entries) =>
+				entries
 					.filter((item) =>
 						permitted(
 							upstream.rules,
@@ -1667,14 +1773,14 @@ function createGatewayServer(
 								name: catalogField(item, "name"),
 								title: `${upstream.label} / ${item.title ?? item.name}`,
 							}) as ResourceTemplateType,
-					);
-			},
+					),
 		);
-		return { resourceTemplates: lists.flat() };
+		return { resourceTemplates: items, ...meta };
 	});
-	on("prompts/list", async () => ({
-		prompts: (await listEntries("prompts")) as unknown as Prompt[],
-	}));
+	on("prompts/list", async () => {
+		const { items, meta } = await listEntries("prompts");
+		return { prompts: items as unknown as Prompt[], ...meta };
+	});
 	on("tools/call", async (req) => {
 		if (runtime.tools?.definitions.some((t) => t.name === req.params.name))
 			return runtime.tools.call(req.params.name, req.params.arguments ?? {});

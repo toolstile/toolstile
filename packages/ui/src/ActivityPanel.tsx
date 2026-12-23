@@ -45,6 +45,8 @@ const outcomes: Record<string, { label: string; tone: StatusTone }> = {
 	forwarded: { label: "Forwarded", tone: "good" },
 	denied: { label: "Denied", tone: "bad" },
 	upstream_error: { label: "Upstream error", tone: "bad" },
+	address_refused: { label: "Address not allowed", tone: "bad" },
+	sign_in_failed: { label: "Sign-in failed", tone: "bad" },
 	error: { label: "Error", tone: "bad" },
 	approval_required: { label: "Needs approval", tone: "action" },
 	unreviewed: { label: "Held for review", tone: "warning" },
@@ -52,6 +54,11 @@ const outcomes: Record<string, { label: string; tone: StatusTone }> = {
 /** Refused by access rules, including a tool held until its changed definition is reviewed. */
 const refused = (outcome: string) =>
 	outcome === "denied" || outcome === "unreviewed";
+/** The connection could not be used or answered with an error. */
+const failed = (outcome: string) =>
+	["error", "upstream_error", "address_refused", "sign_in_failed"].includes(
+		outcome,
+	);
 const filters: {
 	id: ActivityOutcomeFilter | "all";
 	label: string;
@@ -67,7 +74,7 @@ const filters: {
 	{
 		id: "errors",
 		label: "Errors",
-		matches: (outcome) => outcome === "upstream_error" || outcome === "error",
+		matches: failed,
 	},
 	{
 		id: "approval",
@@ -134,9 +141,7 @@ function ActivitySummary({ activity }: { activity: Snapshot["activity"] }) {
 		.sort((a, b) => a - b);
 	const p95 =
 		durations[Math.max(0, Math.ceil(durations.length * 0.95) - 1)] ?? 0;
-	const errors = activity.filter(
-		(entry) => entry.outcome === "error" || entry.outcome === "upstream_error",
-	).length;
+	const errors = activity.filter((entry) => failed(entry.outcome)).length;
 	const forwarded = activity.filter(
 		(entry) => entry.outcome === "forwarded",
 	).length;
