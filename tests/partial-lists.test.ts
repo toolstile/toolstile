@@ -578,6 +578,73 @@ describe("a connection that never answers", () => {
 			}
 		},
 	);
+	it("does not reopen an SSE stream whose sign-in finishes after its time is up", async () => {
+		shorten();
+		let streams = 0,
+			refreshed!: () => void;
+		const refresh = new Promise<void>((resolve) => {
+			refreshed = resolve;
+		});
+		const { runtime } = setup(
+			async () => {
+				streams++;
+				return new Response(null, { status: 401 });
+			},
+			{},
+			[
+				source("broken", {
+					transport: "sse",
+					authProvider: {
+						token: async () => "token",
+						onUnauthorized: () => refresh,
+					},
+				}),
+				source("good"),
+			],
+		);
+		const client = await connectGatewayClient(runtime);
+		try {
+			expect((await client.listTools()).tools).toHaveLength(2);
+			refreshed();
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(streams).toBe(1);
+		} finally {
+			await client.close();
+		}
+	});
+	it("closes a silent SSE stream when the agent cancels its call", async () => {
+		let stream: AbortSignal | null | undefined;
+		const { runtime } = setup(
+			async (input, init) => {
+				stream = init?.signal;
+				return silentStream(input, init);
+			},
+			{ sessionKey: "owner:agent" },
+			[source("broken", { transport: "sse" })],
+		);
+		const gateway = createMcpGateway();
+		const client = new Client({ name: "cancels", version: "1" });
+		await client.connect(
+			new StreamableHTTPClientTransport(new URL("http://gateway/mcp"), {
+				fetch: (input, init) =>
+					gateway.handle(new Request(input, init), runtime),
+			}),
+		);
+		const cancel = new AbortController();
+		try {
+			const call = client.callTool(
+				{ name: "broken__read_docs", arguments: {} },
+				{ signal: cancel.signal },
+			);
+			await vi.waitFor(() => expect(stream).toBeDefined());
+			cancel.abort(new Error("cancelled"));
+			await expect(call).rejects.toThrow("cancelled");
+			await vi.waitFor(() => expect(stream?.aborted).toBe(true));
+		} finally {
+			await client.close();
+			await gateway.close();
+		}
+	});
 	it("records one row when the database is slower than the timeout, and fails the list when that write fails", async () => {
 		shorten();
 		const listHangs: typeof fetch = async (input, init) =>

@@ -488,7 +488,9 @@ export async function openUpstream(
 	purpose: string,
 	_target: string | undefined,
 	capability?: Kind,
-	signal?: AbortSignal,
+	signal: AbortSignal | undefined = (
+		interactionOptions() as { signal?: AbortSignal }
+	).signal,
 ): Promise<Client> {
 	const upstream: Upstream = {
 		...selected,
@@ -776,8 +778,7 @@ export async function openUpstream(
 			};
 			local = new LocalCommandTransport(upstream.command, {
 				// A request cancelled while it waits for a slot never starts the command.
-				signal:
-					signal ?? (interactionOptions() as { signal?: AbortSignal }).signal,
+				signal,
 				// Waiting for a slot can outlast the checks above. The host repeats the caller's
 				// checks, then the owner's role and the switch, and starts the child while holding
 				// the lock that access changes take, so none can commit in between.
@@ -892,7 +893,17 @@ export async function openUpstream(
 					sse && provider && "token" in provider
 						? {
 								token: () => noted(() => provider.token()),
-								onUnauthorized: provider.onUnauthorized?.bind(provider),
+								onUnauthorized:
+									provider.onUnauthorized &&
+									(async (
+										context: Parameters<
+											NonNullable<typeof provider.onUnauthorized>
+										>[0],
+									) => {
+										await provider.onUnauthorized?.(context);
+										// The SDK opens a new stream next, even on a closed transport.
+										signal?.throwIfAborted();
+									}),
 							}
 						: provider,
 			};
