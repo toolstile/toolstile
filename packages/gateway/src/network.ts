@@ -156,8 +156,10 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 		)
 			throw new DestinationError(
 				"Destination address is not permitted by network settings",
-				// Advise the setting only when turning it on would let this address through.
-				entries.length &&
+				// Advise the setting only when there is one and turning it on would let this
+				// address through. A fixed policy has nothing to change.
+				typeof options.allowPrivateNetworks === "function" &&
+					entries.length &&
 					entries.every((entry) => permittedAddress(entry.address, true))
 					? "private"
 					: "network",
