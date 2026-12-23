@@ -240,7 +240,18 @@ describe("Devices page with extra sources", () => {
 		const list = await openConnections();
 		expect(list).toContain("Includes rules from Support team and Finance");
 		// read is allowed, drop needs approval and send is blocked.
-		expect(list).toContain("2 tools");
+		expect(accessText("below")).toBe("1 tool, 1 needs approval");
+	});
+
+	it("keeps a tool count beside the name when a source blocks one of the tools", async () => {
+		await mount("devices", {
+			data: makeSnapshot({
+				grants: direct(rules({ allow: names({ tools: ["read", "send"] }) })),
+			}),
+			sources: [source("Finance", { block: names({ tools: ["send"] }) })],
+		});
+		await openConnections();
+		expect(accessText("beside")).toBe("1 tool");
 	});
 
 	it("offers Grant access when a source only blocks", async () => {
@@ -308,7 +319,26 @@ describe("Devices page with extra sources", () => {
 		[
 			"a tool that needs approval beside a resource",
 			{ allow: names({ resources: ["docs://a"] }), requireApproval: ["drop"] },
-			"1 tool",
+			"1 resource, 1 needs approval",
+			"below",
+		],
+		[
+			"only a tool that needs approval",
+			{ requireApproval: ["drop"] },
+			"1 needs approval",
+			"below",
+		],
+		[
+			"only a resource",
+			{ allow: names({ resources: ["docs://a"] }) },
+			"1 resource",
+			"below",
+		],
+		[
+			"tools and a prompt",
+			{ allow: names({ tools: ["read", "send"], prompts: ["x"] }) },
+			"2 tools, 1 prompt",
+			"below",
 		],
 		[
 			"a resource and prompts",
@@ -361,6 +391,12 @@ describe("Devices page with extra sources", () => {
 			["read", "send"],
 			"1/2 tools",
 			"beside",
+		],
+		[
+			{ allow: names({ tools: ["read", "send"] }), requireApproval: ["send"] },
+			["read", "send", "drop"],
+			"1 tool, 1 needs approval",
+			"below",
 		],
 		[
 			{ full: true, requireApproval: ["read"] },

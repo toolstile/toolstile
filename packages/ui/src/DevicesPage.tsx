@@ -18,7 +18,6 @@ import { AgentMark } from "./AgentMark";
 import {
 	type AccessSource,
 	agentAccessSummaries,
-	agentRuleSets,
 	sourceNames,
 } from "./access-rules";
 import { ConnectionMark } from "./ConnectionMark";
@@ -392,28 +391,17 @@ function ConnectionAvatar({
 }
 
 /**
- * How many of a connection's tools a limited grant allows, as "13/31 tools" when the catalog is
- * known in this browser, else "13 tools". Undefined under full access, which named tools do not
- * limit, and when the grant names no tools.
+ * Access short enough to sit beside a connection's name: plain full access, or a tool count when
+ * tools are all the agent may use, as "13/31 tools" once the catalog is known in this browser.
+ * Undefined when the summary says more, such as an approval, resources or prompts.
  */
-function allowedTools(
-	data: Snapshot,
-	agentId: string,
-	connectionId: string,
-	total: number | undefined,
-	sources?: readonly AccessSource[],
-) {
-	const sets = agentRuleSets(data, agentId, connectionId, sources);
-	if (sets.some((r) => r.full)) return undefined;
-	const blocked = new Set(sets.flatMap((r) => r.block.tools));
-	const allowed = new Set(
-		sets
-			.flatMap((r) => [...r.allow.tools, ...(r.requireApproval ?? [])])
-			.filter((tool) => !blocked.has(tool)),
-	);
-	if (!allowed.size) return undefined;
-	const count = total ? `${allowed.size}/${total}` : allowed.size;
-	return `${count} ${(total || allowed.size) === 1 ? "tool" : "tools"}`;
+function shortAccess(summary: string, total: number | undefined) {
+	if (summary === "full access") return summary;
+	const tools = /^(\d+) tools?$/.exec(summary)?.[1];
+	if (!tools) return undefined;
+	return total
+		? `${tools}/${total} ${total === 1 ? "tool" : "tools"}`
+		: summary;
 }
 
 /** Circles in an avatar group: four connections, or three and "+N" for the rest. */
@@ -523,21 +511,15 @@ function AgentAccess({
 						<ul {...stylex.props(local.popupList)}>
 							{summaries.map(({ connection, summary, sources: added }) => {
 								const catalog = catalogs[connection.id];
-								const tools = allowedTools(
-									data,
-									agentId,
-									connection.id,
+								const short = shortAccess(
+									summary,
 									catalog?.status === "ready"
 										? catalog.data.tools.length
 										: undefined,
-									sources,
 								);
 								const from = added.length
 									? `Includes rules from ${sourceNames(added)}`
 									: "";
-								const access = tools ?? summary;
-								// One part ("3 tools") fits beside the name; several get their own line.
-								const long = access.includes(", ");
 								return (
 									<li key={connection.id}>
 										{renderLink({
@@ -546,7 +528,7 @@ function AgentAccess({
 											className:
 												stylex.props(
 													local.popupLink,
-													(long || !!from) && local.popupLinkTall,
+													(!short || !!from) && local.popupLinkTall,
 												).className ?? "",
 											children: (
 												<>
@@ -561,32 +543,22 @@ function AgentAccess({
 													<span
 														{...stylex.props(
 															local.popupText,
-															!long && local.popupTextBeside,
+															!!short && local.popupTextBeside,
 														)}
 													>
 														<span {...stylex.props(layout.truncate)}>
 															{connection.label}
 														</span>
-														{long ? (
-															<span
-																data-access-summary="below"
-																{...stylex.props(local.popupDetail)}
-															>
-																{access}
-															</span>
-														) : (
-															<span
-																data-access-summary="beside"
-																title={summary}
-																{...stylex.props(
-																	layout.truncate,
-																	local.popupDetail,
-																	local.popupMeta,
-																)}
-															>
-																{access}
-															</span>
-														)}
+														<span
+															data-access-summary={short ? "beside" : "below"}
+															{...stylex.props(
+																local.popupDetail,
+																!!short && layout.truncate,
+																!!short && local.popupMeta,
+															)}
+														>
+															{short ?? summary}
+														</span>
 														{from ? (
 															<span
 																title={from}
