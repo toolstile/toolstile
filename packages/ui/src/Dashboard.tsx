@@ -62,7 +62,7 @@ import {
 	SidebarLinks,
 } from "./Navigation";
 import { Notice, PageHeader } from "./Primitives";
-import { accessDraftKey } from "./access-rules";
+import { accessDraftKey, type AccessSource } from "./access-rules";
 import { leaveForSignIn } from "./provider-sign-in";
 import { useScopedState } from "./ScopedState";
 import { SelectField } from "./SelectField";
@@ -120,6 +120,7 @@ export function Dashboard({
 	onAccessViewChange,
 	renderAccessLink,
 	everyoneAccess,
+	accessSources,
 	loadStarters,
 	data,
 	api,
@@ -173,6 +174,13 @@ export function Dashboard({
 	renderAccessLink: AccessLinkRenderer;
 	/** Adds the Everyone column for rules that apply to all of the user's agents. */
 	everyoneAccess?: EveryoneAccess;
+	/**
+	 * Read-only access from outside the snapshot's grants, for a host application that adds its
+	 * own access sources. Pages count it, name its source and never save it. Pass it together
+	 * with `data`, so pages do not change once it arrives, and to `connectionAccess` where that
+	 * builds `connectionAccessSummary`.
+	 */
+	accessSources?: readonly AccessSource[];
 	/** Reviewed starter selections offered in the access editor, where the host loads them. */
 	loadStarters?: StarterLoader;
 	data: Snapshot;
@@ -971,6 +979,7 @@ export function Dashboard({
 			onAccessViewChange,
 			renderAccessLink,
 			everyoneAccess,
+			accessSources,
 			loadStarters,
 			reportAccessDirty,
 			connectionAccessSummary,
@@ -1006,6 +1015,7 @@ export function Dashboard({
 			onAccessViewChange,
 			renderAccessLink,
 			everyoneAccess,
+			accessSources,
 			loadStarters,
 			reportAccessDirty,
 			connectionAccessSummary,

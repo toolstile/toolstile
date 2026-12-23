@@ -46,6 +46,7 @@ import {
 import { createPortal } from "react-dom";
 import { AgentMark } from "./AgentMark";
 import {
+	type AccessSource,
 	accessDraftKey,
 	accessSummary,
 	type Capability,
@@ -56,8 +57,12 @@ import {
 	countChanges,
 	emptyRules,
 	isEmptyRules,
+	mergeRules,
 	sameRules,
 	setFull,
+	sourceNames,
+	sourceSummary,
+	sourcesFor,
 	toggleCell,
 	toggleCells,
 } from "./access-rules";
@@ -110,6 +115,7 @@ type Device = Snapshot["devices"][number];
 type Connection = Snapshot["connections"][number];
 type Column = { id: string; label: string; agent?: Agent; device?: Device };
 
+const noSources: readonly AccessSource[] = [];
 // Agent ids are UUIDs, so this never collides with an agent column.
 const everyoneColumn = "*everyone";
 const kindLabels = {
@@ -183,9 +189,12 @@ type ToolCell = {
 	effect: ToolEffect;
 	/** This column's own entry for the tool, when it has one. */
 	own?: Exclude<ToolMode, "default">;
-	/** Where an effect without an own entry comes from. */
+	/** Where an effect without an own entry comes from; "everyone" includes read-only sources. */
 	inherited?: "all" | "everyone" | "everyone-all";
-	/** Everyone blocks or requires approval; an agent column may only make it stricter. */
+	/**
+	 * Everyone or a read-only source blocks or requires approval; an agent column may only make
+	 * it stricter.
+	 */
 	everyoneLock?: "block" | "approval";
 };
 const approvals = (rules?: Rules) => rules?.requireApproval ?? [];
@@ -302,12 +311,63 @@ const toolModeLabels: Record<ToolEffect, string> = {
 	blocked: "Blocked",
 	off: "Not allowed",
 };
+const toolSourceLabels: Record<ToolEffect, string> = {
+	allowed: "Allowed",
+	approval: "Approval required",
+	blocked: "Blocked",
+	off: "Not allowed",
+};
 const toolInheritedLabels = {
 	all: "because everything is allowed",
 	everyone: "from Everyone",
 	"everyone-all": "because everything is allowed for Everyone",
 } as const;
-function toolStateText(cell: ToolCell) {
+/**
+ * The read-only sources behind an entry an agent column inherits: every one that decides it the
+ * same way, or none when the Everyone rule already does.
+ */
+function decidingSources(
+	kind: Capability,
+	name: string,
+	decision: "block" | "approval" | "full" | "allow" | undefined,
+	everyone: Rules | undefined,
+	sources: readonly AccessSource[],
+) {
+	const decides = (rules?: Rules) =>
+		!!rules &&
+		!!decision &&
+		(decision === "full"
+			? rules.full
+			: decision === "approval"
+				? approvals(rules).includes(name)
+				: rules[decision][kind].includes(name));
+	return decides(everyone)
+		? []
+		: sources.filter((source) => decides(source.rules));
+}
+const inheritedDecision = {
+	all: undefined,
+	everyone: "allow",
+	"everyone-all": "full",
+} as const;
+const toolSources = (
+	cell: ToolCell,
+	name: string,
+	everyone: Rules | undefined,
+	sources: readonly AccessSource[],
+) =>
+	decidingSources(
+		"tools",
+		name,
+		cell.everyoneLock ??
+			(cell.inherited ? inheritedDecision[cell.inherited] : undefined),
+		everyone,
+		sources,
+	);
+/** `from` names the read-only sources that decide the cell instead of the Everyone rule. */
+function toolStateText(cell: ToolCell, from: readonly AccessSource[] = []) {
+	if (from.length && (cell.everyoneLock || !cell.own))
+		return `${toolSourceLabels[cell.effect]} by ${sourceNames(from)}`;
 	if (cell.everyoneLock === "block") return "Blocked for every agent";
 	if (cell.everyoneLock === "approval")
 		return "Requires approval from Everyone";
@@ -337,8 +397,12 @@ type FirstGrantState = {
 	/** Of those, allowed or requiring approval in the draft. */
 	allowed: number;
 	approval: number;
-	/** Of those, blocked or requiring approval through Everyone: the button leaves them. */
+	/** Of those, blocked or requiring approval elsewhere: the button leaves them. */
 	locked: number;
+	/** What sets those: Everyone, or the read-only sources by name. */
+	lockedBy: string;
+	/** Whether a read-only source is among them, so there is nothing to change here. */
+	lockedBySource: boolean;
 	/** The draft turns on “Everything”, here or through Everyone. */
 	full: boolean;
 	/** This agent has unsaved edits. */
@@ -386,6 +450,7 @@ export function AccessManager({
 	data,
 	api,
 	everyone,
+	sources = noSources,
 	view,
 	onViewChange,
 	catalogs,
@@ -407,6 +472,8 @@ export function AccessManager({
 	connectionAccessSummary(connectionId: string, short?: boolean): string;
 	/** Adds the Everyone column; omitted where all-agent rules do not exist. */
 	everyone?: EveryoneAccess;
+	/** Read-only access the host adds: shown and counted here, never edited or saved. */
+	sources?: readonly AccessSource[];
 	view: AccessSearch;
 	/** `replace` is set for filter typing so each keystroke does not add history. */
 	onViewChange(view: AccessSearch, replace?: boolean): void;
@@ -649,6 +716,7 @@ export function AccessManager({
 					scope={scope}
 					data={data}
 					api={api}
+					sources={sources}
 					view={view}
 					onViewChange={onViewChange}
 					catalogs={catalogs}
@@ -675,6 +743,7 @@ export function AccessManager({
 					data={data}
 					api={api}
 					everyone={everyone}
+					sources={sources}
 					groups={groups}
 					view={{ ...view, agent: agentId }}
 					onViewChange={onViewChange}
@@ -771,6 +840,7 @@ type BulkProps = Pick<
 	| "reload"
 	| "onDirtyChange"
 > & {
+	sources: readonly AccessSource[];
 	scope: ReactNode;
 	connections: Connection[];
 	agents: Agent[];
@@ -782,6 +852,7 @@ function BulkAccess({
 	agents,
 	data,
 	api,
+	sources,
 	view,
 	onViewChange,
 	catalogs,
@@ -810,7 +881,7 @@ function BulkAccess({
 	);
 	const targets = connections.map((c) => {
 		const catalog = catalogs[c.id];
-		const inherited = data.allAgentGrants.find(
+		const everyoneRules = data.allAgentGrants.find(
 			(g) => g.connectionId === c.id,
 		)?.rules;
 		const entries = agents.map((a) => {
@@ -822,8 +893,14 @@ function BulkAccess({
 				connectionId: c.id,
 				before,
 				rules: draft.get(id)?.rules ?? before,
+				/** What applies besides this grant. Edits read it; it is never staged. */
+				inherited: mergeRules([
+					...(everyoneRules ? [everyoneRules] : []),
+					...sourcesFor(sources, a.id, c.id).map((source) => source.rules),
+				]),
 			};
 		});
+		const added = agents.flatMap((a) => sourcesFor(sources, a.id, c.id));
 		const descriptions = new Map(
 			catalog?.data?.descriptions
 				?.filter((d) => d.capability === kind)
@@ -838,7 +915,7 @@ function BulkAccess({
 							descriptions.get(name)?.toLowerCase().includes(needle),
 					)
 				: [];
-		return { c, entries, inherited, catalog, rows, descriptions };
+		return { c, entries, added, catalog, rows, descriptions };
 	});
 	const valid = new Set(targets.flatMap((t) => t.entries.map((e) => e.id)));
 	const stale = Array.from(draft).some(
@@ -857,9 +934,9 @@ function BulkAccess({
 		mode: "allow" | "approval" | "clear" | "full" | "limited",
 	) {
 		const next = new Map(draft);
-		for (const { entries, inherited, rows } of groups) {
+		for (const { entries, rows } of groups) {
 			for (const entry of entries) {
-				const { id, rules: current, ...identity } = entry;
+				const { id, rules: current, inherited, ...identity } = entry;
 				const rules =
 					mode === "full" || mode === "limited"
 						? setFull(current, mode === "full")
@@ -1035,14 +1112,13 @@ function BulkAccess({
 								needed.
 							</p>
 							{targets.map((t) => {
-								const { c, entries, inherited, catalog, rows, descriptions } =
-									t;
+								const { c, entries, added, catalog, rows, descriptions } = t;
 								const loading =
 									catalog?.status === "loading" ||
 									(!catalog && c.canCheckTools !== false);
 								const changed = entries.filter((e) => draft.has(e.id));
 								const full = entries.filter(
-									(e) => e.rules.full || inherited?.full,
+									(e) => e.rules.full || e.inherited?.full,
 								).length;
 								return (
 									<section key={c.id} aria-label={c.label}>
@@ -1061,6 +1137,11 @@ function BulkAccess({
 												</span>
 											) : null}
 										</div>
+										{added.length ? (
+											<p {...stylex.props(styles.note)}>
+												Includes read-only rules from {sourceNames(added)}.
+											</p>
+										) : null}
 										{catalog?.status !== "ready" ? (
 											<p {...stylex.props(styles.note)}>
 												{loading
@@ -1081,7 +1162,10 @@ function BulkAccess({
 										) : (
 											<ul {...stylex.props(styles.checklist)}>
 												{rows.map((name) => {
-													const state = (rules: Rules) => {
+													const state = (
+														rules: Rules,
+														inherited: Rules | undefined,
+													) => {
 														const cell = cellState(
 															rules,
 															kind,
@@ -1097,10 +1181,12 @@ function BulkAccess({
 																	: "off";
 													};
 													const effects = new Set(
-														entries.map((e) => state(e.rules)),
+														entries.map((e) => state(e.rules, e.inherited)),
 													);
 													const changed = entries.some(
-														(e) => state(e.rules) !== state(e.before),
+														(e) =>
+															state(e.rules, e.inherited) !==
+															state(e.before, e.inherited),
 													);
 													const one = [{ ...t, rows: [name] }];
 													return (
@@ -1121,7 +1207,7 @@ function BulkAccess({
 															</div>
 															<span {...stylex.props(styles.rowTag)}>
 																{effects.size === 1
-																	? toolModeLabels[state(entries[0].rules)]
+																	? toolModeLabels[Array.from(effects)[0]]
 																	: "Mixed"}
 															</span>
 															<IconActions
@@ -1175,6 +1261,7 @@ function ServerAccess({
 	data,
 	api,
 	everyone,
+	sources,
 	groups,
 	view,
 	onViewChange,
@@ -1194,6 +1281,7 @@ function ServerAccess({
 	data: Snapshot;
 	api: ManagementClient;
 	everyone?: EveryoneAccess;
+	sources: readonly AccessSource[];
 	starters: ConnectorStarter[];
 	groups: ReturnType<typeof agentGroups>;
 	view: AccessSearch;
@@ -1255,9 +1343,19 @@ function ServerAccess({
 			})),
 		),
 	];
-	// Agent cells inherit from the Everyone column, including its unsaved edits.
-	const inheritedFrom = (column: Column, rules = current) =>
-		column.agent && everyone ? rules(everyoneColumn) : undefined;
+	const columnSources = (column: string) =>
+		sourcesFor(sources, column, server.id);
+	// Agent cells inherit from the Everyone column, including its unsaved edits, and from the
+	// agent's read-only sources. Edits only read these rules, so they never reach a saved grant.
+	const everyoneFor = (column: string, rules = current) =>
+		column !== everyoneColumn && everyone ? rules(everyoneColumn) : undefined;
+	const inheritedFrom = (column: string, rules = current) => {
+		const everyoneRules = everyoneFor(column, rules);
+		return mergeRules([
+			...(everyoneRules ? [everyoneRules] : []),
+			...columnSources(column).map((source) => source.rules),
+		]);
+	};
 	const changes = Object.entries(draft).reduce(
 		(total, [column, rules]) => total + countChanges(saved(column), rules),
 		0,
@@ -1294,6 +1392,9 @@ function ServerAccess({
 	// Saved rule sets first, so rows keep their order while drafts change.
 	const sets = [
 		...columns.map((column) => saved(column.id)),
+		...columns.flatMap((column) =>
+			columnSources(column.id).map((source) => source.rules),
+		),
 		...columns.map((column) => current(column.id)),
 	];
 	/** Rows typed in that no rule keeps yet; leaving the page would drop them. */
@@ -1333,9 +1434,10 @@ function ServerAccess({
 		columns[0] ??
 		null;
 
+	const selectedInherited = selected ? inheritedFrom(selected.id) : undefined;
 	const effect = (row: CapabilityRow) =>
 		selected
-			? toolCell(current(selected.id), row.name, inheritedFrom(selected)).effect
+			? toolCell(current(selected.id), row.name, selectedInherited).effect
 			: "off";
 	const toolStatus = kind === "tools" && selected ? view.toolStatus : undefined;
 	const rows = rowsFor(kind);
@@ -1390,7 +1492,7 @@ function ServerAccess({
 			current(column.id),
 			starter,
 			catalogData?.tools ?? [],
-			inheritedFrom(column),
+			inheritedFrom(column.id),
 		);
 		if (!result) return;
 		edit(column.id, () => result.rules);
@@ -1482,13 +1584,20 @@ function ServerAccess({
 			? [{ label, icon: UserCheckIcon, disabled, onSelect }]
 			: [];
 	function modeOptions(target: ToolMenuTarget) {
-		const everyoneRules =
-			target.everyone || !everyone ? undefined : current(everyoneColumn);
+		const inherited = inheritedFrom(target.column);
 		const rules = current(target.column);
-		const cell = toolCell(rules, target.name, everyoneRules);
-		const fallback = toolDefault(rules, target.name, everyoneRules);
+		const cell = toolCell(rules, target.name, inherited);
+		const fallback = toolDefault(rules, target.name, inherited);
+		const from = (state: ToolCell) =>
+			toolSources(
+				state,
+				target.name,
+				everyoneFor(target.column),
+				columnSources(target.column),
+			);
+		const approvers = from(cell);
 		return {
-			everyoneRules,
+			inherited,
 			value: cell.own ?? "default",
 			options: [
 				{
@@ -1496,7 +1605,9 @@ function ServerAccess({
 					label: "Allow",
 					detail:
 						cell.everyoneLock === "approval"
-							? "Everyone requires approval"
+							? approvers.length
+								? `Approval required by ${sourceNames(approvers)}`
+								: "Everyone requires approval"
 							: "Runs without review",
 					icon: CheckIcon,
 					disabled: !!cell.everyoneLock,
@@ -1518,7 +1629,7 @@ function ServerAccess({
 				{
 					value: "default",
 					label: "Use default",
-					detail: toolStateText(fallback),
+					detail: toolStateText(fallback, from(fallback)),
 					icon: MinusIcon,
 					disabled: false,
 				},
@@ -1532,7 +1643,7 @@ function ServerAccess({
 		};
 	}
 	function columnMenu(column: Column): RowMenuItem[] {
-		const everyoneRules = inheritedFrom(column);
+		const everyoneRules = inheritedFrom(column.id);
 		const shown = plural(names.length, label.one, label.many);
 		return [
 			{
@@ -1563,9 +1674,10 @@ function ServerAccess({
 	}
 	function deviceMenu(agents: Agent[]): RowMenuItem[] {
 		const each = (change: (rules: Rules, everyoneRules?: Rules) => Rules) => {
-			const everyoneRules = everyone ? current(everyoneColumn) : undefined;
-			for (const agent of agents)
+			for (const agent of agents) {
+				const everyoneRules = inheritedFrom(agent.id);
 				edit(agent.id, (rules) => change(rules, everyoneRules));
+			}
 		};
 		return [
 			{
@@ -1611,7 +1723,7 @@ function ServerAccess({
 		const agentColumns = columns.filter((column) => column.agent);
 		const each = (change: (rules: Rules, everyoneRules?: Rules) => Rules) => {
 			for (const column of agentColumns)
-				edit(column.id, (rules) => change(rules, inheritedFrom(column)));
+				edit(column.id, (rules) => change(rules, inheritedFrom(column.id)));
 		};
 		return [
 			{
@@ -1643,8 +1755,8 @@ function ServerAccess({
 		];
 	}
 	/**
-	 * The empty state for one agent on this connection: nothing saved reaches it, own or
-	 * through Everyone. It counts the whole catalog, never the filtered rows.
+	 * The empty state for one agent on this connection: nothing saved reaches it, own, through
+	 * Everyone or from a read-only source. It counts the whole catalog, never the filtered rows.
 	 */
 	function firstGrantFor(column: Column): FirstGrantState | null {
 		const offered = catalogData?.tools ?? [];
@@ -1657,12 +1769,12 @@ function ServerAccess({
 		)
 			return null;
 		const savedOwn = saved(column.id);
-		const savedEveryone = inheritedFrom(column, saved);
-		// Any saved tool, resource or prompt access, own or through Everyone, ends the empty state.
+		const savedEveryone = inheritedFrom(column.id, saved);
+		// Any saved tool, resource or prompt access, own or inherited, ends the empty state.
 		if (accessSummary(savedEveryone ? [savedOwn, savedEveryone] : [savedOwn]))
 			return null;
 		const rules = current(column.id);
-		const everyoneRules = inheritedFrom(column);
+		const everyoneRules = inheritedFrom(column.id);
 		let allowed = 0;
 		let approval = 0;
 		for (const name of offered) {
@@ -1684,18 +1796,32 @@ function ServerAccess({
 				toolCell(rules, name, everyoneRules).effect !== "allowed" &&
 				toolCell(allowedAll, name, everyoneRules).effect === "allowed",
 		);
+		const everyoneRule = everyoneFor(column.id);
+		const locks = offered.flatMap((name) => {
+			const cell = toolCell(rules, name, everyoneRules);
+			return cell.everyoneLock
+				? [toolSources(cell, name, everyoneRule, columnSources(column.id))]
+				: [];
+		});
+		const lockers = locks.flat();
+		const everyoneLocks = locks.some((from) => !from.length);
 		return {
 			total: offered.length,
 			allowed,
 			approval,
 			locked: offered.length - grantable.length,
+			lockedBy: sourceNames([
+				...(everyoneLocks || !lockers.length ? [{ name: "Everyone" }] : []),
+				...lockers,
+			]),
+			lockedBySource: lockers.length > 0,
 			full: rules.full || !!everyoneRules?.full,
 			// Only this agent's own draft: an unrelated Everyone edit keeps the first action.
 			staged: column.id in draft,
 			// Only the counted tools: one Everyone already allows gets no grant of its own.
 			allowAll: () =>
 				edit(column.id, (next) =>
-					setCapabilityRows(kind, next, grantable, true, inheritedFrom(column)),
+					setCapabilityRows(kind, next, grantable, true, everyoneRules),
 				),
 			canSave: changes > 0,
 			save: () => void saveDraft(),
@@ -2067,7 +2193,7 @@ function ServerAccess({
 						unsaved={unsaved[kind]}
 						blocks={
 							current(selected.id).block[kind].length > 0 ||
-							!!inheritedFrom(selected)?.block[kind].length
+							!!selectedInherited?.block[kind].length
 						}
 						needle={needle}
 						query={query}
@@ -2077,8 +2203,10 @@ function ServerAccess({
 						busy={busy}
 						rules={current(selected.id)}
 						savedRules={saved(selected.id)}
-						everyoneRules={inheritedFrom(selected)}
-						savedEveryoneRules={inheritedFrom(selected, saved)}
+						inherited={selectedInherited}
+						savedInherited={inheritedFrom(selected.id, saved)}
+						everyoneRules={everyoneFor(selected.id)}
+						sources={columnSources(selected.id)}
 						modeMenu={modeMenu}
 
 						rowMenu={rowMenu}
@@ -2132,7 +2260,7 @@ function ServerAccess({
 				<Menu.Root handle={modeMenu}>
 					{({ payload: target }) => {
 						if (!target) return null;
-						const { everyoneRules, value, options } = modeOptions(target);
+						const { inherited, value, options } = modeOptions(target);
 						return (
 							<Menu.Portal>
 								<Menu.Positioner
@@ -2159,12 +2287,7 @@ function ServerAccess({
 												value={value}
 												onValueChange={(next: ToolMode) =>
 													edit(target.column, (rules) =>
-														setToolMode(
-															rules,
-															target.name,
-															next,
-															everyoneRules,
-														),
+														setToolMode(rules, target.name, next, inherited),
 													)
 												}
 											>
@@ -2232,8 +2355,10 @@ function AgentAccessView({
 	busy,
 	rules,
 	savedRules,
+	inherited,
+	savedInherited,
 	everyoneRules,
-	savedEveryoneRules,
+	sources,
 
 	modeMenu,
 	rowMenu,
@@ -2284,8 +2409,13 @@ function AgentAccessView({
 	busy: boolean;
 	rules: Rules;
 	savedRules: Rules;
+	/** Everyone and the read-only sources as one rule set, which decides what is inherited. */
+	inherited?: Rules;
+	savedInherited?: Rules;
+	/** The Everyone rule alone, to say where something inherited comes from. */
 	everyoneRules?: Rules;
-	savedEveryoneRules?: Rules;
+	/** The agent's read-only sources on this connection. */
+	sources: readonly AccessSource[];
 
 	modeMenu: ReturnType<typeof Menu.createHandle<ToolMenuTarget>>;
 	rowMenu(row: CapabilityRow): RowMenuItem[];
@@ -2296,7 +2426,10 @@ function AgentAccessView({
 	const who = column.agent
 		? `${column.label} on ${column.device?.label}`
 		: "every agent";
-	const inheritedFull = !rules.full && !!everyoneRules?.full;
+	const inheritedFull = !rules.full && !!inherited?.full;
+	const fullFrom = everyoneRules?.full
+		? "Everyone"
+		: sourceNames(sources.filter((source) => source.rules.full));
 	const fullOn = rules.full || inheritedFull;
 
 	const id = useId();
@@ -2310,19 +2443,23 @@ function AgentAccessView({
 		optionsWereNeeded.current = optionsNeeded;
 	}, [optionsNeeded]);
 	// The last sentence stays true when unset tools inherit something.
-	const everyoneGrants =
-		!!everyoneRules &&
-		(everyoneRules.full ||
-			everyoneRules.allow.tools.length > 0 ||
-			approvals(everyoneRules).length > 0);
+	const grants = (rules?: Rules) =>
+		!!rules &&
+		(rules.full || rules.allow.tools.length > 0 || approvals(rules).length > 0);
+	const everyoneName = everyoneRules ? [{ name: "Everyone" }] : [];
+	const unlessNames = [...everyoneName, ...sources];
+	const followNames = [
+		...(grants(everyoneRules) ? everyoneName : []),
+		...sources.filter((source) => grants(source.rules)),
+	];
 	const unsetText = !column.agent
 		? "Unset tools are left to each agent."
 		: fullOn
-			? everyoneRules
-				? "“Everything” allows unset tools unless Everyone blocks them or requires approval."
+			? unlessNames.length
+				? `“Everything” allows unset tools unless ${sourceNames(unlessNames, "disjunction")} blocks them or requires approval.`
 				: "“Everything” allows unset tools."
-			: everyoneGrants
-				? "Unset tools follow Everyone."
+			: followNames.length
+				? `Unset tools follow ${sourceNames(followNames)}.`
 				: "Unset tools are not allowed.";
 	const builtIns =
 		kind === "tools" && !filterActive
@@ -2346,7 +2483,7 @@ function AgentAccessView({
 									: "No default grant for new capabilities"}
 						</strong>
 						<p {...stylex.props(styles.defaultHelp)}>
-							{inheritedFull ? "Inherited from Everyone. " : null}
+							{inheritedFull ? `Inherited from ${fullFrom}. ` : null}
 							{!column.agent
 								? "Applies to all current and future agents. "
 								: null}
@@ -2360,7 +2497,7 @@ function AgentAccessView({
 					<label
 						title={
 							inheritedFull
-								? "Included through Everyone"
+								? `Included through ${fullFrom}`
 								: `Allow every tool, resource and prompt on ${server.label} for ${who}, including ones added later`
 						}
 						{...stylex.props(styles.agentFull)}
@@ -2399,6 +2536,46 @@ function AgentAccessView({
 							/>
 						) : null}
 					</div>
+					{sources.length ? (
+						<section
+							aria-labelledby={`${id}-sources`}
+							{...stylex.props(styles.builtIn)}
+						>
+							<h3 id={`${id}-sources`} {...stylex.props(styles.builtInBand)}>
+								Rules from other sources
+								<span {...stylex.props(styles.builtInCount)}>
+									· {sources.length}
+								</span>
+							</h3>
+							<p {...stylex.props(styles.builtInNote)}>
+								These also apply to {column.label}. Changes on this page do not
+								affect them.
+							</p>
+							<ul {...stylex.props(styles.checklist)}>
+								{sources.map((source) => (
+									<li
+										key={JSON.stringify(source)}
+										{...stylex.props(styles.checkRow)}
+									>
+										<span {...stylex.props(styles.rowText)}>
+											<span
+												title={source.name}
+												{...stylex.props(layout.truncate, styles.strong)}
+											>
+												{source.name}
+											</span>
+											<span {...stylex.props(styles.builtInReads)}>
+												{sourceSummary(source.rules)}
+											</span>
+										</span>
+										<span {...stylex.props(styles.builtInState)}>
+											Read-only
+										</span>
+									</li>
+								))}
+							</ul>
+						</section>
+					) : null}
 					{!fullOn && starters.length > 0 ? (
 						<div {...stylex.props(styles.hintRow)}>
 							<StarterStrip
@@ -2450,19 +2627,18 @@ function AgentAccessView({
 						>
 							{visible.map((row) => {
 								if (kind === "tools") {
-									const cell = toolCell(rules, row.name, everyoneRules);
-									const before = toolCell(
-										savedRules,
-										row.name,
-										savedEveryoneRules,
-									);
+									const cell = toolCell(rules, row.name, inherited);
+									const before = toolCell(savedRules, row.name, savedInherited);
 									const pending = unsaved.includes(row.name);
 									const changed =
 										pending ||
 										cell.effect !== before.effect ||
 										cell.own !== before.own;
 									const Icon = toolModeIcons[cell.effect];
-									const state = toolStateText(cell);
+									const state = toolStateText(
+										cell,
+										toolSources(cell, row.name, everyoneRules, sources),
+									);
 									// Keep default permissions quiet while retaining the menu affordance.
 									const quietState =
 										fullOn &&
@@ -2540,12 +2716,12 @@ function AgentAccessView({
 										</li>
 									);
 								}
-								const state = cellState(rules, kind, row.name, everyoneRules);
+								const state = cellState(rules, kind, row.name, inherited);
 								const before = cellState(
 									savedRules,
 									kind,
 									row.name,
-									savedEveryoneRules,
+									savedInherited,
 								);
 								const pending = unsaved.includes(row.name);
 								const changed =
@@ -2563,7 +2739,21 @@ function AgentAccessView({
 										)}
 									>
 										<label
-											title={cellTitle(state, column.label)}
+											title={cellTitle(
+												state,
+												column.label,
+												decidingSources(
+													kind,
+													row.name,
+													state.blocked === "everyone"
+														? "block"
+														: state.inherited
+															? inheritedDecision[state.inherited]
+															: undefined,
+													everyoneRules,
+													sources,
+												),
+											)}
 											{...stylex.props(styles.checkLabel)}
 										>
 											<Checkbox
@@ -2578,7 +2768,7 @@ function AgentAccessView({
 															kind,
 															row.name,
 															checked,
-															everyoneRules,
+															inherited,
 														),
 													)
 												}
@@ -3030,8 +3220,8 @@ function FirstGrant({
 			statusRef.current?.focus({ preventScroll: true });
 		}
 	}, [grant.staged]);
-	const { total, allowed, approval, locked } = grant;
-	// What the button can set to Allowed: a tool Everyone blocks or holds for approval stays.
+	const { total, allowed, approval, locked, lockedBy, lockedBySource } = grant;
+	// What the button can set to Allowed: a tool blocked or held for approval elsewhere stays.
 	const open = total - locked;
 	const tools = `${server} ${total === 1 ? "tool" : "tools"}`;
 	const set = allowed + approval;
@@ -3052,7 +3242,7 @@ function FirstGrant({
 			? `Allow the 1 ${server} tool for ${agent}`
 			: `Allow all ${open} ${server} tools for ${agent}`;
 	const lockedNote = locked
-		? ` ${locked} set under Everyone ${locked === 1 ? "stays" : "stay"} as set there.`
+		? ` ${locked} set under ${lockedBy} ${locked === 1 ? "stays" : "stay"} as set there.`
 		: "";
 	return (
 		<section
@@ -3074,7 +3264,9 @@ function FirstGrant({
 						? "Save to apply it, or adjust tool by tool below first."
 						: open
 							? `Allow its ${plural(open, "tool")} now, or choose tool by tool below.${lockedNote}`
-							: "Every tool here is set under Everyone. Change it there first."}
+							: lockedBySource
+								? `Every tool here is set under ${lockedBy}.`
+								: "Every tool here is set under Everyone. Change it there first."}
 					{grant.full
 						? null
 						: ` Tools ${server} adds later stay off until you allow them.`}
@@ -3143,7 +3335,16 @@ function RowName({ name, split }: { name: string; split: boolean }) {
 	);
 }
 
-function cellTitle(state: ReturnType<typeof cellState>, column: string) {
+function cellTitle(
+	state: ReturnType<typeof cellState>,
+	column: string,
+	/** Read-only sources that decide the cell instead of the Everyone rule. */
+	from: readonly AccessSource[],
+) {
+	if (from.length)
+		return state.blocked
+			? `Blocked by ${sourceNames(from)}.`
+			: `Allowed by ${sourceNames(from)}. Uncheck to block it for ${column}.`;
 	if (state.blocked === "everyone")
 		return "Blocked for every agent. Select Everyone to change it.";
 	if (state.blocked) return `Blocked for ${column}. Check to allow it.`;

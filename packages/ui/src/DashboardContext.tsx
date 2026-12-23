@@ -11,6 +11,7 @@ import type {
 	StarterLoader,
 } from "./AccessManager";
 import type { ActivityView } from "./ActivityPanel";
+import type { AccessSource } from "./access-rules";
 import type { useToastFeedback } from "./Toast";
 
 /** A destructive action awaiting the in-app confirmation. */
@@ -85,6 +86,8 @@ export interface DashboardContextValue {
 	): void;
 	renderAccessLink: AccessLinkRenderer;
 	everyoneAccess?: EveryoneAccess;
+	/** Read-only access the host adds from outside the snapshot's grants. */
+	accessSources?: readonly AccessSource[];
 	loadStarters?: StarterLoader;
 	reportAccessDirty(dirty: boolean): void;
 	connectionAccessSummary(connectionId: string, short?: boolean): string;

@@ -15,6 +15,7 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect } from "react";
 import type { CatalogState } from "./AccessManager";
 import { AgentMark } from "./AgentMark";
+import { accessSummary as summarize } from "./access-rules";
 import { ConnectionMark } from "./ConnectionMark";
 import { controls } from "./Control.styles";
 import { dashboardStyles as styles } from "./Dashboard.styles";
@@ -57,6 +58,7 @@ export function ConnectionsPage() {
 		onBrowseConnectors,
 		renderAccessLink,
 		connectionAccessSummary,
+		accessSources = [],
 	} = useDashboard();
 	const addedConnection = data.connections.find(({ id }) => id === added);
 	const addedUnreachable =
@@ -194,7 +196,10 @@ export function ConnectionsPage() {
 							(grant) => grant.connectionId === c.id,
 						);
 						const granted = new Set(
-							data.grants
+							[
+								...data.grants,
+								...accessSources.filter(({ rules }) => summarize([rules])),
+							]
 								.filter((grant) => grant.connectionId === c.id)
 								.map((grant) => grant.agentId),
 						);

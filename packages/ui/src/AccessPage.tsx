@@ -19,6 +19,7 @@ export function AccessPage() {
 		accessView,
 		onAccessViewChange,
 		everyoneAccess,
+		accessSources,
 		loadStarters,
 		reportAccessDirty,
 		connectionAccessSummary,
@@ -32,6 +33,7 @@ export function AccessPage() {
 			data={data}
 			api={api}
 			everyone={everyoneAccess}
+			sources={accessSources}
 			view={accessView}
 			onViewChange={(view, replace) => {
 				setNotice("");
