@@ -337,6 +337,38 @@ describe("guided setup access and first call", () => {
 		);
 	});
 
+	it("checks access again after a failed check only when a source changes", async () => {
+		const verifySetup = vi.fn<SetupApi["verifySetup"]>(async () => {
+			throw new Error("The check failed.");
+		});
+		const api = makeApi({ verifySetup });
+		const unverified: SetupState = {
+			...verified,
+			completed: { ...verified.completed, verify: false },
+		};
+		const node = (tool: string) => (
+			<SetupGuide
+				{...baseProps(unverified, api, snap([signedIn]))}
+				accessSources={[
+					{
+						agentId: "signed-in",
+						connectionId: "c1",
+						name: "Support team",
+						rules: {
+							...emptyRules(),
+							allow: { ...emptyRules().allow, tools: [tool] },
+						},
+					},
+				]}
+			/>
+		);
+		const { rerender } = await renderDom(node("read"));
+		await rerender(node("read"));
+		expect(verifySetup).toHaveBeenCalledTimes(1);
+		await rerender(node("send"));
+		expect(verifySetup).toHaveBeenCalledTimes(2);
+	});
+
 	it("offers Skip again when Finish is rejected and manages focus on first call arrival", async () => {
 		const api = makeApi({
 			saveSetup: vi.fn(async () => {
