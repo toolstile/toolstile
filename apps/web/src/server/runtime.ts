@@ -1895,7 +1895,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		accounts,
 		baseURL: env.BETTER_AUTH_URL,
 		revokeUserConnections,
-		privateNetworkDefault: env.embedded,
+		embedded: env.embedded,
 		settingsSaved: destinationPolicy.invalidate,
 	});
 	const telemetry = createTelemetryService(pool, {

@@ -11,6 +11,7 @@ import { type Transaction, transaction } from "@toolstile/database/transaction";
 import { z } from "zod";
 import type { createAccountService } from "./accounts";
 import { accountFence, operatorsFence } from "./fences";
+import { privateNetworksAllowed } from "./network";
 import {
 	defaultOperatorSettings,
 	invitationInput,
@@ -29,8 +30,8 @@ export function createOperatorService(
 		>;
 		baseURL: string;
 		revokeUserConnections: (id: string) => Promise<void>;
-		/** Whether private networks are allowed before an operator saves settings. */
-		privateNetworkDefault: boolean;
+		/** Local mode, which allows private networks until an operator saves settings. */
+		embedded: boolean;
 		/** Called after saved settings commit. */
 		settingsSaved?: () => void;
 	},
@@ -131,7 +132,10 @@ export function createOperatorService(
 				);
 				return operatorSettingsInput.parse({
 					...defaultOperatorSettings,
-					allowPrivateNetwork: options.privateNetworkDefault,
+					allowPrivateNetwork: await privateNetworksAllowed(
+						tx,
+						options.embedded,
+					),
 					...Object.fromEntries(
 						Object.keys(defaultOperatorSettings)
 							.filter((k) => row?.[k] !== undefined)

@@ -93,10 +93,12 @@ export function apiClient(base: string, cookie: string) {
 
 /** A migrated database for one test file. Like the suite's HTTP fixture, it allows private
  * networks, where the upstream fixtures listen; `privateNetworks: false` keeps the
- * instance's own default (no settings saved). */
+ * instance's own default (no settings saved). `migrationsFolder` starts from an earlier
+ * release's migrations. */
 export async function createAccountTestDatabase({
 	privateNetworks = true,
-}: { privateNetworks?: boolean } = {}) {
+	migrationsFolder = "apps/web/postgres-migrations",
+}: { privateNetworks?: boolean; migrationsFolder?: string } = {}) {
 	const directory = await mkdtemp(join(tmpdir(), "toolstile-account-"));
 	let file = join(directory, "pglite");
 	let admin: pg.Pool | undefined;
@@ -110,9 +112,7 @@ export async function createAccountTestDatabase({
 	}
 	const storage = openDatabase(file, { schema });
 	try {
-		await migrateDatabase(storage.db, {
-			migrationsFolder: "apps/web/postgres-migrations",
-		});
+		await migrateDatabase(storage.db, { migrationsFolder });
 		if (privateNetworks)
 			await storage.pool.query(
 				`insert into instance_settings(id,"allowPrivateNetwork") values('instance',true)`,

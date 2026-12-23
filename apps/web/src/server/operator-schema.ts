@@ -21,7 +21,7 @@ export type OperatorSettings = z.infer<typeof operatorSettingsInput>;
 export const defaultOperatorSettings: OperatorSettings = {
 	registrationPolicy: "invite-only",
 	recoveryWindowDays: 7,
-	// Local mode allows private networks until an operator changes it (operator.ts).
+	// Local mode and upgraded instances may differ until settings are saved (network.ts).
 	allowPrivateNetwork: false,
 	activityRetentionDays: 30,
 	payloadRetentionHours: 24,
