@@ -29,6 +29,7 @@ export function ConnectionMark({
 	).toLocaleUpperCase();
 	const { light, dark } = connectionMarkColors(url);
 	const props = stylex.props(styles.mark);
+	const box = markBox(size);
 	return (
 		<span
 			aria-hidden="true"
@@ -36,10 +37,7 @@ export function ConnectionMark({
 			style={
 				{
 					...props.style,
-					width: size,
-					height: size,
-					// Logo tiles round to 8px from 28px up; smaller marks keep 6px so they stay square-ish.
-					borderRadius: size >= 28 ? 8 : 6,
+					...box,
 					fontSize: Math.round(size * 0.42),
 					"--mark-bg": light.background,
 					"--mark-fg": light.text,
@@ -53,7 +51,27 @@ export function ConnectionMark({
 	);
 }
 
+// Logo tiles round to 8px from 28px up; smaller marks keep 6px so they stay square-ish.
+const markBox = (size: number) => ({
+	width: size,
+	height: size,
+	borderRadius: size >= 28 ? 8 : 6,
+});
+
+/** The tile a mark of `size` occupies, drawn with `xstyle`, for loading rows. */
+export function ConnectionMarkPlaceholder({
+	size = 32,
+	xstyle,
+}: {
+	size?: number;
+	xstyle?: stylex.StyleXStyles;
+}) {
+	const props = stylex.props(styles.placeholder, xstyle);
+	return <span {...props} style={{ ...props.style, ...markBox(size) }} />;
+}
+
 const styles = stylex.create({
+	placeholder: { display: "block", flexShrink: 0 },
 	mark: {
 		display: "grid",
 		placeItems: "center",

@@ -18,12 +18,12 @@ import type { ApprovalClient } from "@toolstile/api/client";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentMark } from "./AgentMark";
 import { formatApprovalParameters } from "./approval-parameters";
-import { ConnectionMark } from "./ConnectionMark";
+import { ConnectionMark, ConnectionMarkPlaceholder } from "./ConnectionMark";
 import { controls } from "./Control.styles";
 import { formatExpiry, formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { EmptyState, Pagination } from "./Primitives";
-import { ReviewPaneState } from "./ReviewPane";
+import { PlaceholderLine, ReviewPaneState } from "./ReviewPane";
 import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
 import { SearchField } from "./SearchField";
@@ -241,7 +241,7 @@ export function ApprovalPanel({
 				<section
 					aria-label="Approval requests"
 					{...stylex.props(
-						empty ? styles.panelFlat : reviewPane.panel,
+						empty ? reviewPane.panelFlat : reviewPane.panel,
 						styles.panelContainer,
 					)}
 				>
@@ -309,18 +309,26 @@ export function ApprovalPanel({
 							error={current?.error}
 							loadingLabel="Loading approval requests…"
 							onRetry={() => setRevision((value) => value + 1)}
+							placeholder={
+								<ul {...stylex.props(reviewPane.list)}>
+									{placeholderRows.map((shape) => (
+										<li key={shape.tool} {...stylex.props(reviewPane.item)}>
+											<span {...stylex.props(reviewPane.row)}>
+												<ApprovalRowContent
+													shape={shape}
+													filter={status}
+													reviewing={!!selected}
+												/>
+											</span>
+										</li>
+									))}
+								</ul>
+							}
 						/>
 					) : requests.length ? (
 						<ul {...stylex.props(reviewPane.list)}>
 							{requests.map((request) => {
 								const isSelected = request.id === selected;
-								const state = expired(request)
-									? statuses.expired
-									: statuses[request.status];
-								const connection = marks.get(request.connectionId);
-								// Inside the Pending tab every row is pending; the age says enough.
-								const showState =
-									status !== "pending" || state !== statuses.pending;
 								return (
 									<li key={request.id} {...stylex.props(reviewPane.item)}>
 										{renderLink({
@@ -332,93 +340,13 @@ export function ApprovalPanel({
 													isSelected && reviewPane.rowSelected,
 												).className ?? "",
 											children: (
-												<>
-													<ConnectionMark
-														label={request.connectionLabel}
-														url={connection?.url ?? ""}
-														logoUrl={connection?.logoUrl}
-														size={32}
-													/>
-													<span {...stylex.props(styles.rowMain)}>
-														<code {...stylex.props(styles.rowTool)}>
-															{request.tool}
-														</code>
-														<span {...stylex.props(styles.rowMeta)}>
-															<AgentMark label={request.agentLabel} size={16} />
-															<span {...stylex.props(styles.rowMetaText)}>
-																{[
-																	request.agentLabel,
-																	request.connectionLabel,
-																	context(request).accountLabel,
-																]
-																	.filter(Boolean)
-																	.join(" · ")}
-															</span>
-														</span>
-													</span>
-													{showState ? (
-														<StatusBadge
-															status={state.label}
-															tone={state.tone}
-														/>
-													) : null}
-													{/* One quiet time column: when it was asked, and for pending requests when it
-													    lapses. Under two hours left is worth noticing, so it becomes a status. */}
-													<span {...stylex.props(styles.rowWhen)}>
-														<span title={formatFullDate(request.createdAt)}>
-															{formatRelative(request.createdAt, Date.now(), {
-																compact: true,
-															})}
-														</span>
-														{request.status === "pending" &&
-														!expired(request) ? (
-															<>
-																<span aria-hidden="true">·</span>
-																{Date.parse(request.expiresAt) - Date.now() <
-																7_200_000 ? (
-																	<span
-																		title={formatFullDate(request.expiresAt)}
-																	>
-																		<StatusBadge
-																			status={lowerFirst(
-																				formatExpiry(request.expiresAt),
-																			)}
-																			tone="warning"
-																		/>
-																	</span>
-																) : (
-																	<span
-																		title={formatFullDate(request.expiresAt)}
-																	>
-																		{lowerFirst(
-																			formatExpiry(request.expiresAt),
-																		)}
-																	</span>
-																)}
-															</>
-														) : null}
-													</span>
-													<span
-														aria-hidden="true"
-														{...stylex.props(
-															controls.button,
-															controls.small,
-															styles.rowReview,
-															!!selected && styles.rowReviewCompact,
-															isSelected && styles.rowReviewSelected,
-														)}
-													>
-														{selected ? null : (
-															<span {...stylex.props(styles.rowReviewLabel)}>
-																{request.status === "pending" &&
-																!expired(request)
-																	? "Review"
-																	: "View"}
-															</span>
-														)}
-														<CaretRightIcon size={14} />
-													</span>
-												</>
+												<ApprovalRowContent
+													request={request}
+													connection={marks.get(request.connectionId)}
+													filter={status}
+													reviewing={!!selected}
+													selected={isSelected}
+												/>
 											),
 										})}
 									</li>
@@ -476,6 +404,148 @@ export function ApprovalPanel({
 				/>
 			) : null}
 		</div>
+	);
+}
+
+type ApprovalRow = ApprovalList["requests"][number];
+const markSize = 32;
+const agentMarkSize = 16;
+/** Line widths, in ems, for the loading rows. */
+const placeholderRows = [
+	{ tool: 9, meta: 16, when: 7 },
+	{ tool: 12, meta: 12, when: 6 },
+	{ tool: 7, meta: 18, when: 7 },
+];
+
+/**
+ * One approval row's parts. Without a request it draws the same parts as quiet fills for a
+ * loading row, so a change to the row changes its placeholder too.
+ */
+function ApprovalRowContent({
+	request,
+	connection,
+	filter,
+	reviewing,
+	selected = false,
+	shape = placeholderRows[0],
+}: {
+	request?: ApprovalRow;
+	connection?: ApprovalConnection;
+	filter: ApprovalFilter;
+	reviewing: boolean;
+	selected?: boolean;
+	shape?: (typeof placeholderRows)[number];
+}) {
+	const state = request
+		? expired(request)
+			? statuses.expired
+			: statuses[request.status]
+		: undefined;
+	// Inside the Pending tab every row is pending; the age says enough.
+	const showState =
+		!!state && (filter !== "pending" || state !== statuses.pending);
+	const waiting = request
+		? request.status === "pending" && !expired(request)
+		: filter === "pending";
+	return (
+		<>
+			{request ? (
+				<ConnectionMark
+					label={request.connectionLabel}
+					url={connection?.url ?? ""}
+					logoUrl={connection?.logoUrl}
+					size={markSize}
+				/>
+			) : (
+				<ConnectionMarkPlaceholder
+					size={markSize}
+					xstyle={reviewPane.placeholder}
+				/>
+			)}
+			<span {...stylex.props(styles.rowMain)}>
+				<code {...stylex.props(styles.rowTool)}>
+					{request ? request.tool : <PlaceholderLine width={shape.tool} />}
+				</code>
+				<span {...stylex.props(styles.rowMeta)}>
+					{request ? (
+						<AgentMark label={request.agentLabel} size={agentMarkSize} />
+					) : (
+						<ConnectionMarkPlaceholder
+							size={agentMarkSize}
+							xstyle={reviewPane.placeholder}
+						/>
+					)}
+					<span {...stylex.props(styles.rowMetaText)}>
+						{request ? (
+							[
+								request.agentLabel,
+								request.connectionLabel,
+								context(request).accountLabel,
+							]
+								.filter(Boolean)
+								.join(" · ")
+						) : (
+							<PlaceholderLine width={shape.meta} />
+						)}
+					</span>
+				</span>
+			</span>
+			{state && showState ? (
+				<StatusBadge status={state.label} tone={state.tone} />
+			) : null}
+			{/* One quiet time column: when it was asked, and for pending requests when it
+			    lapses. Under two hours left is worth noticing, so it becomes a status. */}
+			<span {...stylex.props(styles.rowWhen)}>
+				{request ? (
+					<RequestWhen request={request} />
+				) : (
+					<PlaceholderLine width={shape.when} />
+				)}
+			</span>
+			<span
+				aria-hidden="true"
+				{...stylex.props(
+					controls.button,
+					controls.small,
+					styles.rowReview,
+					reviewing && styles.rowReviewCompact,
+					selected && styles.rowReviewSelected,
+					!request && reviewPane.placeholder,
+				)}
+			>
+				{reviewing ? null : (
+					<span {...stylex.props(styles.rowReviewLabel)}>
+						{waiting ? "Review" : "View"}
+					</span>
+				)}
+				<CaretRightIcon size={14} />
+			</span>
+		</>
+	);
+}
+
+function RequestWhen({ request }: { request: ApprovalRow }) {
+	return (
+		<>
+			<span title={formatFullDate(request.createdAt)}>
+				{formatRelative(request.createdAt, Date.now(), { compact: true })}
+			</span>
+			{request.status === "pending" && !expired(request) ? (
+				<>
+					<span aria-hidden="true">·</span>
+					<span title={formatFullDate(request.expiresAt)}>
+						{Date.parse(request.expiresAt) - Date.now() < 7_200_000 ? (
+							<StatusBadge
+								status={lowerFirst(formatExpiry(request.expiresAt))}
+								tone="warning"
+							/>
+						) : (
+							lowerFirst(formatExpiry(request.expiresAt))
+						)}
+					</span>
+				</>
+			) : null}
+		</>
 	);
 }
 
@@ -760,7 +830,6 @@ const styles = stylex.create({
 	listColumn: { display: "grid", gap: space.s2, minWidth: 0 },
 	listWhileReviewing: { display: { default: "grid", [mobile]: "none" } },
 	panelContainer: { containerType: "inline-size" },
-	panelFlat: { minWidth: 0 },
 	// Flat, the filters line up with the page header instead of the card's inset.
 	toolbarFlat: { paddingInline: 0 },
 	toolbar: {

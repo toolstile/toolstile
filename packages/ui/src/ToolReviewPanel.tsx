@@ -14,13 +14,13 @@ import type {
 	ToolReviewSummary,
 } from "@toolstile/api/tool-review-contract";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { ConnectionMark } from "./ConnectionMark";
+import { ConnectionMark, ConnectionMarkPlaceholder } from "./ConnectionMark";
 import { controls } from "./Control.styles";
 import { formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { type DiffLine, lineDiff } from "./line-diff";
 import { EmptyState } from "./Primitives";
-import { ReviewPaneState } from "./ReviewPane";
+import { PlaceholderLine, ReviewPaneState } from "./ReviewPane";
 import { reviewPane } from "./ReviewPane.styles";
 import { useLoaded, useScopedState } from "./ScopedState";
 import { StatusBadge } from "./StatusBadge";
@@ -154,40 +154,16 @@ export function ToolReviewPanel({
 						connection.connectionId === selected && reviewPane.rowSelected,
 					).className ?? "",
 				children: (
-					<>
-						<ConnectionMark
-							label={connection.label}
-							url={marks.get(connection.connectionId)?.url ?? ""}
-							logoUrl={marks.get(connection.connectionId)?.logoUrl}
-							size={32}
-						/>
-						<span {...stylex.props(styles.rowText)}>
-							<span {...stylex.props(styles.rowLabel)}>{connection.label}</span>
-							<span
-								role={
-									switchError?.id === connection.connectionId
-										? "alert"
-										: undefined
-								}
-								{...stylex.props(
-									styles.rowDetail,
-									switchError?.id === connection.connectionId &&
-										styles.rowDetailError,
-								)}
-							>
-								{switchError?.id === connection.connectionId
-									? switchError.message
-									: !connection.enabled
-										? "New tools reach agents immediately"
-										: connection.pending
-											? "Held from agents until accepted"
-											: "Every tool accepted"}
-							</span>
-						</span>
-						<RowState connection={connection} compact={!!selected} />
-						{/* Keeps room for the switch drawn beside the link. */}
-						<span {...stylex.props(styles.switchSpace)} />
-					</>
+					<ConnectionRowContent
+						connection={connection}
+						mark={marks.get(connection.connectionId)}
+						error={
+							switchError?.id === connection.connectionId
+								? switchError.message
+								: undefined
+						}
+						compact={!!selected}
+					/>
 				),
 			})}
 			{/* Outside the row link: a control may not sit inside a link. */}
@@ -296,22 +272,45 @@ export function ToolReviewPanel({
 							error={current?.error}
 							loadingLabel="Loading connections…"
 							onRetry={() => setRevision((value) => value + 1)}
+							placeholder={
+								<>
+									<GroupHeading first>
+										<PlaceholderLine width={7} />
+									</GroupHeading>
+									<ul {...stylex.props(reviewPane.list)}>
+										{placeholderRows.map((shape) => (
+											<li
+												key={shape.label}
+												{...stylex.props(reviewPane.item, styles.itemSwitch)}
+											>
+												<span {...stylex.props(reviewPane.row)}>
+													<ConnectionRowContent
+														shape={shape}
+														compact={!!selected}
+													/>
+												</span>
+												<span
+													{...stylex.props(
+														styles.switch,
+														reviewPane.placeholder,
+													)}
+												/>
+											</li>
+										))}
+									</ul>
+								</>
+							}
 						/>
 					) : (
 						<>
 							{active.length ? (
 								<>
-									<h3
-										{...stylex.props(
-											styles.groupHeading,
-											styles.groupHeadingFirst,
-										)}
-									>
+									<GroupHeading first>
 										Review on
 										<span {...stylex.props(styles.groupCount)}>
 											· {active.length}
 										</span>
-									</h3>
+									</GroupHeading>
 									<ul {...stylex.props(reviewPane.list)}>
 										{active.map(renderRow)}
 									</ul>
@@ -320,17 +319,12 @@ export function ToolReviewPanel({
 							{off.length ? (
 								<>
 									{/* Connections without review, grouped below the ones that need a decision. */}
-									<h3
-										{...stylex.props(
-											styles.groupHeading,
-											!active.length && styles.groupHeadingFirst,
-										)}
-									>
+									<GroupHeading first={!active.length}>
 										Review off
 										<span {...stylex.props(styles.groupCount)}>
 											· {off.length}
 										</span>
-									</h3>
+									</GroupHeading>
 									<ul {...stylex.props(reviewPane.list)}>
 										{off.map(renderRow)}
 									</ul>
@@ -373,6 +367,98 @@ export function ToolReviewPanel({
 				) : null}
 			</div>
 		</div>
+	);
+}
+
+const markSize = 32;
+/** Line widths, in ems, for the loading rows. */
+const placeholderRows = [
+	{ label: 8, detail: 14 },
+	{ label: 11, detail: 12 },
+	{ label: 6, detail: 15 },
+];
+
+/** "Review off · 4": a quiet subheading inside the list's card. */
+function GroupHeading({
+	first = false,
+	children,
+}: {
+	first?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<h3
+			{...stylex.props(styles.groupHeading, first && styles.groupHeadingFirst)}
+		>
+			{children}
+		</h3>
+	);
+}
+
+/**
+ * One connection row's parts inside its link. Without a connection it draws the same parts as
+ * quiet fills for a loading row, so a change to the row changes its placeholder too.
+ */
+function ConnectionRowContent({
+	connection,
+	mark,
+	error,
+	compact,
+	shape = placeholderRows[0],
+}: {
+	connection?: Summary;
+	mark?: ToolReviewConnection;
+	/** A failed switch, shown in place of the row's detail. */
+	error?: string;
+	compact: boolean;
+	shape?: (typeof placeholderRows)[number];
+}) {
+	return (
+		<>
+			{connection ? (
+				<ConnectionMark
+					label={connection.label}
+					url={mark?.url ?? ""}
+					logoUrl={mark?.logoUrl}
+					size={markSize}
+				/>
+			) : (
+				<ConnectionMarkPlaceholder
+					size={markSize}
+					xstyle={reviewPane.placeholder}
+				/>
+			)}
+			<span {...stylex.props(styles.rowText)}>
+				<span {...stylex.props(styles.rowLabel)}>
+					{connection ? (
+						connection.label
+					) : (
+						<PlaceholderLine width={shape.label} />
+					)}
+				</span>
+				<span
+					role={error ? "alert" : undefined}
+					{...stylex.props(styles.rowDetail, !!error && styles.rowDetailError)}
+				>
+					{!connection ? (
+						<PlaceholderLine width={shape.detail} />
+					) : error ? (
+						error
+					) : !connection.enabled ? (
+						"New tools reach agents immediately"
+					) : connection.pending ? (
+						"Held from agents until accepted"
+					) : (
+						"Every tool accepted"
+					)}
+				</span>
+			</span>
+			{connection ? (
+				<RowState connection={connection} compact={compact} />
+			) : null}
+			{/* Keeps room for the switch drawn beside the link. */}
+			<span {...stylex.props(styles.switchSpace)} />
+		</>
 	);
 }
 
@@ -907,7 +993,6 @@ const styles = stylex.create({
 		pointerEvents: "none",
 	},
 	reviewCueCompact: { paddingInlineStart: space.s2 },
-	// "Review off · 4": a quiet subheading inside the same container.
 	groupHeading: {
 		display: "flex",
 		alignItems: "center",
