@@ -19,6 +19,7 @@ import {
 	connectionAccessLabel,
 	emptyRules,
 } from "./access-rules";
+import { writeCatalogCache } from "./catalog-cache";
 import { ConnectionsPage } from "./ConnectionsPage";
 import { Dashboard } from "./Dashboard";
 import { DevicesPage } from "./DevicesPage";
@@ -252,6 +253,88 @@ describe("Devices page with extra sources", () => {
 		const list = await openConnections();
 		expect(list).toContain("Tracker");
 		expect(list).not.toContain("Includes rules from");
+	});
+
+	it.each<[string, Partial<Rules>, string]>([
+		["plain full access", { full: true }, "full access"],
+		[
+			"full access with a named tool",
+			{ full: true, allow: names({ tools: ["read"] }) },
+			"full access",
+		],
+		[
+			"full access with a block",
+			{
+				full: true,
+				allow: names({ tools: ["read"] }),
+				block: names({ tools: ["send"] }),
+			},
+			"full access, 1 blocked",
+		],
+		[
+			"full access with an approval",
+			{ full: true, requireApproval: ["drop"] },
+			"full access, 1 needs approval",
+		],
+		[
+			"full access with a block and an approval",
+			{
+				full: true,
+				block: names({ tools: ["send"] }),
+				requireApproval: ["drop"],
+			},
+			"full access, 1 blocked, 1 needs approval",
+		],
+		["one named tool", { allow: names({ tools: ["read"] }) }, "1 tool"],
+		[
+			"several named tools",
+			{ allow: names({ tools: ["read", "send"] }) },
+			"2 tools",
+		],
+	])("labels %s", async (_, own, label) => {
+		await mount("devices", {
+			data: makeSnapshot({ grants: direct(rules(own)) }),
+		});
+		await openConnections();
+		const shown = document.querySelector(`[role="dialog"] [title="${label}"]`);
+		expect(shown?.textContent).toBe(label);
+	});
+
+	it.each<[Partial<Rules>, string[], string]>([
+		[{ allow: names({ tools: ["read"] }) }, ["read"], "1/1 tool"],
+		[{ allow: names({ tools: ["read"] }) }, ["read", "send"], "1/2 tools"],
+		[
+			{ full: true, requireApproval: ["read"] },
+			["read", "send"],
+			"full access, 1 needs approval",
+		],
+	])("labels %j of the known tools %j as %s", async (own, tools, label) => {
+		const data = makeSnapshot({ grants: direct(rules(own)) });
+		const [{ id, url }] = data.connections;
+		writeCatalogCache(
+			data.user.email,
+			id,
+			url,
+			{ tools, resources: [], prompts: [] },
+			new Date().toISOString(),
+		);
+		await mount("devices", { data });
+		await openConnections();
+		const shown = Array.from(
+			document.querySelectorAll('[role="dialog"] li span'),
+			(span) => span.textContent,
+		);
+		expect(shown).toContain(label);
+	});
+
+	it("shows full access that comes from a source over a named tool", async () => {
+		await mount("devices", {
+			data: makeSnapshot({
+				grants: direct(rules({ allow: names({ tools: ["read"] }) })),
+			}),
+			sources: [source("Support team", { full: true })],
+		});
+		expect(await openConnections()).toContain("full access");
 	});
 });
 
