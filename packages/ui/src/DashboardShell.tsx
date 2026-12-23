@@ -181,7 +181,13 @@ export function DashboardShell({
 	/** Docked guided setup; omitted until progress has loaded. */
 	setup?: Omit<
 		SetupGuideProps,
-		"variant" | "data" | "reload" | "onDialog" | "onConfigureAccess" | "onDone"
+		| "variant"
+		| "data"
+		| "accessSources"
+		| "reload"
+		| "onDialog"
+		| "onConfigureAccess"
+		| "onDone"
 	> | null;
 	/** Access page view from validated URL search parameters. */
 	accessView?: AccessSearch;
@@ -212,6 +218,7 @@ export function DashboardShell({
 			{...setup}
 			variant="docked"
 			data={dashboard.data}
+			accessSources={dashboard.accessSources}
 			reload={dashboard.reload}
 			onDialog={(kind, selection) => {
 				if (kind === "connection" && dashboard.onBrowseConnectors)

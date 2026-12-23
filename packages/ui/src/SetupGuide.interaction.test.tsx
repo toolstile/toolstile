@@ -12,6 +12,7 @@ import {
 	setupDomCleanup,
 } from "./test-helpers";
 import { emptyRules } from "./access-rules";
+import { DashboardShell } from "./DashboardShell";
 import { SetupGuide, useSetupProgress } from "./SetupGuide";
 import type { SetupApi, SetupState } from "./setup-contract";
 
@@ -291,6 +292,48 @@ describe("guided setup access and first call", () => {
 		await click(btnStarting(inline.container, "Configure access")!);
 		expect(inline.container.textContent).toContain(
 			"On the Access page, allow the tools Claude Code may use, then select Save changes.",
+		);
+	});
+
+	it("counts access sources passed to the dashboard shell", async () => {
+		const { state, api, endpoint, onState } = baseProps(verified, makeApi());
+		const { container } = await renderDom(
+			<DashboardShell
+				section="settings"
+				destinations={{}}
+				navigate={() => undefined}
+				renderLink={() => null}
+				dialog={{ onChange: () => undefined, onClose: () => undefined }}
+				setup={{ state, api, endpoint, onState }}
+				onActivityViewChange={() => undefined}
+				data={snap([signedIn])}
+				accessSources={[
+					{
+						agentId: "signed-in",
+						connectionId: "c1",
+						name: "Support team",
+						rules: {
+							...emptyRules(),
+							allow: { ...emptyRules().allow, tools: ["read"] },
+						},
+					},
+				]}
+				api={{} as never}
+				connectionRequests={{
+					previewConnection: vi.fn(),
+					connectConnector: vi.fn(),
+				}}
+				reload={async () => undefined}
+				renderAccountMenu={() => null}
+				connectionAccessSummary={() => ""}
+				onSignOut={() => undefined}
+			>
+				{null}
+			</DashboardShell>,
+		);
+		await click(btnStarting(container, "Show prompt")!);
+		expect(document.body.textContent).toContain(
+			"Claude Code can use 1 tool (read) on deepwiki.com.",
 		);
 	});
 

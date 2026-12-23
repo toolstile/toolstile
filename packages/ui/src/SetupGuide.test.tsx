@@ -1,4 +1,4 @@
-import type { Snapshot } from "@toolstile/api/contract";
+import type { Rules, Snapshot } from "@toolstile/api/contract";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -7,7 +7,7 @@ import {
 	makeSetupState,
 	makeSnapshot,
 } from "./test-helpers";
-import { emptyRules } from "./access-rules";
+import { type AccessSource, emptyRules } from "./access-rules";
 import { automaticSelection, SetupGuide, toolSummary } from "./SetupGuide";
 import type { SetupApi, SetupState } from "./setup-contract";
 
@@ -47,6 +47,7 @@ const render = (
 	setup: SetupState,
 	data: Snapshot,
 	props: {
+		accessSources?: readonly AccessSource[];
 		onViewCall?(id: string): void;
 		firstCallNote?: string;
 		variant?: "inline" | "docked";
@@ -374,6 +375,79 @@ describe("guided setup card", () => {
 				),
 			),
 		).toBe("First call received");
+	});
+});
+
+describe("guided setup access from host sources", () => {
+	const tools = (...names: string[]) => ({
+		...emptyRules().allow,
+		tools: names,
+	});
+	const source = (
+		rules: Partial<Rules>,
+		target: Partial<AccessSource> = {},
+	): AccessSource => ({
+		agentId: "a",
+		connectionId: "c1",
+		name: "Support team",
+		rules: { ...emptyRules(), ...rules },
+		...target,
+	});
+	const ungranted = () => ({ ...granted(), grants: [] });
+	const everyone = () => ({
+		...granted(),
+		allAgentGrants: [
+			{
+				connectionId: "c1",
+				rules: { ...emptyRules(), allow: tools("list") },
+			},
+		],
+	});
+
+	it.each<[string, Snapshot, AccessSource[] | undefined, string]>([
+		[
+			"a source alone",
+			ungranted(),
+			[source({ allow: tools("read"), requireApproval: ["send"] })],
+			"2 tools (read, send)",
+		],
+		[
+			"a grant plus a source",
+			granted(),
+			[source({ allow: tools("read") })],
+			"2 tools (ask_wiki_question, read)",
+		],
+		[
+			"a source that blocks a granted tool",
+			granted(),
+			[
+				source({
+					allow: tools("read"),
+					block: tools("ask_wiki_question"),
+				}),
+			],
+			"1 tool (read)",
+		],
+		[
+			"a grant, Everyone and a source",
+			everyone(),
+			[source({ allow: tools("read") })],
+			"3 tools (ask_wiki_question, list, read)",
+		],
+		[
+			"sources for another agent or connection",
+			granted(),
+			[
+				source({ allow: tools("read") }, { agentId: "b" }),
+				source({ allow: tools("read") }, { connectionId: "c2" }),
+			],
+			"1 tool (ask_wiki_question)",
+		],
+		["no sources", everyone(), undefined, "2 tools (ask_wiki_question, list)"],
+	])("counts the tools from %s", (_name, data, accessSources, expected) => {
+		expect(render(verified(), data, { accessSources })).toContain(
+			`Claude Code can use ${expected} on deepwiki.com.`,
+		);
 	});
 });
 
