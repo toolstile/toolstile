@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { ConnectorStarter } from "@toolstile/api/connectors";
 import type { AccessSearch, Rules, Snapshot } from "@toolstile/api/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -65,11 +66,13 @@ async function mount(
 		sources,
 		view = { server: "c1", agent: "a1" },
 		everyone = false,
+		starters,
 	}: {
 		data?: Snapshot;
 		sources?: readonly AccessSource[];
 		view?: AccessSearch;
 		everyone?: boolean;
+		starters?: ConnectorStarter[];
 	} = {},
 ) {
 	const saveGrant = vi.fn(async (_grant: unknown) => ({}));
@@ -84,14 +87,14 @@ async function mount(
 		access: AccessPage,
 		connections: ConnectionsPage,
 	}[section];
-	await renderDom(
+	const node = (accessView: AccessSearch) => (
 		<Dashboard
 			section={section}
 			onNavigate={() => undefined}
 			renderNavigationLink={() => null}
 			modal={null}
 			onDialogChange={() => undefined}
-			accessView={view}
+			accessView={accessView}
 			onAccessViewChange={() => undefined}
 			renderAccessLink={({ children }) => <a href="/app/access">{children}</a>}
 			everyoneAccess={
@@ -100,6 +103,7 @@ async function mount(
 					: undefined
 			}
 			accessSources={sources}
+			loadStarters={starters && (async () => starters)}
 			data={data}
 			api={{ verify, saveGrant } as never}
 			connectionRequests={{
@@ -117,18 +121,47 @@ async function mount(
 			onSignOut={() => undefined}
 		>
 			<Page />
-		</Dashboard>,
+		</Dashboard>
 	);
+	const { rerender } = await renderDom(node(view));
 	await flush();
-	return { saveGrant, saveAllAgentGrant };
+	return {
+		saveGrant,
+		saveAllAgentGrant,
+		/** Opens another view of the same page, keeping unsaved edits. */
+		show: (next: AccessSearch) => rerender(node(next)),
+	};
 }
 
+/** What a resource or prompt checkbox says about where its state comes from. */
+const described = (name: string) => {
+	const id = document
+		.querySelector(`[aria-label="Allow ${name} for Writer on Laptop"]`)
+		?.getAttribute("aria-describedby");
+	return id ? document.getElementById(id)?.textContent : undefined;
+};
 const text = () => document.body.textContent ?? "";
 const state = (tool: string) =>
 	document
 		.querySelector(`[aria-label^="${tool} for Writer on Laptop:"]`)
 		?.getAttribute("aria-label")
 		?.split(": ")[1];
+/** Agent marks in the connection card's link to its access page. */
+const avatars = () =>
+	document.querySelector('a[href="/app/access"] > span[aria-hidden="true"]')
+		?.childElementCount ?? 0;
+const openMode = async (tool: string) => {
+	const trigger = document.querySelector(`[aria-label^="${tool} for "]`);
+	if (!trigger) throw new Error(`No mode menu for ${tool}`);
+	await click(trigger);
+	return (label: string) => {
+		const item = Array.from(
+			document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+		).find((element) => element.textContent?.startsWith(label));
+		if (!item) throw new Error(`No mode "${label}"`);
+		return item;
+	};
+};
 const openConnections = async () => {
 	const trigger = document.querySelector(
 		'[aria-label="MCP connections for Writer on Laptop"]',
@@ -226,7 +259,24 @@ describe("Connections page with extra sources", () => {
 	it("shows the agent a source gives access to", async () => {
 		await mount("connections", { sources: [support] });
 		expect(text()).toContain("1 agent");
-		expect(text()).not.toContain("No agent access");
+		expect(avatars()).toBe(1);
+	});
+
+	it("leaves out an agent whose grant a source blocks entirely", async () => {
+		const own = rules({ allow: names({ tools: ["read"] }) });
+		await mount("connections", {
+			data: makeSnapshot({
+				agents: [makeAgent(), makeAgent({ id: "a2", label: "Reader" })],
+				grants: ["a1", "a2"].map((agentId) => ({
+					agentId,
+					connectionId: "c1",
+					rules: own,
+				})),
+			}),
+			sources: [source("Finance", { block: names({ tools: ["read"] }) })],
+		});
+		expect(text()).toContain("1 agent");
+		expect(avatars()).toBe(1);
 	});
 });
 
@@ -378,9 +428,7 @@ describe("Access page with extra sources", () => {
 		});
 		expect(text()).toContain("Inherited from Support team.");
 		expect(state("read")).toBe("Allowed by Support team");
-		expect(text()).toContain(
-			"“Everything” allows unset tools unless Support team blocks them or requires approval.",
-		);
+		expect(text()).toContain("“Everything” allows unset tools.");
 	});
 
 	it("names the source of resource access", async () => {
@@ -395,6 +443,140 @@ describe("Access page with extra sources", () => {
 				'[title="Allowed by Support team. Uncheck to block it for Writer."]',
 			),
 		).not.toBeNull();
+		expect(described("docs://a")).toBe("Allowed by Support team");
+	});
+
+	it("names the source that blocks a resource", async () => {
+		await mount("access", {
+			data: makeSnapshot({
+				grants: direct(rules({ allow: names({ resources: ["docs://a"] }) })),
+			}),
+			sources: [
+				source("Finance", { block: names({ resources: ["docs://a"] }) }),
+			],
+			view: { server: "c1", agent: "a1", capability: "resources" },
+		});
+		expect(described("docs://a")).toBe("Blocked by Finance");
+	});
+
+	it("shows a prompt the server does not list when a source allows it", async () => {
+		await mount("access", {
+			sources: [
+				source("Support team", { allow: names({ prompts: ["brief"] }) }),
+			],
+			view: { server: "c1", agent: "a1", capability: "prompts" },
+		});
+		expect(described("brief")).toBe("Allowed by Support team");
+	});
+
+	it.each([
+		["blocks", { block: names({ tools: ["drop"] }) }],
+		["requires approval for", { requireApproval: ["drop"] }],
+		["allows", { allow: names({ tools: ["drop"] }) }],
+	])(
+		"offers no Allow under a source's approval when the grant %s the tool",
+		async (_, own) => {
+			await mount("access", {
+				data: makeSnapshot({ grants: direct(rules(own)) }),
+				sources: mixed,
+			});
+			const mode = await openMode("drop");
+			expect(mode("Allow").textContent).toContain(
+				"Approval required by Finance",
+			);
+			expect(mode("Allow").getAttribute("aria-disabled")).toBe("true");
+			expect(mode("Block").getAttribute("aria-disabled")).not.toBe("true");
+		},
+	);
+
+	it("lists sources with the same name once, with their rules together", async () => {
+		await mount("access", { sources: [support, support, mixed[1]] });
+		expect(text()).toContain("Rules from other sources· 2");
+	});
+
+	it("credits Everyone for tools its unsaved rule allows", async () => {
+		const sources = [source("Finance", { block: names({ tools: ["send"] }) })];
+		const { show } = await mount("access", {
+			everyone: true,
+			sources,
+			view: { server: "c1", agent: "everyone" },
+		});
+		await click((await openMode("read"))("Allow"));
+		await show({ server: "c1", agent: "a1" });
+		expect(text()).toContain("2 set under Everyone and Finance stay as set");
+	});
+
+	it("applies a starter without lifting a source's block or saving it", async () => {
+		const { saveGrant } = await mount("access", {
+			sources: [source("Finance", { block: names({ tools: ["send"] }) })],
+			starters: [
+				{
+					id: "s",
+					name: "Read items",
+					description: "Read.",
+					allow: ["read", "send"],
+				},
+			],
+		});
+		await click(
+			Array.from(document.querySelectorAll("button")).find((button) =>
+				button.textContent?.startsWith("Read items"),
+			)!,
+		);
+		expect(text()).toContain("Still blocked: send.");
+		await click(findButton(document.body, "Save changes"));
+		expect(saveGrant.mock.calls).toEqual([
+			[
+				{
+					agentId: "a1",
+					connectionId: "c1",
+					rules: rules({ allow: names({ tools: ["read"] }) }),
+				},
+			],
+		]);
+	});
+
+	it("uses each agent's own sources for a device-wide change", async () => {
+		const { saveGrant } = await mount("access", {
+			data: makeSnapshot({
+				agents: [makeAgent(), makeAgent({ id: "a2", label: "Reader" })],
+			}),
+			sources: [
+				source("Finance", { block: names({ tools: ["send"] }) }),
+				source(
+					"Finance",
+					{ block: names({ tools: ["read"] }) },
+					{ agentId: "a2" },
+				),
+			],
+		});
+		await click(
+			document.querySelector(
+				'[aria-label="Change access for every agent on Laptop"]',
+			)!,
+		);
+		await click(
+			Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) =>
+				item.textContent?.startsWith("Allow all tools shown"),
+			)!,
+		);
+		await click(findButton(document.body, "Save changes"));
+		expect(saveGrant.mock.calls).toEqual([
+			[
+				{
+					agentId: "a1",
+					connectionId: "c1",
+					rules: rules({ allow: names({ tools: ["read", "drop"] }) }),
+				},
+			],
+			[
+				{
+					agentId: "a2",
+					connectionId: "c1",
+					rules: rules({ allow: names({ tools: ["send", "drop"] }) }),
+				},
+			],
+		]);
 	});
 
 	it("mentions no source when none is passed", async () => {

@@ -56,6 +56,7 @@ import {
 	cellState,
 	countChanges,
 	emptyRules,
+	groupSources,
 	isEmptyRules,
 	mergeRules,
 	sameRules,
@@ -1595,7 +1596,12 @@ function ServerAccess({
 				everyoneFor(target.column),
 				columnSources(target.column),
 			);
-		const approvers = from(cell);
+		// An own entry hides a source's approval from the cell, but Allow still could not lift it.
+		const approvalLock =
+			cell.everyoneLock === "approval" ||
+			(columnSources(target.column).length > 0 &&
+				fallback.everyoneLock === "approval");
+		const approvers = from(fallback);
 		return {
 			inherited,
 			value: cell.own ?? "default",
@@ -1603,14 +1609,13 @@ function ServerAccess({
 				{
 					value: "allow",
 					label: "Allow",
-					detail:
-						cell.everyoneLock === "approval"
-							? approvers.length
-								? `Approval required by ${sourceNames(approvers)}`
-								: "Everyone requires approval"
-							: "Runs without review",
+					detail: approvalLock
+						? approvers.length
+							? `Approval required by ${sourceNames(approvers)}`
+							: "Everyone requires approval"
+						: "Runs without review",
 					icon: CheckIcon,
-					disabled: !!cell.everyoneLock,
+					disabled: approvalLock || cell.everyoneLock === "block",
 				},
 				{
 					value: "approval",
@@ -1797,12 +1802,17 @@ function ServerAccess({
 				toolCell(allowedAll, name, everyoneRules).effect === "allowed",
 		);
 		const everyoneRule = everyoneFor(column.id);
-		const locks = offered.flatMap((name) => {
-			const cell = toolCell(rules, name, everyoneRules);
-			return cell.everyoneLock
-				? [toolSources(cell, name, everyoneRule, columnSources(column.id))]
-				: [];
-		});
+		// Who sets each tool the button leaves alone; an empty entry means Everyone does.
+		const locks = offered
+			.filter((name) => !grantable.includes(name))
+			.map((name) =>
+				toolSources(
+					toolDefault(rules, name, everyoneRules),
+					name,
+					everyoneRule,
+					columnSources(column.id),
+				),
+			);
 		const lockers = locks.flat();
 		const everyoneLocks = locks.some((from) => !from.length);
 		return {
@@ -2447,7 +2457,14 @@ function AgentAccessView({
 		!!rules &&
 		(rules.full || rules.allow.tools.length > 0 || approvals(rules).length > 0);
 	const everyoneName = everyoneRules ? [{ name: "Everyone" }] : [];
-	const unlessNames = [...everyoneName, ...sources];
+	const unlessNames = [
+		...everyoneName,
+		...sources.filter(
+			({ rules }) =>
+				rules.block.tools.length > 0 || approvals(rules).length > 0,
+		),
+	];
+	const sourceGroups = groupSources(sources);
 	const followNames = [
 		...(grants(everyoneRules) ? everyoneName : []),
 		...sources.filter((source) => grants(source.rules)),
@@ -2544,7 +2561,7 @@ function AgentAccessView({
 							<h3 id={`${id}-sources`} {...stylex.props(styles.builtInBand)}>
 								Rules from other sources
 								<span {...stylex.props(styles.builtInCount)}>
-									· {sources.length}
+									· {sourceGroups.length}
 								</span>
 							</h3>
 							<p {...stylex.props(styles.builtInNote)}>
@@ -2552,11 +2569,8 @@ function AgentAccessView({
 								affect them.
 							</p>
 							<ul {...stylex.props(styles.checklist)}>
-								{sources.map((source) => (
-									<li
-										key={JSON.stringify(source)}
-										{...stylex.props(styles.checkRow)}
-									>
+								{sourceGroups.map((source) => (
+									<li key={source.name} {...stylex.props(styles.checkRow)}>
 										<span {...stylex.props(styles.rowText)}>
 											<span
 												title={source.name}
@@ -2717,6 +2731,19 @@ function AgentAccessView({
 									);
 								}
 								const state = cellState(rules, kind, row.name, inherited);
+								const from = decidingSources(
+									kind,
+									row.name,
+									state.blocked === "everyone"
+										? "block"
+										: state.inherited
+											? inheritedDecision[state.inherited]
+											: undefined,
+									everyoneRules,
+									sources,
+								);
+								const fromId = `${id}-from-${encodeURIComponent(row.name)}`;
+								const fromText = `${state.blocked ? "Blocked" : "Allowed"} by ${sourceNames(from)}`;
 								const before = cellState(
 									savedRules,
 									kind,
@@ -2739,21 +2766,7 @@ function AgentAccessView({
 										)}
 									>
 										<label
-											title={cellTitle(
-												state,
-												column.label,
-												decidingSources(
-													kind,
-													row.name,
-													state.blocked === "everyone"
-														? "block"
-														: state.inherited
-															? inheritedDecision[state.inherited]
-															: undefined,
-													everyoneRules,
-													sources,
-												),
-											)}
+											title={cellTitle(state, column.label, from)}
 											{...stylex.props(styles.checkLabel)}
 										>
 											<Checkbox
@@ -2761,6 +2774,7 @@ function AgentAccessView({
 												disabled={busy || state.blocked === "everyone"}
 												inherited={!!state.inherited}
 												aria-label={`Allow ${row.name} for ${who}`}
+												aria-describedby={from.length ? fromId : undefined}
 												onCheckedChange={(checked) =>
 													onEdit((current) =>
 														toggleCell(
@@ -2775,7 +2789,32 @@ function AgentAccessView({
 											/>
 											<CheckText row={row} kind={kind} unsaved={pending} />
 										</label>
-										{state.blocked ? (
+										{from.length ? (
+											<span
+												id={fromId}
+												title={fromText}
+												{...stylex.props(
+													styles.modeChip,
+													state.blocked
+														? styles.chip_blocked
+														: styles.chip_inheritedNote,
+													styles.chipPlain,
+												)}
+											>
+												{state.blocked ? (
+													<ProhibitIcon
+														size={12}
+														weight="bold"
+														aria-hidden="true"
+													/>
+												) : null}
+												<span
+													{...stylex.props(layout.truncate, styles.chipSource)}
+												>
+													{fromText}
+												</span>
+											</span>
+										) : state.blocked ? (
 											<span
 												{...stylex.props(
 													styles.modeChip,
@@ -3961,6 +4000,8 @@ const styles = stylex.create({
 		backgroundImage: "none",
 		cursor: "default",
 	},
+	// A long source name gives way before the row's own name; the title keeps the rest.
+	chipSource: { maxWidth: { default: 200, [mobile]: 120 } },
 	loadingStatus: {
 		display: "inline-flex",
 		alignItems: "center",

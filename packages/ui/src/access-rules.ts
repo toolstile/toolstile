@@ -287,6 +287,18 @@ export const sourceNames = (
 		new Set(sources.map((source) => source.name)),
 	);
 
+/** One entry per source name, with everything that source sets for the agent. */
+export const groupSources = (sources: readonly AccessSource[]) =>
+	[...new Set(sources.map(({ name }) => name))].map((name) => ({
+		name,
+		rules:
+			mergeRules(
+				sources
+					.filter((source) => source.name === name)
+					.map((source) => source.rules),
+			) ?? emptyRules(),
+	}));
+
 /**
  * Several rule sets as the one an agent column inherits. Blocks, approvals and allows are kept
  * side by side, so the usual precedence still decides each name.
