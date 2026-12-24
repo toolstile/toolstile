@@ -57,7 +57,7 @@ const mixed = [
 	}),
 ];
 const direct = (own: Rules): Snapshot["grants"] => [
-	{ agentId: "a1", connectionId: "c1", rules: own },
+	{ agentId: "a1", connectionId: "c1", version: "v1", rules: own },
 ];
 
 async function mount(
@@ -205,7 +205,11 @@ describe("access summaries with extra sources", () => {
 		const data = makeSnapshot({
 			grants: direct(rules({ allow: names({ tools: ["send", "drop"] }) })),
 			allAgentGrants: [
-				{ connectionId: "c1", rules: rules({ requireApproval: ["read"] }) },
+				{
+					connectionId: "c1",
+					version: "v1",
+					rules: rules({ requireApproval: ["read"] }),
+				},
 			],
 		});
 		expect(agentAccessSummaries(data, "a1", mixed)[0].summary).toBe(
@@ -448,6 +452,7 @@ describe("Connections page with extra sources", () => {
 				grants: ["a1", "a2"].map((agentId) => ({
 					agentId,
 					connectionId: "c1",
+					version: "v1",
 					rules: own,
 				})),
 			}),
@@ -501,6 +506,7 @@ describe("Access page with extra sources", () => {
 				allAgentGrants: [
 					{
 						connectionId: "c1",
+						version: "v1",
 						rules: rules({
 							allow: names({ tools: ["read"] }),
 							block: names({ tools: ["drop"] }),
@@ -539,8 +545,7 @@ describe("Access page with extra sources", () => {
 		expect(saveGrant.mock.calls).toEqual([
 			[
 				{
-					agentId: "a1",
-					connectionId: "c1",
+					from: { agentId: "a1", connectionId: "c1", version: "v1" },
 					rules: { ...own, block: names({ tools: ["read"] }) },
 				},
 			],
@@ -570,8 +575,7 @@ describe("Access page with extra sources", () => {
 		expect(saveGrant.mock.calls).toEqual([
 			[
 				{
-					agentId: "a2",
-					connectionId: "c1",
+					from: { agentId: "a2", connectionId: "c1", version: null },
 					rules: rules({ requireApproval: ["send"] }),
 				},
 			],
@@ -596,7 +600,12 @@ describe("Access page with extra sources", () => {
 		await click(findButton(document.body, "Save changes"));
 		expect(saveGrant).not.toHaveBeenCalled();
 		expect(saveAllAgentGrant.mock.calls).toEqual([
-			[{ connectionId: "c1", rules: rules({ requireApproval: ["read"] }) }],
+			[
+				{
+					from: { connectionId: "c1", version: null },
+					rules: rules({ requireApproval: ["read"] }),
+				},
+			],
 		]);
 	});
 
@@ -706,8 +715,7 @@ describe("Access page with extra sources", () => {
 		expect(saveGrant.mock.calls).toEqual([
 			[
 				{
-					agentId: "a1",
-					connectionId: "c1",
+					from: { agentId: "a1", connectionId: "c1", version: null },
 					rules: rules({ allow: names({ tools: ["read"] }) }),
 				},
 			],
@@ -742,15 +750,13 @@ describe("Access page with extra sources", () => {
 		expect(saveGrant.mock.calls).toEqual([
 			[
 				{
-					agentId: "a1",
-					connectionId: "c1",
+					from: { agentId: "a1", connectionId: "c1", version: null },
 					rules: rules({ allow: names({ tools: ["read", "drop"] }) }),
 				},
 			],
 			[
 				{
-					agentId: "a2",
-					connectionId: "c1",
+					from: { agentId: "a2", connectionId: "c1", version: null },
 					rules: rules({ allow: names({ tools: ["send", "drop"] }) }),
 				},
 			],
@@ -768,7 +774,9 @@ describe("Access page with extra sources", () => {
 describe("tool menu under an Everyone approval", () => {
 	const blocks = rules({ block: names({ tools: ["drop"] }) });
 	const approves = rules({ requireApproval: ["drop"] });
-	const allAgentGrants = [{ connectionId: "c1", rules: approves }];
+	const allAgentGrants = [
+		{ connectionId: "c1", version: "v1", rules: approves },
+	];
 	const disabled = (item: HTMLElement) =>
 		item.getAttribute("aria-disabled") === "true";
 
@@ -795,7 +803,12 @@ describe("tool menu under an Everyone approval", () => {
 			await click(mode(other));
 			await click(findButton(document.body, "Save changes"));
 			expect(saveGrant.mock.calls).toEqual([
-				[{ agentId: "a1", connectionId: "c1", rules: after }],
+				[
+					{
+						from: { agentId: "a1", connectionId: "c1", version: "v1" },
+						rules: after,
+					},
+				],
 			]);
 		},
 	);

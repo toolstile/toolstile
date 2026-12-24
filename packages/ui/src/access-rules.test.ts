@@ -165,16 +165,19 @@ describe("connection access counts & approval-required tools", () => {
 				{
 					agentId: "full",
 					connectionId: "c",
+					version: "v1",
 					rules: rules({ full: true, block: { tools: ["delete"] } }),
 				},
 				{
 					agentId: "listed",
 					connectionId: "c",
+					version: "v1",
 					rules: rules({ allow: { tools: ["read"] } }),
 				},
 				{
 					agentId: "self-blocked",
 					connectionId: "c",
+					version: "v1",
 					rules: rules({
 						allow: { tools: ["read"] },
 						block: { tools: ["read"] },
@@ -183,6 +186,7 @@ describe("connection access counts & approval-required tools", () => {
 				...["expired", "revoked", "revoked-device"].map((agentId) => ({
 					agentId,
 					connectionId: "c",
+					version: "v1",
 					rules: rules({ full: true }),
 				})),
 			],
@@ -206,11 +210,16 @@ describe("connection access counts & approval-required tools", () => {
 				{
 					agentId: "a",
 					connectionId: "c",
+					version: "v1",
 					rules: rules({ block: { tools: ["read"] } }),
 				},
 			],
 			allAgentGrants: [
-				{ connectionId: "c", rules: rules({ allow: { tools: ["read"] } }) },
+				{
+					connectionId: "c",
+					version: "v1",
+					rules: rules({ allow: { tools: ["read"] } }),
+				},
 			],
 		});
 		const allAccess = connectionAccess(allAgentData, "c", now);

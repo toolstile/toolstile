@@ -94,8 +94,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			});
 			expect(agent.token).toMatch(/^ts_/);
 			await api().saveGrant({
-				agentId: agent.id,
-				connectionId: conn.id,
+				from: { agentId: agent.id, connectionId: conn.id, version: null },
 				rules: fullRules(),
 			});
 
@@ -165,8 +164,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 					expiresInDays: 90,
 				});
 				await api().saveGrant({
-					agentId: agent.id,
-					connectionId: conn.id,
+					from: { agentId: agent.id, connectionId: conn.id, version: null },
 					rules: fullRules(["delete_note"]),
 				});
 				await client.connect(
@@ -270,8 +268,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 					expiresInDays: 90,
 				});
 				await api().saveGrant({
-					agentId: agent.id,
-					connectionId: conn.id,
+					from: { agentId: agent.id, connectionId: conn.id, version: null },
 					rules: fullRules(),
 				});
 				const t1 = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
@@ -319,8 +316,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 					expiresInDays: 90,
 				});
 				await api().saveGrant({
-					agentId: agent.id,
-					connectionId: conn.id,
+					from: { agentId: agent.id, connectionId: conn.id, version: null },
 					rules: fullRules(),
 				});
 				const t2 = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {

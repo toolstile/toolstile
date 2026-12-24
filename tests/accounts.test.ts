@@ -213,7 +213,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 			block: { tools: [], resources: [], prompts: [] },
 		};
 		await runtime.services.saveAllAgentGrant(owner.actor, {
-			connectionId: conn.id,
+			from: { connectionId: conn.id, version: null },
 			rules,
 		});
 		const { agent } = await seedAgent(owner.actor);
@@ -226,8 +226,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 			).tools.map((t) => t.name),
 		).toEqual(["read_docs", "write_note", "delete_note"]);
 		await runtime.services.saveGrant(owner.actor, {
-			agentId: agent.id,
-			connectionId: conn.id,
+			from: { agentId: agent.id, connectionId: conn.id, version: null },
 			rules: {
 				...rules,
 				full: false,
@@ -244,11 +243,15 @@ describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 		).rejects.toThrow("blocks it for this agent");
 		await expect(
 			runtime.services.saveAllAgentGrant(other.actor, {
-				connectionId: conn.id,
+				from: { connectionId: conn.id, version: null },
 				rules,
 			}),
 		).rejects.toThrow();
-		await runtime.services.removeAllAgentGrant(owner.actor, conn.id);
+		const [everyone] = (await runtime.services.snapshot(owner.actor))
+			.allAgentGrants;
+		await runtime.services.removeAllAgentGrant(owner.actor, {
+			from: { connectionId: conn.id, version: everyone.version },
+		});
 		expect(
 			(await runtime.services.snapshot(owner.actor)).allAgentGrants,
 		).toEqual([]);

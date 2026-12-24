@@ -56,7 +56,10 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				expiresInDays: 90,
 			});
 			const rules = { ...emptyRules(), full: true };
-			await api.saveGrant({ agentId: ag.id, connectionId: conn.id, rules });
+			await api.saveGrant({
+				from: { agentId: ag.id, connectionId: conn.id, version: null },
+				rules,
+			});
 			return { connection: conn.id, device: dev.id, agent: ag.id, rules };
 		}
 
@@ -64,7 +67,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			intruder: Awaited<ReturnType<typeof signIn>>;
 		let mine: Awaited<ReturnType<typeof resources>>,
 			theirs: Awaited<ReturnType<typeof resources>>;
-		const ids = { debug: "", payload: "", approval: "" };
+		const ids = { access: "", debug: "", payload: "", approval: "" };
 
 		beforeAll(async () => {
 			runtime = await import("../apps/web/src/server/runtime");
@@ -72,8 +75,10 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			intruder = await signIn();
 			mine = await resources(owner.client, "Owner");
 			theirs = await resources(intruder.client, "Intruder");
+			// The version the owner's own save would need, so only ownership can refuse the call.
+			ids.access = (await owner.client.snapshot()).grants[0].version;
 			await owner.client.saveAllAgentGrant({
-				connectionId: mine.connection,
+				from: { connectionId: mine.connection, version: null },
 				rules: mine.rules,
 			});
 			ids.debug = (
@@ -102,8 +107,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				"saveGrant",
 				(a) =>
 					a.saveGrant({
-						agentId: mine.agent,
-						connectionId: mine.connection,
+						from: {
+							agentId: mine.agent,
+							connectionId: mine.connection,
+							version: ids.access,
+						},
 						rules: mine.rules,
 					}),
 			],
@@ -111,8 +119,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				"saveGrant own agent",
 				(a) =>
 					a.saveGrant({
-						agentId: theirs.agent,
-						connectionId: mine.connection,
+						from: {
+							agentId: theirs.agent,
+							connectionId: mine.connection,
+							version: null,
+						},
 						rules: mine.rules,
 					}),
 			],
@@ -120,8 +131,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				"saveGrant own conn",
 				(a) =>
 					a.saveGrant({
-						agentId: mine.agent,
-						connectionId: theirs.connection,
+						from: {
+							agentId: mine.agent,
+							connectionId: theirs.connection,
+							version: null,
+						},
 						rules: mine.rules,
 					}),
 			],
@@ -129,7 +143,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				"saveAllAgentGrant",
 				(a) =>
 					a.saveAllAgentGrant({
-						connectionId: mine.connection,
+						from: { connectionId: mine.connection, version: null },
 						rules: mine.rules,
 					}),
 			],

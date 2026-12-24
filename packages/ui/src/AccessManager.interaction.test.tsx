@@ -22,7 +22,7 @@ const saved: Rules = {
 };
 const data = makeSnapshot({
 	connections: [makeConnection({ connectorId: "example-tracker" })],
-	grants: [{ agentId: "a1", connectionId: "c1", rules: saved }],
+	grants: [{ agentId: "a1", connectionId: "c1", version: "v1", rules: saved }],
 });
 const catalog: CatalogState = {
 	status: "ready",
@@ -51,8 +51,7 @@ async function mount(
 	const onDirtyChange = vi.fn();
 	const saveGrant = vi.fn(
 		async (_input: {
-			agentId: string;
-			connectionId: string;
+			from: { agentId: string; connectionId: string; version: string | null };
 			rules: Rules;
 		}) => ({}),
 	);
@@ -152,8 +151,7 @@ describe("AccessManager interactions", () => {
 		await click(btn(container, "Read items"));
 		await click(btn(container, "Save changes"));
 		expect(saveGrant).toHaveBeenCalledWith({
-			agentId: "a1",
-			connectionId: "c1",
+			from: { agentId: "a1", connectionId: "c1", version: "v1" },
 			rules: {
 				...saved,
 				allow: { ...saved.allow, tools: ["kept", "read"] },
@@ -317,7 +315,9 @@ describe("Access scopes and bulk edits", () => {
 			expect(onDirtyChange).toHaveBeenLastCalledWith(true);
 			await click(btn(container, "Save changes"));
 			expect(
-				saveGrant.mock.calls.map(([g]) => `${g.connectionId}/${g.agentId}`),
+				saveGrant.mock.calls.map(
+					([g]) => `${g.from.connectionId}/${g.from.agentId}`,
+				),
 			).toEqual(pairs);
 			expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 		},
@@ -327,7 +327,10 @@ describe("Access scopes and bulk edits", () => {
 		const blocked = emptyRules();
 		blocked.block.tools.push("send");
 		const m1 = await mount(
-			{ ...group, allAgentGrants: [{ connectionId: "c1", rules: blocked }] },
+			{
+				...group,
+				allAgentGrants: [{ connectionId: "c1", version: "v1", rules: blocked }],
+			},
 			{ server: "all", agent: "all" },
 			catalogs,
 		);
@@ -338,7 +341,7 @@ describe("Access scopes and bulk edits", () => {
 				)!,
 			);
 		await click(btn(m1.container, "Save changes"));
-		expect(m1.saveGrant.mock.calls.map(([g]) => g.connectionId)).toEqual([
+		expect(m1.saveGrant.mock.calls.map(([g]) => g.from.connectionId)).toEqual([
 			"c2",
 			"c2",
 		]);
@@ -372,7 +375,9 @@ describe("Access scopes and bulk edits", () => {
 		);
 		await click(btn(m3.container, "Save changes"));
 		expect(
-			m3.saveGrant.mock.calls.map(([g]) => `${g.connectionId}/${g.agentId}`),
+			m3.saveGrant.mock.calls.map(
+				([g]) => `${g.from.connectionId}/${g.from.agentId}`,
+			),
 		).toEqual(["c1/a1", "c1/a2", "c1/a2", "c2/a1", "c2/a2"]);
 	});
 });

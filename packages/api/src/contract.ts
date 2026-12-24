@@ -251,10 +251,31 @@ export const agentView = z.object({
 	revoked: z.boolean(),
 	expiresAt: z.string().nullable(),
 });
+/**
+ * Stored rules as the server sends them. `version` identifies what is stored now; a save sends
+ * it back in `from`. The server computes it, so clients only compare and return it.
+ */
+const storedAccess = { rules, version: z.string() };
 export const grantView = z.object({
 	agentId: z.string(),
 	connectionId: z.string(),
-	rules,
+	...storedAccess,
+});
+const reloadToSave = "Reload the page, then make this access change again.";
+const startedFrom = {
+	connectionId: z.string().min(1),
+	version: z.string(reloadToSave).max(200).nullable(),
+};
+/**
+ * `from` names the stored access an edit started from: its target and the `version` loaded with
+ * it, or null when none was stored. Every save and removal must send it: a save without one
+ * could replace rules the person never saw, as a page loaded before this field existed would.
+ * The target sits inside `from` so that a server too old to check the version refuses the call
+ * instead of ignoring the version.
+ */
+export const grantInput = z.object({
+	from: z.object({ agentId: z.string(), ...startedFrom }, reloadToSave),
+	rules: rulesInput,
 });
 export const activityView = z.object({
 	id: z.string(),
@@ -280,7 +301,7 @@ export const snapshotView = z.object({
 	grants: z.array(grantView),
 	activity: z.array(activityView),
 	allAgentGrants: z
-		.array(z.object({ connectionId: z.string(), rules }))
+		.array(z.object({ connectionId: z.string(), ...storedAccess }))
 		.default([]),
 	/** True when this person may add local commands on this server. */
 	localCommands: z.boolean().optional(),
@@ -322,8 +343,11 @@ export const toolTestView = z.object({
 });
 
 export const allAgentGrantInput = z.object({
-	connectionId: z.string().min(1),
+	from: z.object(startedFrom, reloadToSave),
 	rules: rulesInput,
+});
+export const removeAllAgentGrantInput = allAgentGrantInput.omit({
+	rules: true,
 });
 export const accountStatusView = z.object({
 	identifier: z.string(),

@@ -75,6 +75,7 @@ describe("access grid rendering", () => {
 			{
 				agentId: "a1",
 				connectionId: "c1",
+				version: "v1",
 				rules: rules({ allow: tools(["read"]), requireApproval: ["send"] }),
 			},
 		],
@@ -160,6 +161,7 @@ describe("access grid rendering", () => {
 						{
 							agentId: "a1",
 							connectionId: "c1",
+							version: "v1",
 							rules: rules({
 								full: true,
 								block: { ...emptyRules().block, tools: ["drop"] },
@@ -207,9 +209,11 @@ describe("access grid rendering", () => {
 				snapshot: {
 					...noAccess,
 					grants: own
-						? [{ agentId: "a1", connectionId: "c1", rules: own }]
+						? [{ agentId: "a1", connectionId: "c1", version: "v1", rules: own }]
 						: [],
-					allAgentGrants: [{ connectionId: "c1", rules: everyoneRules }],
+					allAgentGrants: [
+						{ connectionId: "c1", version: "v1", rules: everyoneRules },
+					],
 				},
 			});
 		expect(withEveryone(rules({ allow: tools(["read"]) }))).not.toContain(

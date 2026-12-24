@@ -74,6 +74,7 @@ const grantedSnap = () =>
 			{
 				agentId: "signed-in",
 				connectionId: "c1",
+				version: "v1",
 				rules: { ...emptyRules(), full: true },
 			},
 		],

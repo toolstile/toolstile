@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { ORPCError } from "@orpc/server";
+import {
+	accessVersion,
+	requireAccessVersion,
+} from "@toolstile/api/access-version";
 import { agentTools } from "@toolstile/api/agent-tools";
 import {
 	type ApprovalServices,
@@ -20,6 +24,7 @@ import type {
 	ConnectConnectorInput,
 	connectionCreatedView,
 	LocalCommandInput,
+	Rules,
 } from "@toolstile/api/contract";
 import {
 	type AccountServices,
@@ -488,6 +493,24 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		if (!result.rows.length) throw denied();
 		if (actor.sessionId && !(await liveSession(tx, actor))) throw denied();
 	}
+	const versioned = <T extends { rules: Rules }>(grant: T) => ({
+		...grant,
+		version: accessVersion(grant.rules),
+	});
+	/** Callers hold the account fence, so the rules cannot change before their transaction ends. */
+	async function checkAllAgentGrant(
+		tx: Transaction,
+		actor: Actor,
+		from: { connectionId: string; version: string | null },
+	) {
+		const {
+			rows: [stored],
+		} = await tx.query<{ rules: Rules }>(
+			'SELECT rules FROM all_agent_grants WHERE "ownerId"=? AND "connectionId"=?',
+			[actor.userId, from.connectionId],
+		);
+		requireAccessVersion(stored?.rules, from.version);
+	}
 	async function revokeUserConnections(userId: string) {
 		const rows = await db
 			.select({ id: agents.id })
@@ -845,26 +868,33 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 			await revokeUserConnections(actor.userId);
 			return result;
 		},
-		async saveAllAgentGrant(actor, input) {
+		async saveAllAgentGrant(actor, { from, rules }) {
 			// Rules are approval-binding state: change them under the account lock.
 			await accountTransaction(actor, async (tx) => {
-				await ownConnection(actor, input.connectionId, tx);
+				await ownConnection(actor, from.connectionId, tx);
+				await checkAllAgentGrant(tx, actor, from);
 				await run(
 					tx,
 					db
 						.insert(allAgentGrants)
-						.values({ id: randomUUID(), ownerId: actor.userId, ...input })
+						.values({
+							id: randomUUID(),
+							ownerId: actor.userId,
+							connectionId: from.connectionId,
+							rules,
+						})
 						.onConflictDoUpdate({
 							target: [allAgentGrants.ownerId, allAgentGrants.connectionId],
-							set: { rules: input.rules },
+							set: { rules },
 						}),
 				);
 			});
 			await revokeUserConnections(actor.userId);
 		},
-		async removeAllAgentGrant(actor, connectionId) {
+		async removeAllAgentGrant(actor, { from }) {
 			await accountTransaction(actor, async (tx) => {
-				await ownConnection(actor, connectionId, tx);
+				await ownConnection(actor, from.connectionId, tx);
+				await checkAllAgentGrant(tx, actor, from);
 				await run(
 					tx,
 					db
@@ -872,7 +902,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 						.where(
 							and(
 								eq(allAgentGrants.ownerId, actor.userId),
-								eq(allAgentGrants.connectionId, connectionId),
+								eq(allAgentGrants.connectionId, from.connectionId),
 							),
 						),
 				);
@@ -1025,8 +1055,8 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 					authentication: c.authentication as "headers" | "oauth",
 					canManageAuthentication: c.transport !== "stdio",
 				})),
-				grants: ownGrants,
-				allAgentGrants: ownAllAgentGrants,
+				grants: ownGrants.map(versioned),
+				allAgentGrants: ownAllAgentGrants.map(versioned),
 				activity: events.map(activityItem),
 				localCommands: env.localCommands && !!profile?.operator,
 			};
@@ -1177,22 +1207,34 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				affected.map((agent) => revokeMcp(`${actor.userId}:${agent.id}`)),
 			);
 		},
-		async saveGrant(actor, input) {
+		async saveGrant(actor, { from, rules }) {
 			await accountTransaction(actor, async (tx) => {
-				await ownConnection(actor, input.connectionId, tx);
-				await ownAgent(actor, input.agentId, tx);
+				await ownConnection(actor, from.connectionId, tx);
+				await ownAgent(actor, from.agentId, tx);
+				const {
+					rows: [stored],
+				} = await tx.query<{ rules: Rules }>(
+					'SELECT rules FROM grants WHERE "agentId"=? AND "connectionId"=?',
+					[from.agentId, from.connectionId],
+				);
+				requireAccessVersion(stored?.rules, from.version);
 				await run(
 					tx,
 					db
 						.insert(grants)
-						.values({ id: randomUUID(), ...input })
+						.values({
+							id: randomUUID(),
+							agentId: from.agentId,
+							connectionId: from.connectionId,
+							rules,
+						})
 						.onConflictDoUpdate({
 							target: [grants.agentId, grants.connectionId],
-							set: { rules: input.rules },
+							set: { rules },
 						}),
 				);
 			});
-			await revokeMcp(`${actor.userId}:${input.agentId}`);
+			await revokeMcp(`${actor.userId}:${from.agentId}`);
 		},
 		async verify(actor, id, signal?: AbortSignal) {
 			const connection = await inspectionUpstream(actor, id);
