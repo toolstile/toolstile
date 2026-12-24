@@ -122,34 +122,38 @@ export function boundResponse(
 		limit,
 		onTooLarge,
 	);
-	/** Bounds every read of a whole event stream, and of its copies, by their total size. */
-	const boundWhole = (stream: Response): Response => {
-		for (const reader of bodyReaders)
-			Object.defineProperty(stream, reader, {
-				value: async () => {
-					if (stream.bodyUsed || !stream.body)
-						throw new TypeError("Body already used");
-					return new Response(
-						metered(stream.body, totalMeter(limit), limit, onTooLarge),
-						{ headers },
-					)[reader]();
-				},
-			});
-		return Object.defineProperty(stream, "clone", {
-			value: () => boundWhole(Response.prototype.clone.call(stream)),
+	/** Gives a response, and every copy of it, the original's address and size limit. */
+	const complete = (bounded: Response): Response => {
+		if (events)
+			for (const reader of bodyReaders)
+				Object.defineProperty(bounded, reader, {
+					value: async () => {
+						if (bounded.bodyUsed || !bounded.body)
+							throw new TypeError("Body already used");
+						return new Response(
+							metered(bounded.body, totalMeter(limit), limit, onTooLarge),
+							{ headers },
+						)[reader]();
+					},
+				});
+		return Object.defineProperties(bounded, {
+			url: { value: url },
+			clone: {
+				value: () => complete(Response.prototype.clone.call(bounded)),
+			},
 		});
 	};
 	try {
-		const bounded = new Response(body, {
-			status,
-			// A server may send characters that a new response refuses.
-			statusText: /^[\t\x20-\x7e\x80-\xff]*$/.test(statusText)
-				? statusText
-				: "",
-			headers,
-		});
-		Object.defineProperty(bounded, "url", { value: url });
-		return events ? boundWhole(bounded) : bounded;
+		return complete(
+			new Response(body, {
+				status,
+				// A server may send characters that a new response refuses.
+				statusText: /^[\t\x20-\x7e\x80-\xff]*$/.test(statusText)
+					? statusText
+					: "",
+				headers,
+			}),
+		);
 	} catch (error) {
 		// Such as a status code outside HTTP's range: nothing will read the body.
 		void body.cancel().catch(() => {});
@@ -158,13 +162,32 @@ export function boundResponse(
 }
 
 /**
- * Aborting the returned controller with an `UpstreamTooLargeError` closes `client` and fails
- * its requests with that reason: the SDK reports a broken event stream to no one, so a
- * request would otherwise wait for its time limit. The pages of one list count together.
+ * Settles with `work`, or rejects with the signal's reason as soon as it aborts. `work` has
+ * already started, so its own later rejection is always observed (never left unhandled).
  */
-export function boundClient(client: Client): AbortController {
-	const stopped = new AbortController();
-	const { signal } = stopped;
+export function untilAborted<T>(
+	work: Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
+	if (!signal) return work;
+	work.catch(() => {});
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise<T>((resolve, reject) => {
+		const abort = () => reject(signal.reason);
+		signal.addEventListener("abort", abort, { once: true });
+		work
+			.then(resolve, reject)
+			.finally(() => signal.removeEventListener("abort", abort));
+	});
+}
+/**
+ * Aborting `lost` gives the connection up: `client` closes, and its requests fail at once with
+ * that reason, even if an answer arrives while it closes. The SDK reports a broken event
+ * stream to no one, so a request would otherwise wait for its time limit. The pages of one
+ * list count together.
+ */
+export function boundClient(client: Client, lost: AbortController) {
+	const { signal } = lost;
 	signal.addEventListener("abort", () => void client.close().catch(() => {}), {
 		once: true,
 	});
@@ -173,7 +196,8 @@ export function boundClient(client: Client): AbortController {
 	const request = client.request.bind(client);
 	client.request = (async (...args: Parameters<typeof request>) => {
 		try {
-			const result = await request(...args);
+			const result = await untilAborted(request(...args), signal);
+			signal.throwIfAborted();
 			const [{ method, params }] = args;
 			const { cursor } = (params ?? {}) as { cursor?: string };
 			const { nextCursor } = result as { nextCursor?: string };
@@ -183,7 +207,7 @@ export function boundClient(client: Client): AbortController {
 				const size = (before ?? 0) + Buffer.byteLength(JSON.stringify(result));
 				if (size > upstreamLimits.messageBytes) {
 					const error = new UpstreamTooLargeError();
-					stopped.abort(error);
+					lost.abort(error);
 					throw error;
 				}
 				if (nextCursor !== undefined)
@@ -194,7 +218,6 @@ export function boundClient(client: Client): AbortController {
 			throw signal.aborted ? signal.reason : error;
 		}
 	}) as typeof client.request;
-	return stopped;
 }
 
 /** Runs `work` with a signal that aborts after `limitMs`, as a request that timed out. */

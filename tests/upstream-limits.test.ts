@@ -73,6 +73,11 @@ async function upstreamServer(
 	const events = { "content-type": "text/event-stream" };
 	async function handle(request: IncomingMessage, response: ServerResponse) {
 		requests.push(`${request.method} ${request.url}`);
+		const refreshed = request.headers.authorization === "Bearer refreshed";
+		if (request.method === "GET" && answers.signIn && !refreshed) {
+			response.writeHead(401).end();
+			return;
+		}
 		if (request.method === "GET" && transport === "sse") {
 			stream = response;
 			response.writeHead(200, events);
@@ -90,6 +95,8 @@ async function upstreamServer(
 			return;
 		}
 		if (request.method !== "POST") {
+			// A server that takes its time to end a session.
+			if (request.method === "DELETE" && answers.session) return;
 			response.writeHead(405).end();
 			return;
 		}
@@ -97,6 +104,10 @@ async function upstreamServer(
 		for await (const chunk of request) chunks.push(chunk as Buffer);
 		const message = JSON.parse(Buffer.concat(chunks).toString()) as Message;
 		methods.push(message.method);
+		if (answers[`signIn ${message.method}`] && !refreshed) {
+			response.writeHead(401).end();
+			return;
+		}
 		if (message.id === undefined || message.method === undefined) {
 			response.writeHead(202).end();
 			if (message.id !== undefined) answered();
@@ -130,7 +141,10 @@ async function upstreamServer(
 			if (plain) target.write(event(plain));
 		} else if (plain)
 			response
-				.writeHead(200, { "content-type": "application/json" })
+				.writeHead(200, {
+					"content-type": "application/json",
+					...(answers.session ? { "mcp-session-id": "session" } : {}),
+				})
 				.end(JSON.stringify(plain));
 		if (plain) return;
 		if (transport === "http")
@@ -301,6 +315,178 @@ it("ends an event-stream connection that never names its endpoint", async () => 
 		),
 	).rejects.toThrow("The server did not finish within 0.3 seconds");
 	await vi.waitFor(() => expect(upstream.ended).toEqual(["cut off"]));
+});
+
+describe("a connection that was given up", () => {
+	/** A sign-in whose refresh finishes only when the test says so. */
+	function slowRefresh() {
+		let token = "expired";
+		let finish = () => {};
+		const refreshing = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		let started = false;
+		return {
+			provider: {
+				token: async () => token,
+				onUnauthorized: async () => {
+					started = true;
+					await refreshing;
+					token = "refreshed";
+				},
+			},
+			started: () => vi.waitFor(() => expect(started).toBe(true)),
+			finish,
+		};
+	}
+
+	it.each(["deadline", "caller"] as const)(
+		"does not open its event stream again when a sign-in refresh finishes after the %s ended it",
+		async (reason) => {
+			if (reason === "deadline") upstreamLimits.answerMs = 100;
+			const upstream = await upstreamServer({ signIn: () => {} }, "sse");
+			const refresh = slowRefresh();
+			const caller = new AbortController();
+			const opened = invoke(
+				upstream.runtime,
+				{ ...upstream.source, authProvider: refresh.provider },
+				"tools/list",
+				undefined,
+				(client) => client.listTools(),
+				undefined,
+				caller.signal,
+			);
+			const failed = expect(opened).rejects.toThrow(
+				reason === "deadline"
+					? "The server did not finish within 0.1 seconds"
+					: "The dashboard request was cancelled",
+			);
+			await refresh.started();
+			if (reason === "caller")
+				caller.abort(new Error("The dashboard request was cancelled"));
+			await failed;
+			refresh.finish();
+			await pause(100);
+			expect(upstream.requests).toEqual(["GET /mcp"]);
+		},
+	);
+
+	it.each(["http", "sse"] as const)(
+		"does not send a call again when a sign-in refresh finishes after its time limit (%s)",
+		async (transport) => {
+			upstreamLimits.callIdleMs = 100;
+			const upstream = await upstreamServer(
+				{
+					"signIn tools/call": () => {},
+					session: () => {},
+				},
+				transport,
+			);
+			const refresh = slowRefresh();
+			upstream.source.authProvider = refresh.provider;
+			// Recording the failed call takes a while: the connection is not closed yet.
+			let recorded = () => {};
+			const recording = new Promise<void>((resolve) => {
+				recorded = resolve;
+			});
+			const { record } = upstream.runtime;
+			upstream.runtime.record = async (operation, outcome, duration) => {
+				await record(operation, outcome, duration);
+				if (operation.method === "tools/call") await recording;
+			};
+			let admitted = 0;
+			upstream.runtime.admit = async ({ method }) => {
+				if (method === "tools/call") admitted++;
+			};
+			const client = await agent(upstream.runtime, "legacy");
+			const failed = expect(
+				client.callTool({ name: "limits__guarded" }),
+			).rejects.toThrow("Request timed out");
+			await refresh.started();
+			await pause(200);
+			refresh.finish();
+			await pause(100);
+			recorded();
+			await failed;
+			expect(
+				upstream.methods.filter((method) => method === "tools/call"),
+			).toHaveLength(1);
+			expect(admitted).toBe(1);
+			expect(upstream.methods).toContain("notifications/cancelled");
+		},
+	);
+
+	it("does not send a list request again when a sign-in refresh finishes while it closes", async () => {
+		const upstream = await upstreamServer({
+			"signIn tools/list": () => {},
+			session: () => {},
+		});
+		const refresh = slowRefresh();
+		const failed = expect(
+			invoke(
+				upstream.runtime,
+				{ ...upstream.source, authProvider: refresh.provider },
+				"tools/list",
+				undefined,
+				(client) => client.listTools({}, { timeout: 100 }),
+			),
+		).rejects.toThrow("Request timed out");
+		await vi.waitFor(() => expect(upstream.requests).toContain("DELETE /mcp"));
+		refresh.finish();
+		await failed;
+		expect(
+			upstream.methods.filter((method) => method === "tools/list"),
+		).toHaveLength(1);
+	});
+
+	it.each(["arrives", "is recorded"] as const)(
+		"returns no result and opens no stream when its session is ended before the result %s",
+		async (moment) => {
+			upstreamLimits.messageBytes = 64 * kib;
+			let overflow = () => {};
+			const full = new Promise<void>((resolve) => {
+				overflow = resolve;
+			});
+			let answer = () => {};
+			const upstream = await upstreamServer({
+				session: () => {},
+				resume: async ({ response }) => {
+					response.writeHead(200, { "content-type": "text/event-stream" });
+					response.write("retry: 1\nid: one\ndata:\n\n");
+					await full;
+					response.write(`data: ${"x".repeat(80 * kib)}`);
+				},
+				small: ({ response, result }) => {
+					response.writeHead(200, { "content-type": "application/json" });
+					response.flushHeaders();
+					answer = () => response.end(JSON.stringify(result(text(4))));
+					if (moment === "arrives") overflow();
+					else answer();
+				},
+			});
+			const ending = () =>
+				vi.waitFor(() => expect(upstream.requests).toContain("DELETE /mcp"));
+			const { record } = upstream.runtime;
+			upstream.runtime.record = async (operation, outcome, duration) => {
+				await record(operation, outcome, duration);
+				if (outcome !== "forwarded" || operation.method !== "tools/call")
+					return;
+				overflow();
+				await ending();
+			};
+			const client = await agent(upstream.runtime, "legacy");
+			const failed = expect(
+				client.callTool({ name: "limits__small" }),
+			).rejects.toThrow("larger than 65536 bytes");
+			await ending();
+			answer();
+			await failed;
+			await pause(50);
+			expect(
+				upstream.requests.filter((request) => request === "GET /mcp"),
+			).toHaveLength(1);
+		},
+	);
 });
 
 describe("size limits on upstream responses", () => {
@@ -512,13 +698,20 @@ describe("size limits on upstream responses", () => {
 	])("leaves every way to read a %s response working", async (type, body) => {
 		const answer = () =>
 			fetchWithoutRedirects(
-				async () => new Response(body, { headers: { "content-type": type } }),
+				async () =>
+					Object.defineProperty(
+						new Response(body, { headers: { "content-type": type } }),
+						"url",
+						{ value: "https://fixture/file" },
+					),
 				"https://fixture/file",
 			);
 		const decode = (bytes: BufferSource) => new TextDecoder().decode(bytes);
 		const response = await answer();
 		const copy = response.clone();
 		expect(response.bodyUsed).toBe(false);
+		for (const each of [response, copy, copy.clone()])
+			expect(each.url).toBe("https://fixture/file");
 		expect(decode(await response.arrayBuffer())).toBe(body);
 		expect(response.bodyUsed).toBe(true);
 		await expect(response.text()).rejects.toThrow();

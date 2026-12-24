@@ -129,6 +129,10 @@ have finished the action, so check before calling again. Agents have time limits
 often shorter. The time an agent has to answer a server's question (`continuationMs`, 10 minutes)
 starts at each question and does not count while the call runs.
 
+A connection that is closed for any reason (a limit, a cancelled request, changed access) returns
+no more results and sends no new request, even if a sign-in refresh or an answer arrives late.
+Only a cancellation notice and the end of its session still go out.
+
 Sizes are counted after decompression, as the bytes arrive. Past the limit the gateway stops
 reading, closes the connection and returns an error that names the limit; a list leaves that
 connection out. Event streams have no limit on their total size, only on each message. The limit

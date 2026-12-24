@@ -9,6 +9,7 @@ import {
 	LOG_LEVEL_META_KEY,
 	type OAuthClientProvider,
 	PROTOCOL_VERSION_META_KEY,
+	SdkError,
 	SdkErrorCode,
 	SdkHttpError,
 	SSEClientTransport,
@@ -165,6 +166,8 @@ interface Permit {
 }
 interface RequestOperation {
 	operation: Operation;
+	/** Aborted once the request failed: nothing more is sent for it. */
+	ended: AbortController;
 	permit?: Permit;
 	// Only the first wire belongs to the decoded logical outcome. Later modern
 	// follow-ups remain independently metered; no response data is retained here.
@@ -509,6 +512,9 @@ export async function openUpstream(
 	const expectedIdentity = upstreamIdentity(upstream);
 	const expectedRules = accessState(upstream);
 	let client: Client | undefined;
+	/** Aborted once this connection was given up, for whatever reason. From then on it sends
+	 * only its cleanup (a cancellation, the end of its session) and returns no result. */
+	const lost = new AbortController();
 	let invalidated = false;
 	async function assertExpected() {
 		try {
@@ -526,7 +532,7 @@ export async function openUpstream(
 				invalidated = true;
 				// Reject requests waiting on an interaction response which can no longer
 				// be sent safely on this transport.
-				void client?.close().catch(() => {});
+				lost.abort(error);
 			}
 			throw error;
 		}
@@ -587,8 +593,18 @@ export async function openUpstream(
 				}),
 			_target,
 		);
-	const oversized = boundClient(client);
-	const tooLarge = (error: UpstreamTooLargeError) => oversized.abort(error);
+	boundClient(client, lost);
+	const tooLarge = (error: UpstreamTooLargeError) => lost.abort(error);
+	/** What ends an outgoing message: its connection or its own request was given up. */
+	const ending = () => {
+		const request = captureOperation.getStore()?.ended.signal;
+		return request ? AbortSignal.any([lost.signal, request]) : lost.signal;
+	};
+	const assertOpen = () => {
+		// The SDK's event source opens a new stream after any other kind of error.
+		if (ending().aborted)
+			throw new DOMException("The connection was closed", "AbortError");
+	};
 	const identities = new Map<string, string>();
 	const capturedOperations = new WeakSet<RequestOperation>();
 	// A server that cannot be reached never gets an admitted operation, so a failed
@@ -640,8 +656,10 @@ export async function openUpstream(
 			payload.id === undefined
 		) {
 			await assertExpected();
+			if (payload.method !== "notifications/cancelled") assertOpen();
 			return carry.maintenance();
 		}
+		assertOpen();
 		const context = captureOperation.getStore();
 		let permit: Permit | undefined;
 		if (
@@ -714,6 +732,7 @@ export async function openUpstream(
 			await assertExpected();
 			await runtime.admit(operation);
 			await assertExpected();
+			assertOpen();
 			if (permit?.state === "claimed") {
 				// Spent before dispatch: a crash or ambiguous write never re-sends it.
 				// The store accepts only this exact claim (or its own earlier consumption
@@ -867,6 +886,13 @@ export async function openUpstream(
 				// still validates its destination, and never admits another operation.
 				if (init?.method === "DELETE")
 					return fetchWithoutRedirects(runtime.fetch ?? fetch, input, init);
+				const own =
+					init?.signal ?? (input instanceof Request ? input.signal : undefined);
+				if (message?.method !== "notifications/cancelled")
+					init = {
+						...init,
+						signal: own ? AbortSignal.any([own, ending()]) : ending(),
+					};
 				return guard<Response>(
 					payload && typeof payload === "object"
 						? (payload as WireMessage)
@@ -914,7 +940,7 @@ export async function openUpstream(
 									) => {
 										await provider.onUnauthorized?.(context);
 										// The SDK opens a new stream next, even on a closed transport.
-										signal?.throwIfAborted();
+										assertOpen();
 									}),
 							}
 						: provider,
@@ -927,25 +953,28 @@ export async function openUpstream(
 		withSessionCleanup(client, transport);
 		// The SDK's version probe and SSE start do not watch the signal: the open stops waiting
 		// for them, and closing the transport ends what they sent.
-		const stop = () => void transport.close().catch(() => {});
+		const stop = () => lost.abort(signal?.reason);
 		signal?.throwIfAborted();
 		signal?.addEventListener("abort", stop, { once: true });
 		try {
-			const connect = (limits: AbortSignal[]) =>
+			const connecting = () =>
 				untilAborted(
 					client.connect(transport, {
 						...interactionOptions(),
 						...(signal ? { signal } : {}),
 					}),
-					AbortSignal.any([...(signal ? [signal] : []), ...limits]),
+					lost.signal,
 				);
 			// The SDK sets no limit on an event stream that opens but never names its endpoint.
 			// A local command waits for its turn first; its handshake has the SDK's own limit.
 			await (local
-				? connect([oversized.signal])
-				: withDeadline(upstreamLimits.answerMs, (deadline) =>
-						connect([oversized.signal, deadline]),
-					));
+				? connecting()
+				: withDeadline(upstreamLimits.answerMs, (deadline) => {
+						deadline.addEventListener("abort", () =>
+							lost.abort(deadline.reason),
+						);
+						return connecting();
+					}));
 		} catch (error) {
 			throw error instanceof SseError && streamFailure
 				? streamFailure.error
@@ -954,6 +983,14 @@ export async function openUpstream(
 			signal?.removeEventListener("abort", stop);
 		}
 		connected = true;
+		// While connecting, the SDK closes a client that failed, and that failure is the reason.
+		const close = client.close.bind(client);
+		client.close = () => {
+			lost.abort(
+				new SdkError(SdkErrorCode.ConnectionClosed, "Connection closed"),
+			);
+			return close();
+		};
 
 		const capture = runtime.capture;
 		const original = client.request.bind(client);
@@ -977,7 +1014,10 @@ export async function openUpstream(
 				capability,
 				maintenance: purpose === "maintenance",
 			};
-			const context: RequestOperation = { operation };
+			const context: RequestOperation = {
+				operation,
+				ended: new AbortController(),
+			};
 			const gatedCall =
 				request.method === "tools/call" &&
 				toolDecision(upstream.rules, String(params?.name)) === "approval";
@@ -1049,6 +1089,7 @@ export async function openUpstream(
 				try {
 					result = await original(...args);
 				} catch (error) {
+					context.ended.abort(error);
 					await abandon();
 					// Recording must never replace the SDK's domain error.
 					await recordCompletion(true).catch(() => {});
@@ -1079,11 +1120,13 @@ export async function openUpstream(
 						result,
 					}).catch(() => {});
 				}
+				lost.signal.throwIfAborted();
 				return result;
 			});
 		}) as typeof client.request;
 		return client;
 	} catch (error) {
+		lost.abort(error);
 		await client.close().catch(() => {});
 		// A local command that started but never completed the handshake is unreachable too,
 		// unless the handshake stopped because access changed.

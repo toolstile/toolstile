@@ -2,9 +2,11 @@ import { isIP } from "node:net";
 import { SdkErrorCode, SdkHttpError } from "@modelcontextprotocol/client";
 import ipaddr from "ipaddr.js";
 import { lookup, resolveDestination } from "./dns";
-import { boundResponse, upstreamLimits } from "./limits";
+import { boundResponse, untilAborted, upstreamLimits } from "./limits";
 import { isRedirectResponse } from "./redirects";
 import { Agent, runsOnBun, send, sendPinned } from "./transport";
+
+export { untilAborted };
 
 /** Cloud instance metadata services, refused even when private networks are allowed. */
 const metadataAddresses = new Set(["169.254.169.254", "fd00:ec2::254"]);
@@ -104,25 +106,6 @@ export async function validateHttpDestination(url: URL) {
 			"Instance metadata destinations are unavailable",
 			"network",
 		);
-}
-/**
- * Settles with `work`, or rejects with the signal's reason as soon as it aborts. `work` has
- * already started, so its own later rejection is always observed (never left unhandled).
- */
-export function untilAborted<T>(
-	work: Promise<T>,
-	signal?: AbortSignal,
-): Promise<T> {
-	if (!signal) return work;
-	work.catch(() => {});
-	if (signal.aborted) return Promise.reject(signal.reason);
-	return new Promise<T>((resolve, reject) => {
-		const abort = () => reject(signal.reason);
-		signal.addEventListener("abort", abort, { once: true });
-		work
-			.then(resolve, reject)
-			.finally(() => signal.removeEventListener("abort", abort));
-	});
 }
 export type DestinationOptions = {
 	protocols?: readonly string[];
