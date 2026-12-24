@@ -126,6 +126,7 @@ import {
 	notInArray,
 	or,
 	type SQL,
+	sql,
 } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { createEmailVerificationToken } from "better-auth/api";
@@ -157,6 +158,7 @@ import {
 	invitations,
 	localCommands,
 	profiles,
+	toolReviewSettings,
 } from "./schema";
 import { createSetupRouter } from "./setup";
 import {
@@ -1350,21 +1352,25 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 			authProvider: connectionAuthProvider(connection),
 		};
 	}
-	/** The agent's authorization, its device and its owner's profile, checked in one query. */
-	async function liveAgentOf(userId: string, agentId: string) {
-		const [row] = await db
-			.select({
-				revokedAt: authorizations.revokedAt,
-				expiresAt: authorizations.expiresAt,
-				deviceRevokedAt: devices.revokedAt,
-				suspended: profiles.suspended,
-				deletedAt: profiles.deletedAt,
-			})
-			.from(authorizations)
-			.innerJoin(agents, eq(authorizations.agentId, agents.id))
-			.innerJoin(devices, eq(agents.deviceId, devices.id))
-			.leftJoin(profiles, eq(profiles.userId, agents.ownerId))
-			.where(and(eq(agents.id, agentId), eq(agents.ownerId, userId)));
+	/** What decides whether an agent may act: its authorization, device and owner's profile. */
+	const agentState = {
+		revokedAt: authorizations.revokedAt,
+		expiresAt: authorizations.expiresAt,
+		deviceRevokedAt: devices.revokedAt,
+		suspended: profiles.suspended,
+		deletedAt: profiles.deletedAt,
+	};
+	function requireLive(
+		row:
+			| {
+					revokedAt: Date | null;
+					expiresAt: Date | null;
+					deviceRevokedAt: Date | null;
+					suspended: boolean | null;
+					deletedAt: Date | null;
+			  }
+			| undefined,
+	) {
 		if (
 			!row ||
 			row.suspended ||
@@ -1375,6 +1381,16 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		)
 			throw denied();
 	}
+	async function liveAgentOf(userId: string, agentId: string) {
+		const [row] = await db
+			.select(agentState)
+			.from(authorizations)
+			.innerJoin(agents, eq(authorizations.agentId, agents.id))
+			.innerJoin(devices, eq(agents.deviceId, devices.id))
+			.leftJoin(profiles, eq(profiles.userId, agents.ownerId))
+			.where(and(eq(agents.id, agentId), eq(agents.ownerId, userId)));
+		requireLive(row);
+	}
 	/** `origin` is `agent` only for requests an agent sent to the MCP endpoint. */
 	function userRuntime(
 		actor: Actor,
@@ -1383,7 +1399,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		inspectionConnectionId?: string,
 		origin: ActivityOrigin = "dashboard",
 	): Runtime {
-		const grantedConnections = (id: string, connectionId?: string) =>
+		const grantedConnections = (id: string) =>
 			db
 				.select({
 					connection: connections,
@@ -1412,15 +1428,69 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				.where(
 					and(
 						eq(connections.ownerId, actor.userId),
-						connectionId
-							? eq(connections.id, connectionId)
-							: or(
-									eq(grants.agentId, id),
-									eq(allAgentGrants.ownerId, actor.userId),
-								),
+						or(
+							eq(grants.agentId, id),
+							eq(allAgentGrants.ownerId, actor.userId),
+						),
 					),
 				);
-		const liveAgent = (id: string) => liveAgentOf(actor.userId, id);
+		/**
+		 * One connection the agent may use now, or undefined, read together with whether the
+		 * agent may act at all. Every live check runs this one query.
+		 */
+		async function liveConnection(id: string, connectionId: string) {
+			const [row] = await db
+				.select({
+					...agentState,
+					operator: profiles.operator,
+					connection: connections,
+					rules: grants.rules,
+					allRules: allAgentGrants.rules,
+					oauthGrantId: connectionOAuth.grantId,
+					local: localCommands,
+					reviewed: toolReviewSettings.connectionId,
+				})
+				.from(authorizations)
+				.innerJoin(agents, eq(authorizations.agentId, agents.id))
+				.innerJoin(devices, eq(agents.deviceId, devices.id))
+				.leftJoin(profiles, eq(profiles.userId, agents.ownerId))
+				.leftJoin(
+					connections,
+					and(
+						eq(connections.id, connectionId),
+						eq(connections.ownerId, agents.ownerId),
+					),
+				)
+				.leftJoin(
+					grants,
+					and(
+						eq(grants.connectionId, connections.id),
+						eq(grants.agentId, agents.id),
+					),
+				)
+				.leftJoin(
+					allAgentGrants,
+					and(
+						eq(allAgentGrants.connectionId, connections.id),
+						eq(allAgentGrants.ownerId, agents.ownerId),
+					),
+				)
+				.leftJoin(
+					connectionOAuth,
+					eq(connectionOAuth.connectionId, connections.id),
+				)
+				.leftJoin(localCommands, eq(localCommands.connectionId, connections.id))
+				.leftJoin(
+					toolReviewSettings,
+					eq(toolReviewSettings.connectionId, connections.id),
+				)
+				.where(and(eq(agents.id, id), eq(agents.ownerId, actor.userId)));
+			requireLive(row);
+			const { connection } = row;
+			return connection && (row.rules || row.allRules)
+				? { ...row, connection }
+				: undefined;
+		}
 		const describe = (
 			row: ConnectionRows,
 			namespace: string | undefined,
@@ -1441,7 +1511,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				: undefined,
 			sessionKey: agentId ? `${actor.userId}:${agentId}` : undefined,
 			async authenticate() {
-				if (agentId) await liveAgent(agentId);
+				if (agentId) await liveAgentOf(actor.userId, agentId);
 				else await active(actor.userId);
 			},
 			async check(connectionId, kind, target) {
@@ -1504,26 +1574,23 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 						? inspectionUpstream(actor, id)
 						: undefined;
 				// Only this connection is read and decrypted; the same filters as connections().
-				const [row] = await grantedConnections(agentId, id);
-				if (!row || (!row.rules && !row.allRules)) return undefined;
+				const row = await liveConnection(agentId, id);
 				if (
-					row.connection.transport === "stdio" &&
-					!(env.localCommands && !!(await active(actor.userId))?.operator)
+					!row ||
+					(row.connection.transport === "stdio" &&
+						!(env.localCommands && row.operator))
 				)
 					return undefined;
-				const reviews = await toolReview.forConnections(pool, actor.userId, [
-					id,
-				]);
-				return describe(row, undefined, reviews.get(id));
+				const reviews = row.reviewed
+					? await toolReview.forConnections(pool, actor.userId, [id])
+					: undefined;
+				return describe(row, undefined, reviews?.get(id));
 			},
+			connectionAuthenticates: true,
 			async admit(operation) {
 				if (!agentId) await active(actor.userId);
 				else {
-					await liveAgent(agentId);
-					const [granted] = await grantedConnections(
-						agentId,
-						operation.connectionId,
-					);
+					const granted = await liveConnection(agentId, operation.connectionId);
 					const effective = [granted?.rules, granted?.allRules].filter(
 						(rule): rule is NonNullable<typeof rule> => !!rule,
 					);
@@ -1558,17 +1625,13 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 			},
 			async record(operation, outcome, durationMs) {
 				if (operation.maintenance) return;
-				const [connection] = await db
-					.select({ label: connections.label })
-					.from(connections)
-					.where(eq(connections.id, operation.connectionId));
 				await db
 					.insert(activity)
 					.values({
 						id: operation.id,
 						ownerId: actor.userId,
 						agent,
-						connection: connection?.label ?? "Removed connection",
+						connection: sql`coalesce((select ${connections.label} from ${connections} where ${connections.id} = ${operation.connectionId}), 'Removed connection')`,
 						agentId: agentId ?? null,
 						connectionId: operation.connectionId,
 						origin,

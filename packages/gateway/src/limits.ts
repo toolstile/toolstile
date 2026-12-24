@@ -55,7 +55,9 @@ function eventMeter(limit: number): Meter {
 			if (cr !== -1 && cr < at) cr = chunk.indexOf(13, at);
 			const end = lf === -1 || cr === -1 ? Math.max(lf, cr) : Math.min(lf, cr);
 			if (end === at && end === lf && afterCr) {
-				// The second half of a CRLF, already counted as a line ending.
+				// The second half of a CRLF ends no further line. After a blank line it belongs to
+				// no event, and nothing is counted yet.
+				if (event && ++event > limit) return true;
 				afterCr = false;
 				at++;
 				continue;

@@ -266,8 +266,8 @@ export function sessionHandler(
 				);
 	timer?.unref();
 	return {
+		/** The caller has authenticated `runtime` for this request. */
 		async handle(request: Request, runtime: Runtime) {
-			await runtime.authenticate?.();
 			const key = runtime.sessionKey;
 			if (!key) return fallback(request, runtime);
 			const id = request.headers.get("mcp-session-id");
@@ -403,7 +403,8 @@ export async function liveConnection(
 	expected: LiveExpectation,
 	message: string,
 ) {
-	await runtime.authenticate?.();
+	if (!runtime.connection || !runtime.connectionAuthenticates)
+		await runtime.authenticate?.();
 	const current = runtime.connection
 		? await runtime.connection(expected.id)
 		: (await runtime.connections()).find((source) => source.id === expected.id);

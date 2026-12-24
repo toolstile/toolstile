@@ -65,15 +65,18 @@ session. `replayMaxEvents`, `replayMaxBytes` and `replayTtlMs` configure those
 bounds. Expired, evicted, foreign and unauthorized cursors return HTTP 409 so the
 client can initialize again and refetch. Replay checks current identity, rules
 and runtime authorization and only re-delivers messages; it never executes a
-tool again. Streams containing server-initiated questions cannot be replayed.
+tool again. An answer is not replayed if the agent's access changed after its request began. Streams containing server-initiated questions cannot be replayed.
 No durable or cross-process replay is provided.
 
 The embedding runtime supplies authentication, destination validation, live
 authorization and operation admission/recording. Set `Upstream.identityKey` to a
 stable selected-account identity **including its credential/grant revision**;
 provider objects cannot be compared for credential changes. The gateway checks
-the captured identity, destination, headers and rules before initialization and
-every network send, including after asynchronous admission. Tool calls, resource
+the captured identity, destination, headers and rules before it opens a connection,
+then before and after the admission of every request. The check after admission is
+the last step before the request is sent (an approved call then spends its approval).
+Notifications, answers to a server's question and reconnected event streams are
+checked too; the handshake is covered by the check before it. Tool calls, resource
 reads, prompt gets and completions also recheck identity/rules and live
 authorization after the upstream result, before returning or saving any capture.
 These result checks run even when capture is disabled or declines to save.
@@ -81,6 +84,30 @@ Subscription and replay maintenance use the same generic runtime hooks. Listen s
 bounded to 1,024 total, 16 per agent and 128 source watches/resources by default;
 the first two limits are configurable with `maxSubscriptionStreams` and
 `maxSubscriptionStreamsPerAgent`.
+
+## What one request costs
+
+Every live check reads fresh data; no access decision is cached. A request loads
+`connections()` once. A runtime keeps the checks cheap by providing:
+
+- `connection(id)`, which reads one connection instead of all of them.
+- `connectionAuthenticates: true`, when `connection(id)` also throws for an agent, device
+  or owner that may no longer act. The gateway then leaves out the separate
+  `authenticate()`. Set it only when both are answered by the same fresh read.
+
+With both, one tool call runs `authenticate` twice, `connections` once, `connection` four
+times, `check` twice, and `admit` and `record` once. Calls that can ask the agent questions
+(2026-07-28) add one `connection` and one `check`. A list runs `connection` three times and
+`check`, `admit` and `record` once for each connection. `tests/gateway-round-trips.test.ts`
+holds these counts, the upstream requests and the self-hosted server's SQL statements.
+
+`src/negotiated.ts` remembers for up to ten minutes which protocol revision a server agreed
+on, so the next request skips `server/discover`. The memory is in this process only and
+belongs to one agent (`Runtime.sessionKey`), account and credential; a runtime without a
+`sessionKey`, a dashboard check and a subscription always ask. A server that refuses the
+remembered handshake is asked again before anything else is sent. On 2026-07-28 there is no
+handshake: if the server no longer speaks it, that one request fails, is not sent again, and
+the next request asks. Every request still opens and ends its own upstream session.
 
 A runtime passed to `inspect()` must include the inspected source in
 `connections()`, resolved freshly with the same identity and rules shape as the
@@ -106,7 +133,7 @@ Actual Claude Code, Codex, Cursor and Claude Desktop acceptance still requires
 the corresponding installed clients and authenticated accounts. No native-client
 acceptance is claimed by these fixtures.
 
-Upstream JSON-RPC batches are rejected before operation admission or network forwarding. Only transport initialization, discovery negotiation, notifications and session cleanup bypass operation admission; they still retain the live identity and destination checks described above (cleanup can only terminate its captured session). Other requests, including `ping` and `logging/setLevel`, pass through admission. The self-hosted runtime denies requests outside its tools/resources/prompts capability model; it does not forward arbitrary maintenance requests or treat them as free operations.
+Upstream JSON-RPC batches are rejected before operation admission or network forwarding. Only transport initialization, discovery negotiation, notifications and session cleanup bypass operation admission; the live identity and destination checks described above still apply (cleanup can only terminate its captured session). Other requests, including `ping` and `logging/setLevel`, pass through admission. The self-hosted runtime denies requests outside its tools/resources/prompts capability model; it does not forward arbitrary maintenance requests or treat them as free operations.
 
 MCP ingress reads at most 2 MiB of actual request bytes within ten seconds before SDK routing or complete JSON parsing, for modern/legacy and new/established requests. Overflow returns HTTP 413; stalled body reads return 408. Declared Content-Length does not bypass the streaming bound. Responses follow the limits below.
 
