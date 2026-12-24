@@ -1,31 +1,31 @@
+import { createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { APIError } from "better-auth/api";
 import { digest } from "./digest";
 
-const MAX_KEYS = 10_000;
-/** A per-process fixed window of attempts by key; `take` is false once a key's window is full. */
+const SLOTS = 65_536;
+/**
+ * A per-process fixed window of attempts by key; `take` is false once a key's window is full.
+ * Memory is fixed and a running count is never dropped to make room, so a flood of other keys
+ * cannot reset one. Keys that fall into the same slot share its count, which can only make the
+ * limit stricter; the salt keeps anyone from choosing which keys those are.
+ */
 export function attemptWindow(max: number, windowMs: number) {
-	const windows = new Map<string, { count: number; resetsAt: number }>();
+	const salt = randomBytes(16);
+	const counts = new Uint32Array(SLOTS);
+	const resetsAt = new Float64Array(SLOTS);
 	return {
 		take(key: string) {
 			const now = Date.now();
-			if (windows.size >= MAX_KEYS) {
-				for (const [name, entry] of windows)
-					if (entry.resetsAt <= now) windows.delete(name);
-				// Still full: drop the oldest, so memory stays bounded.
-				for (const name of windows.keys()) {
-					if (windows.size < MAX_KEYS) break;
-					windows.delete(name);
-				}
+			const slot =
+				createHash("sha256").update(salt).update(key).digest().readUInt32BE() %
+				SLOTS;
+			if (resetsAt[slot] <= now) {
+				counts[slot] = 0;
+				resetsAt[slot] = now + windowMs;
 			}
-			const entry = windows.get(key);
-			if (!entry || entry.resetsAt <= now) {
-				windows.delete(key);
-				windows.set(key, { count: 1, resetsAt: now + windowMs });
-				return true;
-			}
-			if (entry.count >= max) return false;
-			entry.count++;
+			if (counts[slot] >= max) return false;
+			counts[slot]++;
 			return true;
 		},
 	};

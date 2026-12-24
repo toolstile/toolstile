@@ -94,6 +94,37 @@ describe("password attempt limits", () => {
 		expect(allowed(signInAttempts(), network)).toBe(3);
 	});
 
+	it("keeps an account's count through a flood of other accounts and addresses", () => {
+		const take = signInAttempts();
+		const guess = (n: number) => ({
+			peer: "127.0.0.1",
+			client: `203.0.113.${n}`,
+			email: "owner@example.com",
+		});
+		expect(allowed(take, times(40, guess))).toBe(30);
+		allowed(
+			take,
+			times(20_000, (n) => ({
+				peer: "127.0.0.1",
+				client: `198.51.${n >> 8}.${n & 255}`,
+				email: `not an email ${n}`,
+			})),
+		);
+		expect(
+			allowed(
+				take,
+				times(40, (n) => guess(100 + n)),
+			),
+		).toBe(0);
+		// The flood takes up shared slots, but not enough to keep other people out.
+		const others = times(50, (n) => ({
+			peer: "127.0.0.1",
+			client: "192.0.2.1",
+			email: `person-${n}@example.com`,
+		}));
+		expect(allowed(take, others)).toBeGreaterThan(40);
+	});
+
 	it("leaves an account's owner able to sign in while one other client is limited", () => {
 		const take = signInAttempts();
 		const from = (client: string) => ({
