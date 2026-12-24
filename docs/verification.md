@@ -17,7 +17,7 @@ Run one server process with PGlite on local disk using [local installation](loca
 
 Vitest runs the files in `tests/` and `packages/*/tests/`. They use local fixtures only: synthetic users, loopback MCP servers (modern, legacy and SSE) and a synthetic OAuth provider. No real third-party credentials are needed.
 
-- **Gateway and protocol:** discovery, dispatch, grants and blocks, resource templates, subscriptions, legacy replay, interactive continuations, stream keep-alive, HTTP envelopes, [time and size limits on upstream servers](../packages/gateway/README.md#limits-on-upstream-servers), races during dispatch and a bounded concurrency regression (a correctness check, not a capacity estimate).
+- **Gateway and protocol:** discovery, dispatch, grants and blocks, resource templates, subscriptions, legacy replay, interactive continuations, stream keep-alive, HTTP envelopes, [time and size limits on upstream servers](../packages/gateway/README.md#limits-on-upstream-servers), races during dispatch, [what one request costs](../packages/gateway/README.md#what-one-request-costs) and a bounded concurrency regression (a correctness check, not a capacity estimate).
 - **Destination policy:** URL, port and DNS checks, connections only to validated addresses (rechecked at connection time on Node.js, pinned on Bun) and redirect refusal.
 - **OAuth:** agent consent and authorization, upstream OAuth discovery, callbacks, refresh and replay refusal.
 - **Accounts and administration:** registration policy, social sign-in linking, recovery and deletion, sessions, password changes and resets, sign-in limits, operator privacy and telemetry settings.

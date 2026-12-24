@@ -132,6 +132,7 @@ export function continuationHandler(options: ContinuationOptions = {}) {
 				);
 	timer?.unref();
 	return {
+		/** The caller has authenticated `runtime` for this request. */
 		async run<T>(
 			request: { method: string; params?: unknown },
 			origin: Origin,
@@ -222,7 +223,6 @@ export function continuationHandler(options: ContinuationOptions = {}) {
 			legSignal.addEventListener("abort", abortLeg, { once: true });
 			try {
 				if (legSignal.aborted) throw new Error("Originating request cancelled");
-				await runtime.authenticate?.();
 				flow.abort.signal.throwIfAborted();
 				if (echoed !== undefined) {
 					for (const check of flow.guards) await check();

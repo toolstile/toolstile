@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { EventStore, JSONRPCMessage } from "@modelcontextprotocol/server";
 import { sha256Hex } from "./approval";
-import type { Kind, Operation, Runtime } from "./index";
+import type { Kind, Operation, Runtime, Upstream } from "./index";
 import { admitInFlight, upstreamIdentity } from "./sessions";
 
 export type ReplayOptions = {
@@ -11,12 +11,17 @@ export type ReplayOptions = {
 	replayTtlMs?: number;
 };
 type Guard = { connectionId: string; capability: Kind; target?: string };
-type Scope = { guards: Map<string, Guard> };
+type Scope = {
+	guards: Map<string, Guard>;
+	/** The access the request started with, from the connections it loaded itself. */
+	snapshot?: string;
+};
 type Stored = {
 	id: string;
 	stream: string;
 	message: JSONRPCMessage;
-	snapshot: string;
+	/** Set when it differs from its request's: a notification may come long after it. */
+	snapshot?: string;
 	scope?: Scope;
 	expires: number;
 	bytes: number;
@@ -48,16 +53,15 @@ export function sessionReplay(
 			forget(first);
 		}
 	}
-	async function snapshot() {
-		const sources = await liveRuntime.connections();
-		return sha256Hex(
+	const fingerprint = (sources: Upstream[]) =>
+		sha256Hex(
 			JSON.stringify(
 				sources
 					.map((source) => [source.id, upstreamIdentity(source), source.rules])
 					.sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
 			),
 		);
-	}
+	const snapshot = async () => fingerprint(await liveRuntime.connections());
 	function remember(connectionId: string, capability?: Kind, target?: string) {
 		if (!capability) return;
 		const guard = { connectionId, capability, target };
@@ -65,6 +69,12 @@ export function sessionReplay(
 	}
 	const runtime: Runtime = {
 		...initialRuntime,
+		async connections() {
+			const sources = await initialRuntime.connections();
+			const current = scope.getStore();
+			if (current) current.snapshot ??= fingerprint(sources);
+			return sources;
+		},
 		...(initialRuntime.check
 			? {
 					async check(
@@ -94,7 +104,8 @@ export function sessionReplay(
 		if (closed || event.expires <= Date.now())
 			throw new Error("Replay unavailable; refetch");
 		await liveRuntime.authenticate?.();
-		if ((await snapshot()) !== event.snapshot)
+		const stored = event.snapshot ?? event.scope?.snapshot;
+		if ((await snapshot()) !== stored)
 			throw new Error("Replay access changed; refetch");
 		// Replaying server-initiated questions could prompt the user twice. Require a
 		// fresh request instead; ordinary results and change notifications are safe.
@@ -106,7 +117,7 @@ export function sessionReplay(
 		for (const guard of guards.values())
 			await admitInFlight(liveRuntime, guard, `${guard.capability}/replay`);
 		// A live check may itself have resolved a new account or rule revision.
-		if ((await snapshot()) !== event.snapshot || closed)
+		if ((await snapshot()) !== stored || closed)
 			throw new Error("Replay access changed; refetch");
 	}
 	function retained(id: string) {
@@ -132,7 +143,9 @@ export function sessionReplay(
 				stream,
 				message: JSON.parse(serialized),
 				scope: scope.getStore(),
-				snapshot: await snapshot(),
+				// An answer is only as current as the access its request started with, so it needs
+				// no further read; if that access changed since, it is not replayed.
+				...("method" in message ? { snapshot: await snapshot() } : {}),
 				bytes: Buffer.byteLength(serialized),
 				expires: Date.now() + (options.replayTtlMs ?? 5 * 60_000),
 			};

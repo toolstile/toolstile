@@ -41,6 +41,7 @@ import {
 	withinCallLimits,
 } from "./limits";
 import { type ListenOptions, modernSubscriptions } from "./listen";
+import { negotiatedProtocol } from "./negotiated";
 import {
 	fetchWithoutRedirects,
 	untilAborted,
@@ -211,6 +212,11 @@ export interface Runtime {
 	 * listed descriptor (`namespace` may be left out).
 	 */
 	connection?(id: string): Promise<Upstream | undefined>;
+	/**
+	 * `connection()` also does what `authenticate()` does, in the same read: it throws when the
+	 * agent, its device or its owner may no longer act. Live checks then skip `authenticate()`.
+	 */
+	connectionAuthenticates?: boolean;
 	admit(operation: Operation): Promise<void>;
 	/** May run again for the same operation id: the later outcome replaces the earlier one. */
 	record(
@@ -369,6 +375,12 @@ export function approvalResult(error: ApprovalRequiredError) {
 		_meta: { "toolstile/approval": approvalReference(error) },
 	};
 }
+/** What the SDK sends while it opens a connection, besides its first event stream. */
+const handshakeMethods = new Set([
+	"server/discover",
+	"initialize",
+	"notifications/initialized",
+]);
 /** MCP list requests that only read a server's catalog. */
 const catalogMethods = new Set([
 	"tools/list",
@@ -537,17 +549,19 @@ export async function openUpstream(
 			throw error;
 		}
 	}
-	/** The live checks before opening; a local command repeats them right before it starts. */
+	const kind =
+		capability ??
+		operationCapability({
+			id: "",
+			connectionId: upstream.id,
+			method: purpose,
+		});
+	/** The live checks before opening; a local command repeats them right before it starts.
+	 * They cover the handshake, and each request is checked again right before it is sent. */
 	const authorizeOpen = async () => {
-		await assertExpected();
 		await runtime.check?.(
 			upstream.id,
-			capability ??
-				operationCapability({
-					id: "",
-					connectionId: upstream.id,
-					method: purpose,
-				}),
+			kind,
 			_target,
 			// Dashboard checks ("discovery") and route validation ("routing") send only list requests.
 			{
@@ -566,33 +580,20 @@ export async function openUpstream(
 		purpose === "tools/call" &&
 		_target !== undefined &&
 		toolDecision(upstream.rules, _target) === "approval";
+	// A local command gets the plain initialize handshake: the negotiation probe would
+	// start a second child for every operation.
+	const negotiates =
+		upstream.transport !== "sse" && upstream.transport !== "stdio";
+	const protocol = negotiatedProtocol(runtime, upstream, purpose, kind);
+	const prior = negotiates ? protocol.prior : undefined;
 	client = new Client(
 		{ name: "toolstile", version: "0.1.0" },
 		{
 			capabilities: gated ? {} : clientCapabilities(origins.getStore()),
-			versionNegotiation: {
-				// A local command gets the plain initialize handshake: the negotiation probe would
-				// start a second child for every operation.
-				mode:
-					upstream.transport === "sse" || upstream.transport === "stdio"
-						? "legacy"
-						: "auto",
-			},
+			versionNegotiation: { mode: negotiates ? "auto" : "legacy" },
 		},
 	);
-	if (!gated)
-		wireInteractions(
-			client,
-			runtime,
-			upstream,
-			capability ??
-				operationCapability({
-					id: "",
-					connectionId: upstream.id,
-					method: purpose,
-				}),
-			_target,
-		);
+	if (!gated) wireInteractions(client, runtime, upstream, kind, _target);
 	boundClient(client, lost);
 	const tooLarge = (error: UpstreamTooLargeError) => lost.abort(error);
 	/** What ends an outgoing message: its connection or its own request was given up. */
@@ -611,7 +612,8 @@ export async function openUpstream(
 	// handshake is recorded on its own (unmetered) for activity to show.
 	const opened = Date.now();
 	let connected = false,
-		unreachable = false;
+		unreachable = false,
+		streaming = false;
 	let local: LocalCommandTransport | undefined;
 	// An SSE stream that fails to open reports only the message of what was thrown; the error
 	// itself says whose failure it is.
@@ -629,6 +631,7 @@ export async function openUpstream(
 	 * carries it: the HTTP transports call this for each request body, the stdio transport for
 	 * each message it writes. `maintenance` sends protocol traffic (the handshake,
 	 * notifications and replies to the server) unadmitted; `forward` sends an admitted request.
+	 * `opening` marks the first event stream, which is part of the handshake.
 	 */
 	async function guard<T>(
 		payload: WireMessage | unknown[],
@@ -636,6 +639,7 @@ export async function openUpstream(
 			maintenance(): Promise<T>;
 			forward(): Promise<{ value: T; ok: boolean; reauthenticate?: boolean }>;
 		},
+		opening = false,
 	): Promise<T> {
 		if (Array.isArray(payload))
 			throw new Error("JSON-RPC batches are not supported");
@@ -648,14 +652,17 @@ export async function openUpstream(
 		)
 			throw new Error("Unsupported upstream notification");
 		// Transport handshake and notifications are protocol maintenance. Admit each
-		// forwarded JSON-RPC operation, including each list page, independently.
+		// forwarded JSON-RPC operation, including each list page, independently. The handshake
+		// was authorized by the open; anything later carries an agent's data or keeps a stream
+		// alive, so it is checked again.
 		if (
 			!payload.method ||
 			payload.method === "initialize" ||
 			payload.method === "server/discover" ||
 			payload.id === undefined
 		) {
-			await assertExpected();
+			if (!opening && !handshakeMethods.has(String(payload.method)))
+				await assertExpected();
 			if (payload.method !== "notifications/cancelled") assertOpen();
 			return carry.maintenance();
 		}
@@ -893,6 +900,8 @@ export async function openUpstream(
 						...init,
 						signal: own ? AbortSignal.any([own, ending()]) : ending(),
 					};
+				const opening = method === "GET" && !streaming;
+				if (opening) streaming = true;
 				return guard<Response>(
 					payload && typeof payload === "object"
 						? (payload as WireMessage)
@@ -918,6 +927,7 @@ export async function openUpstream(
 							};
 						},
 					},
+					opening,
 				);
 			};
 			const provider = upstream.authProvider;
@@ -962,6 +972,7 @@ export async function openUpstream(
 					client.connect(transport, {
 						...interactionOptions(),
 						...(signal ? { signal } : {}),
+						...(prior ? { prior } : {}),
 					}),
 					lost.signal,
 				);
@@ -983,6 +994,20 @@ export async function openUpstream(
 			signal?.removeEventListener("abort", stop);
 		}
 		connected = true;
+		if (negotiates && !prior) protocol.remember(client);
+		if (prior?.kind === "modern") {
+			// Nothing has confirmed yet that the server still speaks this revision. A request is
+			// never sent again to find out: after any failure, the next one asks the server.
+			const request = client.request.bind(client);
+			client.request = (async (...args: Parameters<typeof request>) => {
+				try {
+					return await request(...args);
+				} catch (error) {
+					protocol.forget();
+					throw error;
+				}
+			}) as typeof client.request;
+		}
 		// While connecting, the SDK closes a client that failed, and that failure is the reason.
 		const close = client.close.bind(client);
 		client.close = () => {
@@ -1126,8 +1151,27 @@ export async function openUpstream(
 		}) as typeof client.request;
 		return client;
 	} catch (error) {
+		const givenUp = lost.signal.aborted;
 		lost.abort(error);
 		await client.close().catch(() => {});
+		if (prior) protocol.forget();
+		// The server refused the handshake it accepted before, so it may have changed. No request
+		// was sent yet: open again from the start, asking what it supports now.
+		if (
+			prior &&
+			!connected &&
+			!givenUp &&
+			!unreachable &&
+			connectionFailure(error) === "upstream_error"
+		)
+			return openUpstream(
+				runtime,
+				selected,
+				purpose,
+				_target,
+				capability,
+				signal,
+			);
 		// A local command that started but never completed the handshake is unreachable too,
 		// unless the handshake stopped because access changed.
 		const stopped = !!local?.spawned && !connected && !invalidated;

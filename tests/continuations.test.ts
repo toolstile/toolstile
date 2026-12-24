@@ -21,6 +21,7 @@ import {
 import { modernFixture, sessionFixture } from "./helpers";
 
 const caps = { roots: {}, sampling: {}, elicitation: { form: {} } };
+let setups = 0;
 function setup(
 	modern = true,
 	options: Parameters<typeof createMcpGateway>[0] = {},
@@ -29,7 +30,8 @@ function setup(
 	const rules = emptyRules();
 	rules.full = true;
 	let active = true,
-		identity = "one";
+		// Each fixture is another server, not one that changed its protocol revision.
+		identity = `fixture ${++setups}`;
 	const operations: Operation[] = [];
 	const runtime: Runtime = {
 		sessionKey: "owner:agent",
