@@ -537,7 +537,6 @@ export function DashboardApp({
 						);
 						return;
 					}
-					queryClient.removeQueries({ queryKey: bootstrapKey });
 					session.retry();
 				}}
 			>

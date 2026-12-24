@@ -5,10 +5,12 @@ export const Route = createFileRoute("/app/settings/security")({
 	component: Security,
 });
 function Security() {
-	const { instanceApi, accountAction, onAccountAction } = useDashboardApp();
+	const { instanceApi, userId, accountAction, onAccountAction } =
+		useDashboardApp();
 	return (
 		<AccountPanel
 			api={instanceApi}
+			userId={userId}
 			action={accountAction}
 			onSelect={onAccountAction}
 		/>

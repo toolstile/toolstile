@@ -33,80 +33,124 @@ export function useScopedState<T>(scope: string, initial: T) {
 	return [value, set] as const;
 }
 
+/**
+ * Who a loaded result belongs to: the panel that loads it, then the signed-in user (or the view
+ * key that includes them), then anything else that sets it apart. Panels with different names
+ * never share a result, and neither do two users.
+ */
+export type LoadedScope = readonly [
+	panel: string,
+	owner: string,
+	...rest: string[],
+];
 type Loaded<T> = { key: string; data?: T; error?: string };
 
 /**
  * Loads `key`'s data via TanStack Query within `scope`, deduplicating in-flight requests and
- * caching results across mounts. `current` is the settled result for this key (null while
- * loading); `latest` keeps the previous result in this scope while a newer key loads. `set`
- * updates the cached value for the current key. Bumping `revision` reloads the same key: until
- * that reload settles, `current` keeps the key's last result, so a refresh never blanks a view.
+ * caching results across mounts. `current` is the result for this key (null while it first
+ * loads); `latest` also keeps the previous result in this scope while another key loads. A
+ * background load that fails keeps the last good result; only a load with nothing to show, or
+ * one asked for with `refresh`, reports its error.
+ *
+ * Call `refresh` after a change. It drops every cached result in the scope, so no later visit
+ * shows one from before the change, and loads the ones on screen again. Until that settles this
+ * view keeps its last result and `refreshing` is true. Resolves to whether this key loaded.
+ *
+ * `set` updates the cached value for the current key. `poll` reloads every that many
+ * milliseconds while the tab is visible, and whenever the tab is shown again.
  */
 export function useLoaded<T>({
-	scope = "",
+	scope,
 	key,
 	load,
 	failure,
 	staleTime,
-	revision = 0,
+	poll,
 }: {
-	scope?: string;
+	scope: LoadedScope;
 	key: string;
 	/** Nothing loads while this is undefined. */
 	load: (() => Promise<T>) | undefined;
 	/** The error shown on failure, or how to describe the thrown error. */
 	failure: string | ((error: unknown) => string);
 	staleTime?: number;
-	revision?: number;
+	poll?: number;
 }) {
 	const queryClient = useQueryClient();
 	const work = useRef(load);
 	work.current = load;
-	const describe = useRef(failure);
-	describe.current = failure;
 	const enabled = Boolean(load);
-	const queryKey = ["loaded", scope, key, revision] as const;
-	// The key whose result was last shown, so a revision reload can keep showing it.
-	const [shown, setShown] = useState<{ scope: string; key: string }>();
-	const keepsShown = shown?.scope === scope && shown.key === key;
+	// One string, so a scope never matches a longer one that starts the same way.
+	const scopeId = JSON.stringify(scope);
+	const freshFor = staleTime ?? poll;
 	const query = useQuery<T>({
-		queryKey,
+		queryKey: ["loaded", scopeId, key],
 		enabled,
-		...(staleTime !== undefined ? { staleTime } : {}),
-		placeholderData: (previousData, previousQuery) =>
-			previousQuery?.queryKey[1] === scope ? previousData : undefined,
+		...(freshFor !== undefined ? { staleTime: freshFor } : {}),
+		refetchInterval: poll ?? false,
+		refetchOnWindowFocus: poll ? "always" : false,
 		queryFn: async () => {
 			const run = work.current;
 			if (!run) throw new Error("Loader unavailable");
 			return await run();
 		},
 	});
+	// What this view last showed. It lives here and not in the cache, so it cannot reach the
+	// next visit once `refresh` has dropped it.
+	const [shown, setShown] = useState<{
+		scopeId: string;
+		key: string;
+		data: T;
+	}>();
+	const last = shown?.scopeId === scopeId ? shown : undefined;
+	// A failed load's error, kept while a poll tries again so the message and its retry stay put.
+	const [failed, setFailed] = useState<{
+		scopeId: string;
+		key: string;
+		error: unknown;
+	}>();
+	const lastFailure =
+		failed?.scopeId === scopeId && failed.key === key ? failed : undefined;
+	const refresh = useCallback(async () => {
+		setFailed(undefined);
+		await queryClient.resetQueries({ queryKey: ["loaded", scopeId] });
+		return (
+			queryClient.getQueryState(["loaded", scopeId, key])?.status === "success"
+		);
+	}, [queryClient, scopeId, key]);
 	const set = useCallback(
 		(data: T) => {
-			queryClient.setQueryData<T>(["loaded", scope, key, revision], data);
+			queryClient.setQueryData<T>(["loaded", scopeId, key], data);
 		},
-		[queryClient, scope, key, revision],
+		[queryClient, scopeId, key],
 	);
 	let current: Loaded<T> | null = null;
 	let latest: Loaded<T> | null = null;
+	let refreshing = false;
 	if (enabled) {
-		if (query.isError) {
-			const message = describe.current;
+		const { data } = query;
+		if (data !== undefined) {
+			current = { key, data };
+			latest = current;
+			if (last?.key !== key || last.data !== data)
+				setShown({ scopeId, key, data });
+			if (failed) setFailed(undefined);
+		} else if (query.isError || lastFailure) {
+			const error = query.isError ? query.error : lastFailure?.error;
+			if (!lastFailure || lastFailure.error !== error)
+				setFailed({ scopeId, key, error });
 			current = {
 				key,
-				error: typeof message === "string" ? message : message(query.error),
+				error: typeof failure === "string" ? failure : failure(error),
 			};
-			latest = current;
-		} else if (!query.isPending) {
-			if (query.isPlaceholderData) {
-				latest = { key, data: query.data };
-				if (keepsShown) current = latest;
-			} else {
-				current = { key, data: query.data };
-				latest = current;
-				if (!keepsShown) setShown({ scope, key });
+			latest = last?.key === key ? { ...current, data: last.data } : current;
+		} else if (last) {
+			latest = { key, data: last.data };
+			if (last.key === key) {
+				current = latest;
+				refreshing = true;
 			}
 		}
 	}
-	return { current, latest, set };
+	return { current, latest, refreshing, refresh, set };
 }

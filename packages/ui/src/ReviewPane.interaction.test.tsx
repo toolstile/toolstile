@@ -1,17 +1,19 @@
 // @vitest-environment happy-dom
 import type { ApprovalList } from "@toolstile/api/approval-contract";
 import type { ToolReviewSummary } from "@toolstile/api/tool-review-contract";
-import type { ReactNode } from "react";
-import { describe, expect, it } from "vitest";
+import { act, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	click,
 	findButton,
 	flush,
 	renderDom,
+	setTabHidden,
 	setupDomCleanup,
 } from "./test-helpers";
 import { ApprovalPanel, type ApprovalView } from "./ApprovalPanel";
 import { reviewPane } from "./ReviewPane.styles";
+import { useNavigationCounts } from "./navigation-counts";
 import { ToolReviewPanel } from "./ToolReviewPanel";
 
 setupDomCleanup();
@@ -319,5 +321,244 @@ describe("review list loading", () => {
 		await flush();
 		expect(container.querySelector('[role="alert"]')).toBeNull();
 		expect(container.textContent).toContain("Tracker");
+	});
+});
+
+function Badge({ id, load }: { id: string; load(): Promise<number> }) {
+	const counts = useNavigationCounts({ [id]: load }, "user-1");
+	return <output>{counts[id]}</output>;
+}
+
+describe("waiting approvals", () => {
+	afterEach(() => {
+		setTabHidden(false);
+		vi.useRealTimers();
+	});
+
+	const wait = (ms: number) =>
+		act(async () => {
+			await vi.advanceTimersByTimeAsync(ms);
+			for (let i = 0; i < 20; i++) await Promise.resolve();
+		});
+	/** An approvals page beside its sidebar badge, over a server with these waiting ids. */
+	function fixture(...ids: string[]) {
+		const state = { waiting: ids, lists: 0 };
+		const list = async (input: { status?: string } = {}) => {
+			state.lists += 1;
+			const requests =
+				(input.status ?? "pending") === "pending"
+					? state.waiting.map(request)
+					: [];
+			return { requests, total: requests.length };
+		};
+		const api = {
+			listApprovals: vi.fn(list),
+			approvalDetail: vi.fn(async ({ id }: { id: string }) => ({
+				...request(id),
+				status: state.waiting.includes(id) ? "pending" : "denied",
+				parameters: { text: id },
+			})),
+			decideApproval: vi.fn(async ({ id }: { id: string }) => {
+				state.waiting = state.waiting.filter((item) => item !== id);
+				return { ok: true };
+			}),
+		};
+		const page = (view: ApprovalView | null) => (
+			<>
+				<Badge id="approvals" load={async () => state.waiting.length} />
+				{view ? (
+					<ApprovalPanel
+						api={api as never}
+						view={view}
+						onViewChange={() => undefined}
+						renderLink={link}
+						scopeKey="user-1"
+					/>
+				) : null}
+			</>
+		);
+		return { state, api, page };
+	}
+	const badge = (container: HTMLElement) =>
+		container.querySelector("output")?.textContent;
+	const rows = (container: HTMLElement) =>
+		Array.from(
+			container.querySelectorAll(
+				'section[aria-label="Approval requests"] li code',
+			),
+			(row) => row.textContent,
+		);
+
+	it("adds new requests to the open list and the sidebar without moving focus", async () => {
+		vi.useFakeTimers();
+		const { state, page } = fixture("1");
+		const { container } = await renderDom(page({ approvalId: "1" }));
+		await flush();
+		const row = container.querySelector<HTMLElement>("li a");
+		const parameters = container.querySelector("textarea");
+		row?.focus();
+		state.waiting = ["2", "1"];
+		await wait(10_000);
+		expect(rows(container)).toEqual(["tool_2", "tool_1"]);
+		expect(badge(container)).toBe("2");
+		expect(document.activeElement).toBe(row);
+		expect(container.querySelector("textarea")).toBe(parameters);
+	});
+
+	it("counts for the sidebar on every page, but not in a hidden tab", async () => {
+		vi.useFakeTimers();
+		const { state, page } = fixture("1");
+		const { container } = await renderDom(page(null));
+		expect(badge(container)).toBe("1");
+		state.waiting = ["1", "2"];
+		await wait(30_000);
+		expect(badge(container)).toBe("2");
+		await act(async () => setTabHidden(true));
+		state.waiting = [];
+		await wait(120_000);
+		expect(badge(container)).toBe("2");
+		await act(async () => setTabHidden(false));
+		await flush();
+		expect(badge(container)).toBe("0");
+	});
+
+	it("loads the default list once per poll and stops in a hidden tab", async () => {
+		vi.useFakeTimers();
+		const { state, page } = fixture("1");
+		await renderDom(page({}));
+		expect(state.lists).toBe(1);
+		await wait(10_000);
+		expect(state.lists).toBe(2);
+		await act(async () => setTabHidden(true));
+		await wait(60_000);
+		expect(state.lists).toBe(2);
+	});
+
+	it("updates the list and the sidebar at once after a decision, also on the next visit", async () => {
+		const { api, page } = fixture("1", "2");
+		const view = await renderDom(page({ approvalId: "1" }));
+		await flush();
+		expect(badge(view.container)).toBe("2");
+		await click(findButton(view.container, "Deny"));
+		await flush();
+		expect(rows(view.container)).toEqual(["tool_2"]);
+		expect(badge(view.container)).toBe("1");
+		await view.rerender(page(null));
+		api.listApprovals.mockImplementation(() => new Promise(() => undefined));
+		await view.rerender(page({}));
+		expect(rows(view.container).filter(Boolean)).toEqual(["tool_2"]);
+	});
+
+	it("shows the list again by itself when the reload after a decision fails", async () => {
+		vi.useFakeTimers();
+		const { api, page } = fixture("1", "2");
+		const { container } = await renderDom(page({ approvalId: "1" }));
+		await flush();
+		const list = api.listApprovals.getMockImplementation();
+		const detail = api.approvalDetail.getMockImplementation();
+		api.listApprovals.mockRejectedValue(new Error("offline"));
+		api.approvalDetail.mockRejectedValue(new Error("offline"));
+		await click(findButton(container, "Deny"));
+		await flush();
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+			"offline",
+		);
+		api.listApprovals.mockImplementation(list as never);
+		await wait(10_000);
+		expect(rows(container)).toEqual(["tool_2"]);
+		// The open review does not poll, so it offers its own retry.
+		api.approvalDetail.mockImplementation(detail as never);
+		await click(findButton(container, "Try again"));
+		await flush();
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+		expect(container.querySelector("h2")?.textContent).toBe("tool_1");
+	});
+
+	it("forgets the old list when the page was left before the decision finished", async () => {
+		const { state, api, page } = fixture("1", "2");
+		const decision = deferred<{ ok: boolean }>();
+		api.decideApproval.mockImplementation(() => decision.promise);
+		const view = await renderDom(page({ approvalId: "1" }));
+		await flush();
+		await click(findButton(view.container, "Approve once"));
+		await view.rerender(page(null));
+		state.waiting = ["2"];
+		decision.resolve({ ok: true });
+		await flush();
+		expect(badge(view.container)).toBe("1");
+		api.listApprovals.mockImplementation(() => new Promise(() => undefined));
+		await view.rerender(page({}));
+		expect(rows(view.container).filter(Boolean)).toEqual([]);
+	});
+
+	it("does not offer a second decision while the first one reloads", async () => {
+		const { api, page } = fixture("1");
+		const { container } = await renderDom(page({ approvalId: "1" }));
+		await flush();
+		api.approvalDetail.mockImplementation(() => new Promise(() => undefined));
+		await click(findButton(container, "Deny"));
+		await flush();
+		expect(findButton(container, "Deny").disabled).toBe(true);
+		expect(findButton(container, "Approve once").disabled).toBe(true);
+	});
+});
+
+describe("tool changes waiting for review", () => {
+	it("drops the list, the open review and the sidebar count after a change", async () => {
+		let pending = 1;
+		const change = {
+			name: "find",
+			digest: "d1",
+			observedAt: new Date().toISOString(),
+			snapshot: "{}",
+		};
+		const api = {
+			toolReviewSummary: vi.fn(async () => ({
+				connections: [
+					{ connectionId: "c1", label: "Tracker", enabled: true, pending },
+				],
+			})),
+			toolReviewStatus: vi.fn(async () => ({
+				enabled: true,
+				enabledAt: new Date().toISOString(),
+				canReview: true,
+				reviewedCount: 1,
+				pendingCount: pending,
+				pending: pending ? [change] : [],
+			})),
+			setToolReview: vi.fn(),
+			acceptToolChanges: vi.fn(async () => {
+				pending = 0;
+			}),
+		};
+		const page = (open: boolean) => (
+			<>
+				<Badge id="tool-reviews" load={async () => pending} />
+				{open ? (
+					<ToolReviewPanel
+						api={api as never}
+						view={{ connection: "c1" }}
+						renderLink={link}
+						scopeKey="user-1"
+					/>
+				) : null}
+			</>
+		);
+		const view = await renderDom(page(true));
+		await flush();
+		expect(view.container.querySelector("output")?.textContent).toBe("1");
+		await click(findButton(view.container, "Accept"));
+		await flush();
+		expect(view.container.textContent).toContain(
+			"Nothing is waiting for review.",
+		);
+		expect(view.container.querySelector("output")?.textContent).toBe("0");
+
+		await view.rerender(page(false));
+		api.toolReviewStatus.mockImplementation(() => new Promise(() => undefined));
+		await view.rerender(page(true));
+		expect(view.container.textContent).toContain(
+			"Nothing is waiting for review.",
+		);
 	});
 });

@@ -7,6 +7,7 @@ import {
 	ShieldCheckIcon,
 } from "@phosphor-icons/react";
 import * as stylex from "@stylexjs/stylex";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ToolReviewClient } from "@toolstile/api/client";
 import type {
 	ToolChange,
@@ -19,6 +20,11 @@ import { controls } from "./Control.styles";
 import { formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
 import { type DiffLine, lineDiff } from "./line-diff";
+import {
+	NAVIGATION_COUNT_POLL_MS,
+	refreshNavigationCount,
+	useNavigationCountSync,
+} from "./navigation-counts";
 import { EmptyState } from "./Primitives";
 import { PlaceholderLine, ReviewPaneState } from "./ReviewPane";
 import { reviewPane } from "./ReviewPane.styles";
@@ -26,6 +32,9 @@ import { useLoaded, useScopedState } from "./ScopedState";
 import { StatusBadge } from "./StatusBadge";
 import { useToastFeedback } from "./Toast";
 import { colors, geometry, space, text, typeScale } from "./tokens.stylex";
+
+/** The list and each connection's review; a change in one drops them all. */
+const reviewScope = (scopeKey: string) => ["tool-reviews", scopeKey] as const;
 
 /** Tool reviews page view from validated URL search parameters. */
 export interface ToolReviewView {
@@ -84,15 +93,26 @@ export function ToolReviewPanel({
 	}): ReactNode;
 	scopeKey: string;
 }) {
-	const [revision, setRevision] = useScopedState(scopeKey, 0);
+	const queryClient = useQueryClient();
 	// A change reloads the list in place, so rows and a focused switch stay put.
-	const { current } = useLoaded<ToolReviewSummary>({
-		scope: scopeKey,
+	const { current, refresh } = useLoaded<ToolReviewSummary>({
+		scope: reviewScope(scopeKey),
 		key: "summary",
-		revision,
+		poll: NAVIGATION_COUNT_POLL_MS,
 		load: () => api.toolReviewSummary(),
 		failure: failure("Tool reviews could not be loaded."),
 	});
+	useNavigationCountSync(
+		"tool-reviews",
+		current?.data?.connections.reduce(
+			(total, connection) => total + connection.pending,
+			0,
+		),
+	);
+	const changed = () => {
+		void refresh();
+		refreshNavigationCount(queryClient, "tool-reviews");
+	};
 	const connections = [...(current?.data?.connections ?? [])].sort(byUrgency);
 	const marks = new Map(known.map((c) => [c.id, c]));
 	const selected = view.connection;
@@ -109,7 +129,7 @@ export function ToolReviewPanel({
 		setSwitchError(undefined);
 		api
 			.setToolReview({ connectionId: connection.connectionId, enabled: true })
-			.then(() => setRevision((value) => value + 1))
+			.then(changed)
 			.catch((error: unknown) =>
 				setSwitchError({
 					id: connection.connectionId,
@@ -127,7 +147,7 @@ export function ToolReviewPanel({
 			.setToolReview({ connectionId: connection.connectionId, enabled: false })
 			.then(() => {
 				setConfirmingOff(undefined);
-				setRevision((value) => value + 1);
+				changed();
 			})
 			.catch((error: unknown) =>
 				setSwitchError({
@@ -273,7 +293,7 @@ export function ToolReviewPanel({
 						<ReviewPaneState
 							error={current?.error}
 							loadingLabel="Loading connections…"
-							onRetry={() => setRevision((value) => value + 1)}
+							onRetry={() => void refresh()}
 							placeholder={
 								<>
 									<GroupHeading first>
@@ -364,7 +384,6 @@ export function ToolReviewPanel({
 								</>
 							),
 						})}
-						onChanged={() => setRevision((value) => value + 1)}
 					/>
 				) : null}
 			</div>
@@ -518,31 +537,29 @@ function ConnectionReview({
 	label,
 	scopeKey,
 	back,
-	onChanged,
 }: {
 	api: Api;
 	connectionId: string;
 	label: string;
 	scopeKey: string;
 	back: ReactNode;
-	onChanged(): void;
 }) {
 	const scope = `${scopeKey}:${connectionId}`;
 	const notify = useToastFeedback(scope);
-	const [revision, setRevision] = useScopedState(scope, 0);
+	const queryClient = useQueryClient();
 	const [working, setWorking] = useScopedState<string | null>(scope, null);
 	const [problem, setProblem] = useScopedState(scope, "");
 	const [confirmingOff, setConfirmingOff] = useScopedState(scope, false);
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	// A synchronous guard so a double click cannot send a second change.
 	const submitting = useRef(false);
-	const { current: fresh, latest } = useLoaded<ToolReviewStatus>({
-		scope,
-		key: String(revision),
+	const { current, refreshing, refresh } = useLoaded<ToolReviewStatus>({
+		scope: reviewScope(scopeKey),
+		key: `connection:${connectionId}`,
 		load: () => api.toolReviewStatus({ connectionId }),
 		failure: failure("This connection's review could not be loaded."),
 	});
-	const status = (fresh ?? latest)?.data;
+	const status = current?.data;
 	async function run(key: string, work: () => Promise<unknown>, done: string) {
 		if (submitting.current) return;
 		submitting.current = true;
@@ -557,10 +574,11 @@ function ConnectionReview({
 			);
 		} finally {
 			submitting.current = false;
+			// Also when the review was closed meanwhile: the list and the sidebar must not keep it.
+			void refresh();
+			refreshNavigationCount(queryClient, "tool-reviews");
 			setWorking(null);
 			setConfirmingOff(false);
-			setRevision((value) => value + 1);
-			onChanged();
 			headingRef.current?.focus({ preventScroll: true });
 		}
 	}
@@ -576,7 +594,7 @@ function ConnectionReview({
 				? `Accepted ${changes[0].name}. Agents with access can use it again.`
 				: `Accepted ${changes.length} tool changes.`,
 		);
-	const busy = !!working || !fresh?.data;
+	const busy = !!working || refreshing;
 	return (
 		<section
 			aria-labelledby={`tool-review-${connectionId}`}
@@ -606,8 +624,9 @@ function ConnectionReview({
 			{!status ? (
 				<ReviewPaneState
 					variant="detail"
-					error={latest?.error}
+					error={current?.error}
 					loadingLabel="Loading review…"
+					onRetry={() => void refresh()}
 				/>
 			) : (
 				<div {...stylex.props(reviewPane.reviewBody)}>

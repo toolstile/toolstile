@@ -6,7 +6,7 @@ Use TypeScript, React, TanStack Start, oRPC, Better Auth, PostgreSQL and Drizzle
 
 Use TanStack Router paths and validated search params for navigation, tabs, filters, pagination and non-modal record views. Do not store that state only in useState. Keep transient drafts, loading/feedback and secrets in local state. Never put credentials or captured payloads into navigation parameters.
 
-Always use TanStack Query (`@tanstack/react-query`) for client API calls. Never use `useEffect`/`useState` to fetch API data.
+Always use TanStack Query (`@tanstack/react-query`) for client API calls. Never use `useEffect`/`useState` to fetch API data. Give each `useLoaded` scope the panel's own name and the signed-in user, and call its `refresh` after a change; never put a reload counter in a query key, since a later visit starts the counter again and shows the old result.
 
 Use StyleX for component styling and shared typed tokens. Preserve the approved light/dark palette, IBM Plex typography, corner radius scale and compact spacing. Migrate existing component CSS as it is worked on; global resets/font loading may remain CSS. Compile StyleX in the application build, including reusable UI source.
 

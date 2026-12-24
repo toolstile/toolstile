@@ -42,7 +42,6 @@ export function OperatorPanel({
 	email: string;
 	view: "instance" | "users";
 }) {
-	const [attempt, setAttempt] = useState(0);
 	const fetchAll = async (): Promise<Administration> => {
 		const [people, invitations, settings] = await Promise.all([
 			api.operatorUsers(),
@@ -52,13 +51,14 @@ export function OperatorPanel({
 		return { people, invitations, settings };
 	};
 	const administration = useLoaded<Administration>({
-		key: String(attempt),
+		scope: ["instance-administration", email],
+		key: "administration",
 		load: fetchAll,
 		failure: (e) =>
 			e instanceof Error ? e.message : "Unable to load instance administration",
 	});
 	const loaded = administration.latest?.data;
-	const loadError = loaded ? "" : (administration.current?.error ?? "");
+	const loadError = administration.current?.error ?? "";
 	const people = loaded?.people ?? [];
 	const invitations = loaded?.invitations ?? [];
 	// Unsaved edits to the instance settings; a reload shows the stored values again.
@@ -70,17 +70,15 @@ export function OperatorPanel({
 		[message, setMessage] = useState(""),
 		[busy, setBusy] = useState(false);
 	const [deleting, setDeleting] = useState<Person | null>(null);
-	async function load() {
-		administration.set(await fetchAll());
-		setDraft(null);
-	}
 	async function mutate(action: () => Promise<unknown>, success: string) {
 		setBusy(true);
 		setError("");
 		setMessage("");
 		try {
 			await action();
-			await load();
+			// The change is saved. If the reload fails, the draft still shows it and the load error
+			// is shown on its own.
+			if (await administration.refresh()) setDraft(null);
 			setMessage(success);
 			return true;
 		} catch (e) {
@@ -125,23 +123,22 @@ export function OperatorPanel({
 			</p>
 			{error && <Notice tone="error">{error}</Notice>}
 			{message && <Notice tone="success">{message}</Notice>}
-			{!loaded &&
-				(loadError ? (
-					<div {...stylex.props(styles.loadFailure)}>
-						<Notice tone="error">{loadError}</Notice>
-						<button
-							{...stylex.props(controls.button)}
-							type="button"
-							onClick={() => setAttempt((value) => value + 1)}
-						>
-							Try again
-						</button>
-					</div>
-				) : (
-					<p role="status" {...stylex.props(layout.description)}>
-						Loading instance administration…
-					</p>
-				))}
+			{loadError ? (
+				<div {...stylex.props(styles.loadFailure)}>
+					<Notice tone="error">{loadError}</Notice>
+					<button
+						{...stylex.props(controls.button)}
+						type="button"
+						onClick={() => void administration.refresh()}
+					>
+						Try again
+					</button>
+				</div>
+			) : loaded ? null : (
+				<p role="status" {...stylex.props(layout.description)}>
+					Loading instance administration…
+				</p>
+			)}
 			{view === "instance" && settings && (
 				<form
 					{...stylex.props(styles.instanceForm)}

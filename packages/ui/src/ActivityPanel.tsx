@@ -316,6 +316,7 @@ export function ActivityPanel({
 					connections={data.connections}
 					selectedPayloadId={debug.selectedPayloadId}
 					onSelectPayload={debug.onSelectPayload}
+					scopeKey={JSON.stringify([data.user.email, apiId])}
 				/>
 			) : sourced.length ? (
 				<>
