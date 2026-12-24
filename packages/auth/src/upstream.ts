@@ -20,10 +20,16 @@ import {
 	upstreamFailureStatus,
 } from "@toolstile/gateway";
 import { digest as hash } from "./digest";
-import { failureReason, registrationRejected } from "./failure";
+import {
+	failureReason,
+	oauthErrorCode,
+	registrationRejected,
+	requestNeverSent,
+} from "./failure";
 import {
 	createGrantCoordinator,
 	markGrantReconnect,
+	readGrant,
 } from "./upstream-coordination";
 
 type Owner = {
@@ -83,6 +89,25 @@ const permanentOAuthErrors = [
 	"invalid_token",
 	"invalid_scope",
 ];
+/**
+ * Whether the provider answered without processing the refresh, so the same refresh token is
+ * still good. Only an explicit statement counts: a rate limit, or the authorization server's own
+ * `temporarily_unavailable` error. Any other 5xx may come from a proxy after the server behind it
+ * replaced the token.
+ */
+async function refreshNotProcessed(response: Response) {
+	if (response.ok) return false;
+	return (
+		response.status === 429 ||
+		(await oauthErrorCode(response)) === "temporarily_unavailable"
+	);
+}
+/** The sign-in is still good. A refused address stays attached, for its advice and activity. */
+const retryLater = (cause?: Error) =>
+	new Error(
+		"MCP authentication is temporarily unavailable. Retry the request later.",
+		cause && { cause },
+	);
 const transaction = <T>(pool: Pool, work: (tx: Transaction) => Promise<T>) =>
 	inTransaction(pool, work);
 /** Common OAuth mechanics. Application ownership and additional context stay in adapters. */
@@ -99,15 +124,20 @@ export function createUpstreamOAuthService<Context>(
 		origin.hostname !== "localhost"
 			? `${options.baseURL}/oauth/client-metadata.json`
 			: undefined;
-	const guardedFetch: typeof fetch = async (input, init) => {
-		await options.validateDestination(
+	const validateRequest = (input: RequestInfo | URL) =>
+		options.validateDestination(
 			new URL(input instanceof Request ? input.url : String(input)),
 		);
+	const sendRequest: typeof fetch = async (input, init) => {
 		const timeout = AbortSignal.timeout(15000);
 		return fetchWithoutRedirects(options.fetch ?? fetch, input, {
 			...init,
 			signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
 		});
+	};
+	const guardedFetch: typeof fetch = async (input, init) => {
+		await validateRequest(input);
+		return sendRequest(input, init);
 	};
 	async function read(
 		client: Pick<PoolClient, "query">,
@@ -368,144 +398,167 @@ export function createUpstreamOAuthService<Context>(
 		},
 		runtimeProvider(connectionId: string, serverUrl: string) {
 			let issuedToken: string | undefined;
-			async function token(refresh = false) {
-				// Permanent outcomes win over a temporary failure seen earlier in the same attempt.
-				let temporaryFailure = false,
-					permanentFailure = false,
-					stateFailure: unknown;
-				let beginExchange: (() => Promise<void>) | undefined;
-				let leasedGrant: string | undefined;
-				const refreshFetch: typeof fetch = async (input, init) => {
-					try {
+			/** Opens a stored sign-in; `replace` when its access token must not be used again. */
+			function openGrant(
+				encryptedData: string,
+				status: string | undefined,
+				rejected: string | undefined,
+			) {
+				if (!status || status === "needs reconnection")
+					throw new UpstreamReconnectRequired();
+				const data = options.box.decrypt<UpstreamOAuthData>(encryptedData);
+				if (!data.tokens) throw new UpstreamReconnectRequired();
+				return {
+					data,
+					tokens: data.tokens,
+					replace:
+						(data.expiresAt !== undefined &&
+							data.expiresAt <= Date.now() + 30000) ||
+						data.tokens.access_token === rejected,
+				};
+			}
+			function bearer(tokens: UpstreamOAuthData["tokens"]) {
+				if (tokens?.token_type.toLowerCase() !== "bearer")
+					throw new UpstreamReconnectRequired();
+				return tokens.access_token;
+			}
+			/** The current access token, replaced first when it expired or is the `rejected` one. */
+			async function currentToken(rejected?: string) {
+				let grantId: string | undefined;
+				// Why the refresh can be tried again. Unset once a refresh token may have been used.
+				let retryable: { cause?: unknown } | undefined;
+				let exchanged = false;
+				const refreshFetch =
+					(lease: {
+						beginRefresh(): Promise<void>;
+						cancelRefresh(): void;
+					}): typeof fetch =>
+					async (input, init) => {
 						const method = (
 							init?.method ?? (input instanceof Request ? input.method : "GET")
 						).toUpperCase();
-						if (method === "POST") {
-							const body =
-								init?.body ??
-								(input instanceof Request
-									? await input.clone().text()
-									: undefined);
-							if (
-								new URLSearchParams(
-									typeof body === "string" || body instanceof URLSearchParams
-										? body
-										: "",
-								).get("grant_type") === "refresh_token"
-							) {
-								if (!beginExchange)
-									throw new Error("Refresh exchange has no durable owner");
-								await beginExchange();
+						const body =
+							method === "POST"
+								? (init?.body ??
+									(input instanceof Request
+										? await input.clone().text()
+										: undefined))
+								: undefined;
+						const exchange =
+							new URLSearchParams(
+								typeof body === "string" || body instanceof URLSearchParams
+									? body
+									: "",
+							).get("grant_type") === "refresh_token";
+						if (!exchange)
+							try {
+								const response = await guardedFetch(input, init);
+								if (
+									!exchanged &&
+									(response.status >= 500 || response.status === 429)
+								)
+									retryable = {};
+								return response;
+							} catch (cause) {
+								if (!exchanged) retryable = { cause };
+								throw cause;
 							}
+						// Until the marker is stored nothing is sent, so any failure can be retried.
+						try {
+							await validateRequest(input);
+							await lease.beginRefresh();
+						} catch (cause) {
+							retryable = { cause };
+							throw cause;
 						}
-						const response = await guardedFetch(input, init);
-						if (response.status >= 500 || response.status === 429)
-							temporaryFailure = true;
-						else if (
-							(response.status === 400 || response.status === 401) &&
-							(init?.method ?? "GET").toUpperCase() === "POST"
-						) {
-							// The SDK turns invalid_grant into a fresh authorization attempt, so the
-							// token endpoint's own answer is the reliable signal.
-							const body: unknown = await response
-								.clone()
-								.json()
-								.catch(() => undefined);
-							const code =
-								body && typeof body === "object" && "error" in body
-									? body.error
-									: undefined;
-							if (
-								typeof code === "string" &&
-								permanentOAuthErrors.includes(code)
-							)
-								permanentFailure = true;
+						exchanged = true;
+						retryable = undefined;
+						try {
+							const response = await sendRequest(input, init);
+							if (await refreshNotProcessed(response)) {
+								lease.cancelRefresh();
+								retryable = {};
+							}
+							return response;
+						} catch (cause) {
+							if (requestNeverSent(cause)) {
+								lease.cancelRefresh();
+								retryable = { cause };
+							}
+							throw cause;
 						}
-						return response;
-					} catch (error) {
-						if (gatewayStateFailed(error)) stateFailure = error;
-						// A policy refusal repeats on every retry; only network failures are temporary.
-						if (destinationRefusal(error)) {
-							console.warn(
-								"MCP token refresh refused by network settings; reconnection required",
-							);
-							permanentFailure = true;
-						} else temporaryFailure = true;
-						throw error;
-					}
-				};
+					};
 				try {
+					const stored = await readGrant(grantPool, connectionId);
+					if (!stored) throw new UpstreamReconnectRequired();
+					// A refresh in progress, or one that never finished, is the coordinator's to judge.
+					if (!stored.refreshPending) {
+						grantId = stored.id;
+						const { tokens, replace } = openGrant(
+							stored.encryptedData,
+							stored.status,
+							rejected,
+						);
+						if (!replace) return bearer(tokens);
+						grantId = undefined;
+					}
 					return await coordinateGrant(connectionId, async (lease) => {
-						leasedGrant = lease.grantId;
-						const status = await grantPool.query(
+						grantId = lease.grantId;
+						const {
+							rows: [connection],
+						} = await grantPool.query<{ status: string }>(
 							"select status from connections where id=$1",
 							[connectionId],
 						);
-						if (
-							!status.rows[0] ||
-							status.rows[0].status === "needs reconnection"
-						)
-							throw new UpstreamReconnectRequired();
-						const data = options.box.decrypt<UpstreamOAuthData>(
+						// Another caller may have replaced the token before this one got the lease.
+						const { data, tokens, replace } = openGrant(
 							lease.encryptedData,
+							connection?.status,
+							rejected,
 						);
-						if (!data.tokens) throw new UpstreamReconnectRequired();
-						const stale =
-							data.expiresAt !== undefined &&
-							data.expiresAt <= Date.now() + 30000;
-						if (
-							stale ||
-							(refresh && issuedToken === data.tokens.access_token)
-						) {
-							if (!data.tokens.refresh_token)
+						if (!replace) return bearer(tokens);
+						if (!tokens.refresh_token) throw new UpstreamReconnectRequired();
+						const provider = new UpstreamOAuthProvider({
+							callbackUrl,
+							state: "",
+							data,
+							save: async () => {},
+							redirect: async () => {
 								throw new UpstreamReconnectRequired();
-							const provider = new UpstreamOAuthProvider({
-								callbackUrl,
-								state: "",
-								data,
-								save: async () => {},
-								redirect: async () => {
-									throw new UpstreamReconnectRequired();
-								},
-							});
-							beginExchange = lease.beginRefresh;
-							await authorizeUpstream(provider, {
-								serverUrl,
-								fetchFn: refreshFetch,
-							});
-							await lease.persist(options.box.encrypt(provider.snapshot));
-							data.tokens = provider.tokens();
-						}
-						if (data.tokens?.token_type.toLowerCase() !== "bearer")
-							throw new UpstreamReconnectRequired();
-						issuedToken = data.tokens.access_token;
-						return issuedToken;
+							},
+						});
+						await authorizeUpstream(provider, {
+							serverUrl,
+							fetchFn: refreshFetch(lease),
+						});
+						await lease.persist(options.box.encrypt(provider.snapshot));
+						return bearer(provider.tokens());
 					});
 				} catch (error) {
-					if (error instanceof UpstreamReconnectRequired)
-						return needsReconnection(leasedGrant);
-					if (permanentFailure) return needsReconnection(leasedGrant);
-					if (stateFailure) throw stateFailure;
 					if (gatewayStateFailed(error)) throw error;
-					if (temporaryFailure)
-						throw new Error(
-							"MCP authentication is temporarily unavailable. Retry the request.",
-						);
+					// Checked before the error itself: after any failed refresh the SDK starts a new
+					// authorization, which ends in UpstreamReconnectRequired here.
+					if (retryable) {
+						if (gatewayStateFailed(retryable.cause)) throw retryable.cause;
+						throw retryLater(destinationRefusal(retryable.cause));
+					}
 					if (
 						error instanceof UpstreamReconnectRequired ||
 						(error instanceof OAuthError &&
 							permanentOAuthErrors.includes(error.code))
 					)
-						return needsReconnection(leasedGrant);
-					throw new Error(
-						"MCP authentication is temporarily unavailable. Retry the request.",
-					);
+						return needsReconnection(grantId);
+					throw retryLater();
 				}
 			}
 			return {
-				token: () => token(),
+				token: async () => {
+					issuedToken = await currentToken();
+					return issuedToken;
+				},
 				onUnauthorized: async () => {
-					await token(true);
+					// Taken now: a parallel request may be given the replacement while this one waits.
+					await currentToken(issuedToken);
 				},
 			};
 		},

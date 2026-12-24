@@ -76,4 +76,18 @@ vp exec tsx --env-file-if-exists=.env src/server/account-cli.ts purge
 
 `createUpstreamOAuthService` coordinates refresh by the shared grant identity, including connections that reference the same rotating token family. The database holds encrypted credentials, conditional ownership leases and the durable `refreshPending` marker. No separate `lockPool` or PostgreSQL advisory lock is used.
 
+Reading an access token that is still valid is one `SELECT`: it takes no lease and writes nothing, so parallel calls on one account do not wait for each other. Every read checks the stored connection and its status, so a disconnect or a required sign-in applies to the next request. The lease is taken only when the token has expired, expires within 30 seconds or was rejected by the server. The holder reads the grant again first, so one refresh serves every process that was waiting.
+
 The pending marker is committed before the external token exchange. Successful persistence is fenced by ownership; an interrupted or ambiguous refresh requires reconnection rather than retrying a potentially consumed refresh token. Lease expiry alone never authorizes replay. No database transaction spans the provider request.
+
+What a failed refresh does depends on whether the provider may have used the refresh token:
+
+| Outcome | Result |
+| --- | --- |
+| Name lookup failed, no connection opened (refused, unreachable or connection timeout), certificate rejected, or address refused by network settings | The request was never sent. The account stays connected, the call fails with "Retry the request later" and the next call refreshes again |
+| HTTP 429, or any error response with the OAuth code `temporarily_unavailable` | The provider says it did not process the request. Same as above |
+| Any other 5xx | Sign in again |
+| Connection lost or timed out after it opened, redirect or unreadable response | Sign in again |
+| Any other error response, such as `invalid_grant` | Sign in again |
+
+A 5xx status alone does not show whether the refresh token was replaced. A 500 can follow a completed rotation, and proxies send 502, 503 and 504 when the server behind them stops answering after it received the request, sometimes with `Retry-After`. Sending a replaced refresh token again can make a provider revoke the whole sign-in. So a 5xx is retried only when its body carries the authorization server's own `temporarily_unavailable` error. On Bun, a server that silently drops connection attempts can end as a plain timeout, which also needs a new sign-in.
