@@ -108,4 +108,29 @@ acceptance is claimed by these fixtures.
 
 Upstream JSON-RPC batches are rejected before operation admission or network forwarding. Only transport initialization, discovery negotiation, notifications and session cleanup bypass operation admission; they still retain the live identity and destination checks described above (cleanup can only terminate its captured session). Other requests, including `ping` and `logging/setLevel`, pass through admission. The self-hosted runtime denies requests outside its tools/resources/prompts capability model; it does not forward arbitrary maintenance requests or treat them as free operations.
 
-MCP ingress reads at most 2 MiB of actual request bytes within ten seconds before SDK routing or complete JSON parsing, for modern/legacy and new/established requests. Overflow returns HTTP 413; stalled body reads return 408. Declared Content-Length does not bypass the streaming bound. Response streams have separate lifetimes.
+MCP ingress reads at most 2 MiB of actual request bytes within ten seconds before SDK routing or complete JSON parsing, for modern/legacy and new/established requests. Overflow returns HTTP 413; stalled body reads return 408. Declared Content-Length does not bypass the streaming bound. Responses follow the limits below.
+
+## Limits on upstream servers
+
+`src/limits.ts` defines every limit on what an upstream server may take or send. They are the
+same for both protocol revisions and are not configurable.
+
+| What | Limit |
+| --- | --- |
+| Handshake, one list page, a completion or a subscription request | 60 seconds |
+| Tool call, prompt or resource read with no progress message | 10 minutes |
+| Tool call, prompt or resource read in total | 60 minutes |
+| One response, one event-stream message, one local command message, or all pages of one list together | 16 MiB |
+
+A progress message from the server restarts the 10 minutes but never the 60. The gateway asks for
+progress on every call and forwards it when the agent asked for it. A call that passes a limit
+fails with an error, is cancelled upstream and has its connection closed. The server may still
+have finished the action, so check before calling again. Agents have time limits of their own,
+often shorter. The time an agent has to answer a server's question (`continuationMs`, 10 minutes)
+starts at each question and does not count while the call runs.
+
+Sizes are counted after decompression, as the bytes arrive. Past the limit the gateway stops
+reading, closes the connection and returns an error that names the limit; a list leaves that
+connection out. Event streams have no limit on their total size, only on each message. The limit
+also covers error responses, sign-in metadata and token responses, because
+`fetchWithoutRedirects` applies it to every response it returns.

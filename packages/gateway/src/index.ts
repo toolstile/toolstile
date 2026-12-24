@@ -32,6 +32,13 @@ import {
 import { type ContinuationOptions, continuationHandler } from "./continuations";
 import { connectionLabel } from "./detect";
 import { connectionFailure } from "./failures";
+import {
+	boundClient,
+	UpstreamTooLargeError,
+	upstreamLimits,
+	withDeadline,
+	withinCallLimits,
+} from "./limits";
 import { type ListenOptions, modernSubscriptions } from "./listen";
 import {
 	fetchWithoutRedirects,
@@ -580,6 +587,8 @@ export async function openUpstream(
 				}),
 			_target,
 		);
+	const oversized = boundClient(client);
+	const tooLarge = (error: UpstreamTooLargeError) => oversized.abort(error);
 	const identities = new Map<string, string>();
 	const capturedOperations = new WeakSet<RequestOperation>();
 	// A server that cannot be reached never gets an admitted operation, so a failed
@@ -779,6 +788,7 @@ export async function openUpstream(
 			local = new LocalCommandTransport(upstream.command, {
 				// A request cancelled while it waits for a slot never starts the command.
 				signal,
+				onTooLarge: tooLarge,
 				// Waiting for a slot can outlast the checks above. The host repeats the caller's
 				// checks, then the owner's role and the switch, and starts the child while holding
 				// the lock that access changes take, so none can commit in between.
@@ -808,6 +818,7 @@ export async function openUpstream(
 						runtime.fetch ?? fetch,
 						input,
 						init,
+						tooLarge,
 					);
 					if (!connected && response.status >= 500) unreachable = true;
 					return response;
@@ -867,6 +878,7 @@ export async function openUpstream(
 								runtime.fetch ?? fetch,
 								input,
 								init,
+								tooLarge,
 							);
 							return {
 								value: response,
@@ -919,13 +931,21 @@ export async function openUpstream(
 		signal?.throwIfAborted();
 		signal?.addEventListener("abort", stop, { once: true });
 		try {
-			await untilAborted(
-				client.connect(transport, {
-					...interactionOptions(),
-					...(signal ? { signal } : {}),
-				}),
-				signal,
-			);
+			const connect = (limits: AbortSignal[]) =>
+				untilAborted(
+					client.connect(transport, {
+						...interactionOptions(),
+						...(signal ? { signal } : {}),
+					}),
+					AbortSignal.any([...(signal ? [signal] : []), ...limits]),
+				);
+			// The SDK sets no limit on an event stream that opens but never names its endpoint.
+			// A local command waits for its turn first; its handshake has the SDK's own limit.
+			await (local
+				? connect([oversized.signal])
+				: withDeadline(upstreamLimits.answerMs, (deadline) =>
+						connect([oversized.signal, deadline]),
+					));
 		} catch (error) {
 			throw error instanceof SseError && streamFailure
 				? streamFailure.error
@@ -1239,6 +1259,13 @@ class LocalCommandUnavailableError extends UpstreamUnavailableError {
 		this.message = `Couldn't start ${label}: ${error.reason}`;
 	}
 }
+/** The server answered a check with more than Toolstile reads. */
+class UpstreamTooLargeCheckError extends UpstreamUnavailableError {
+	constructor(label: string, error: UpstreamTooLargeError) {
+		super(label, "response too large", { cause: error });
+		this.message = `${label} sent more data than Toolstile reads from one response, so its tools couldn't be loaded.`;
+	}
+}
 function notMcpStatus(error: unknown) {
 	let current = error;
 	for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
@@ -1257,6 +1284,8 @@ async function dashboardCheck<T>(upstream: Upstream, work: () => Promise<T>) {
 	} catch (error) {
 		if (error instanceof LocalCommandError)
 			throw new LocalCommandUnavailableError(upstream.label, error);
+		if (error instanceof UpstreamTooLargeError)
+			throw new UpstreamTooLargeCheckError(upstream.label, error);
 		const reason = upstreamUnreachable(error);
 		if (reason)
 			throw new UpstreamUnavailableError(upstream.url, reason, {
@@ -1838,11 +1867,15 @@ function createGatewayServer(
 								throw new Error("Tool unavailable or access denied");
 							await reviewedOrDenied(upstream, req.params.name, current);
 						}
-						const result = await client.callTool(
-							gated
-								? { name: tool, arguments: req.params.arguments }
-								: { ...req.params, name: tool },
+						const result = await withinCallLimits(
 							interactionOptions(),
+							(options) =>
+								client.callTool(
+									gated
+										? { name: tool, arguments: req.params.arguments }
+										: { ...req.params, name: tool },
+									options,
+								),
 						);
 						return {
 							...result,
@@ -1905,9 +1938,10 @@ function createGatewayServer(
 				"prompts/get",
 				prompt,
 				async (client) => {
-					const result = await client.getPrompt(
-						{ ...req.params, name: prompt },
+					const result = await withinCallLimits(
 						interactionOptions(),
+						(options) =>
+							client.getPrompt({ ...req.params, name: prompt }, options),
 					);
 					return {
 						...result,
@@ -1945,9 +1979,8 @@ function createGatewayServer(
 			"resources/read",
 			original,
 			async (client) => {
-				const result = await client.readResource(
-					{ ...req.params, uri: original },
-					interactionOptions(),
+				const result = await withinCallLimits(interactionOptions(), (options) =>
+					client.readResource({ ...req.params, uri: original }, options),
 				);
 				return {
 					...result,

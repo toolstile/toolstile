@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import { SdkErrorCode, SdkHttpError } from "@modelcontextprotocol/client";
 import ipaddr from "ipaddr.js";
 import { lookup, resolveDestination } from "./dns";
+import { boundResponse, upstreamLimits } from "./limits";
 import { isRedirectResponse } from "./redirects";
 import { Agent, runsOnBun, send, sendPinned } from "./transport";
 
@@ -86,6 +87,10 @@ export function destinationRefusal(error: unknown) {
 	return undefined;
 }
 const upstreamAttemptTimeout = 2_000;
+/** How long undici waits on a silent connection: its five-minute default would end a call
+ * before the call's own idle limit does. Bun sets no such limit. */
+const silentConnectionTimeout =
+	upstreamLimits.callIdleMs + upstreamLimits.answerMs;
 /** Syntax checks shared by every destination: http(s) only, no credentials, fragments or metadata hosts. */
 export async function validateHttpDestination(url: URL) {
 	const scheme = ["http:", "https:"].includes(url.protocol);
@@ -176,6 +181,8 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 	// address between validation and connection is refused there too.
 	const dispatcher = (allow: boolean, plain = false) =>
 		new Agent({
+			headersTimeout: silentConnectionTimeout,
+			bodyTimeout: silentConnectionTimeout,
 			connect: {
 				// Node's 250 ms per-address default aborts distant servers whose
 				// handshake takes slightly longer, failing every address.
@@ -291,20 +298,22 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 	};
 }
 /**
- * Send without following redirects: callers send "manual" and refuse a redirect
- * response (any 3xx but 304), cancelling its body.
+ * Sends to an upstream server: a redirect response (any 3xx but 304) is refused and its body
+ * cancelled, and what is read from any other response is bounded by `upstreamLimits`.
+ * `onTooLarge` hears of a body that passed the limit, whoever was reading it.
  */
 export async function fetchWithoutRedirects(
 	send: typeof fetch,
 	input: RequestInfo | URL,
 	init?: RequestInit,
+	onTooLarge?: Parameters<typeof boundResponse>[1],
 ): Promise<Response> {
 	const response = await send(input, { ...init, redirect: "manual" });
 	if (isRedirectResponse(response)) {
 		await response.body?.cancel().catch(() => {});
 		throw new TypeError("Upstream redirects are not permitted");
 	}
-	return response;
+	return boundResponse(response, onTooLarge);
 }
 export function validateUpstreamHeaders(
 	headers: Record<string, string>,

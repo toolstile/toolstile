@@ -38,6 +38,12 @@ server.setRequestHandler("tools/call", async (request) => {
 		writeFileSync(String(request.params.arguments?.text), String(process.pid));
 		await new Promise((resolve) => setTimeout(resolve, 600_000));
 	}
+	if (name === "large")
+		return {
+			content: [
+				{ type: "text", text: "x".repeat(request.params.arguments.bytes) },
+			],
+		};
 	return {
 		content: [
 			{

@@ -17,6 +17,7 @@ import {
 import { sha256Hex } from "./approval";
 import type { InteractionFlow } from "./continuations";
 import type { Kind, Runtime, Upstream } from "./index";
+import { upstreamLimits } from "./limits";
 import { type ReplayOptions, sessionReplay } from "./replay";
 
 export function transportResponse(response: Response) {
@@ -65,9 +66,7 @@ export function interactionOptions() {
 	if (!origin) return {};
 	return {
 		signal: origin.flow?.signal ?? origin.context.mcpReq.signal,
-		...(origin.flow
-			? { timeout: 10 * 60_000, maxTotalTimeout: 10 * 60_000 }
-			: {}),
+		timeout: upstreamLimits.answerMs,
 		onprogress: (progress: {
 			progress: number;
 			total?: number;
