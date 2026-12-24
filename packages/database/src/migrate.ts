@@ -82,29 +82,61 @@ async function record(client: Client, migration: Migration) {
 	);
 }
 
-/** Ordinary migrations: each run of consecutive pending ones commits atomically. */
-async function applyTransactional(client: Client, migrations: Migration[]) {
-	if (!migrations.length) return;
-	await client.query("BEGIN");
-	try {
-		for (const migration of migrations) {
-			if (await applied(client, migration)) continue;
-			for (const query of migration.sql)
-				if (query.trim()) await client.query(query);
-			await record(client, migration);
-		}
-		await client.query("COMMIT");
-	} catch (error) {
-		await client.query("ROLLBACK");
-		throw error;
-	}
-}
-
+type LockOptions = { lockTimeoutMs: number; attempts: number };
+const lockTimeout = ({ lockTimeoutMs }: LockOptions) =>
+	`lock_timeout = ${Math.floor(lockTimeoutMs)}`;
 const isLockTimeout = (error: unknown) =>
 	typeof error === "object" &&
 	error !== null &&
 	"code" in error &&
 	error.code === "55P03";
+/** Runs `work` again, after a growing pause, while it fails only for want of a lock. */
+async function retryLocks(options: LockOptions, work: () => Promise<void>) {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await work();
+		} catch (error) {
+			if (!isLockTimeout(error) || attempt >= options.attempts) throw error;
+			await sleep(1000 * attempt);
+		}
+	}
+}
+
+/** Ordinary migrations: each run of consecutive pending ones commits atomically. A schema
+ * change waiting for a table lock makes every later query on that table wait behind it, so
+ * each wait is bounded; the whole run then rolls back, releasing its locks, and is retried. */
+async function applyTransactional(
+	client: Client,
+	migrations: Migration[],
+	options: LockOptions,
+) {
+	if (!migrations.length) return;
+	try {
+		await retryLocks(options, async () => {
+			await client.query("BEGIN");
+			try {
+				await client.query(`SET LOCAL ${lockTimeout(options)}`);
+				for (const migration of migrations) {
+					if (await applied(client, migration)) continue;
+					for (const query of migration.sql)
+						if (query.trim()) await client.query(query);
+					await record(client, migration);
+				}
+				await client.query("COMMIT");
+			} catch (error) {
+				await client.query("ROLLBACK");
+				throw error;
+			}
+		});
+	} catch (error) {
+		if (!isLockTimeout(error)) throw error;
+		throw new Error(
+			`A database migration could not lock a table that is in use (${options.attempts} attempts). Its changes were rolled back; wait for long-running queries to finish, then run it again.`,
+			{ cause: error },
+		);
+	}
+}
+
 const notSupported = (error: unknown) =>
 	typeof error === "object" &&
 	error !== null &&
@@ -154,36 +186,28 @@ async function indexValidity(client: Client, target: IndexTarget) {
 async function applyConcurrentIndexes(
 	client: Client,
 	migration: Migration,
-	options: { lockTimeoutMs: number; attempts: number },
+	options: LockOptions,
 ) {
 	if (await applied(client, migration)) return;
 	const indexes = concurrentIndexes(migration);
-	await client.query(`SET lock_timeout = ${Math.floor(options.lockTimeoutMs)}`);
+	await client.query(`SET ${lockTimeout(options)}`);
 	try {
 		for (const target of indexes) {
 			const { name, schema, statement } = target;
 			const qualified = schema ? `"${schema}"."${name}"` : `"${name}"`;
-			for (let attempt = 1; ; attempt++) {
+			await retryLocks(options, async () => {
+				if ((await indexValidity(client, target)) === false)
+					await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${qualified}`);
 				try {
-					if ((await indexValidity(client, target)) === false)
-						await client.query(
-							`DROP INDEX CONCURRENTLY IF EXISTS ${qualified}`,
-						);
-					try {
-						await client.query(statement);
-					} catch (error) {
-						// An engine without concurrent builds takes the ordinary lock instead.
-						if (!notSupported(error)) throw error;
-						await client.query(statement.replace(/\s+CONCURRENTLY\s+/i, " "));
-					}
-					if ((await indexValidity(client, target)) !== true)
-						throw new Error(`Index "${name}" was not built`);
-					break;
+					await client.query(statement);
 				} catch (error) {
-					if (!isLockTimeout(error) || attempt >= options.attempts) throw error;
-					await sleep(1000 * attempt);
+					// An engine without concurrent builds takes the ordinary lock instead.
+					if (!notSupported(error)) throw error;
+					await client.query(statement.replace(/\s+CONCURRENTLY\s+/i, " "));
 				}
-			}
+				if ((await indexValidity(client, target)) !== true)
+					throw new Error(`Index "${name}" was not built`);
+			});
 		}
 	} finally {
 		await client.query("RESET lock_timeout");
@@ -192,13 +216,18 @@ async function applyConcurrentIndexes(
 }
 
 /** Serialize schema changes and verify the immutable journal. Ordinary migrations
- * apply in transactions; concurrent-index migrations build outside one. */
+ * apply in transactions; concurrent-index migrations build outside one. Both wait for a
+ * table lock at most `lockTimeoutMs` per attempt. */
 export async function migrateDatabaseWithLock(
 	pool: { connect(): Promise<Client> },
 	config: { migrationsFolder: string },
 	options: { lockTimeoutMs?: number; attempts?: number } = {},
 ) {
 	const migrations = readMigrationFiles(config);
+	const locks: LockOptions = {
+		lockTimeoutMs: options.lockTimeoutMs ?? 5000,
+		attempts: options.attempts ?? 5,
+	};
 	const client = await pool.connect();
 	try {
 		await lock(client);
@@ -212,14 +241,11 @@ export async function migrateDatabaseWithLock(
 					batch.push(migration);
 					continue;
 				}
-				await applyTransactional(client, batch);
+				await applyTransactional(client, batch, locks);
 				batch = [];
-				await applyConcurrentIndexes(client, migration, {
-					lockTimeoutMs: options.lockTimeoutMs ?? 5000,
-					attempts: options.attempts ?? 5,
-				});
+				await applyConcurrentIndexes(client, migration, locks);
 			}
-			await applyTransactional(client, batch);
+			await applyTransactional(client, batch, locks);
 		} finally {
 			await client.query("SELECT pg_advisory_unlock($1)", [LOCK_KEY]);
 		}

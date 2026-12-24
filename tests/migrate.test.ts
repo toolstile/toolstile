@@ -157,5 +157,104 @@ describe.each(engines)(
 				expect(await journal(pool)).toEqual([1000]);
 			},
 		);
+
+		it("bounds lock waits only inside the migration's own transaction", async () => {
+			const pool = await open();
+			await migrateDatabaseWithLock(
+				pool,
+				folder([
+					ordinary,
+					"CREATE TABLE waits AS SELECT current_setting('lock_timeout') AS value;",
+				]),
+				{ lockTimeoutMs: 1500 },
+			);
+			expect((await pool.query("SELECT value FROM waits")).rows).toEqual([
+				{ value: "1500ms" },
+			]);
+			expect((await pool.query("SHOW lock_timeout")).rows).toEqual([
+				{ lock_timeout: "0" },
+			]);
+		});
+	},
+);
+
+// Embedded storage has one connection, so nothing else can hold a lock there.
+describe.skipIf(engines.length < 2)(
+	"ordinary migrations waiting for a table lock",
+	{ timeout: 30_000 },
+	() => {
+		/** `items` read by an open transaction, and a pending migration that must lock it. */
+		async function busyTable() {
+			const { pool } = openDatabase(await engines[1][1]());
+			cleanup.push(() => pool.end());
+			await migrateDatabaseWithLock(pool, folder([ordinary]));
+			const reader = await pool.connect();
+			cleanup.push(() => reader.release());
+			await reader.query("BEGIN");
+			await reader.query("SELECT * FROM items");
+			const pending = folder([
+				ordinary,
+				"CREATE TABLE extra(id integer);",
+				"ALTER TABLE items ADD COLUMN note text;",
+			]);
+			const state = async () =>
+				(
+					await pool.query<{ extra: boolean; note: boolean; ids: number[] }>(
+						`SELECT to_regclass('extra') IS NOT NULL AS extra,
+						 EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='items' AND column_name='note') AS note,
+						 (SELECT json_agg(id::integer ORDER BY id) FROM __toolstile_migrations) AS ids`,
+					)
+				).rows[0];
+			return { pool, reader, pending, state };
+		}
+
+		it("applies once the lock is released", async () => {
+			const { pool, reader, pending, state } = await busyTable();
+			// Free the table only after an attempt has given up, so the retry does the work.
+			let rollbacks = 0;
+			const watched = {
+				async connect() {
+					const client = await pool.connect();
+					return {
+						release: client.release,
+						async query<T>(sql: string, params?: unknown[]) {
+							const result = await client.query<T>(sql, params);
+							if (sql === "ROLLBACK" && ++rollbacks === 1)
+								await reader.query("COMMIT");
+							return result;
+						},
+					};
+				},
+			};
+			await migrateDatabaseWithLock(watched, pending, {
+				lockTimeoutMs: 200,
+				attempts: 3,
+			});
+			expect(rollbacks).toBe(1);
+			expect(await state()).toEqual({
+				extra: true,
+				note: true,
+				ids: [1000, 1001, 1002],
+			});
+		});
+
+		it("fails clearly and leaves nothing applied while the lock is held", async () => {
+			const { pool, reader, pending, state } = await busyTable();
+			await expect(
+				migrateDatabaseWithLock(pool, pending, {
+					lockTimeoutMs: 200,
+					attempts: 2,
+				}),
+			).rejects.toThrow("could not lock a table that is in use (2 attempts)");
+			// The table is usable again and nothing was kept, not even the first migration.
+			expect(await state()).toEqual({ extra: false, note: false, ids: [1000] });
+			await reader.query("COMMIT");
+			await migrateDatabaseWithLock(pool, pending);
+			expect(await state()).toEqual({
+				extra: true,
+				note: true,
+				ids: [1000, 1001, 1002],
+			});
+		});
 	},
 );

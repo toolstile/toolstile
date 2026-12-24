@@ -6,7 +6,7 @@ A block always wins. Otherwise Require approval wins over Allow or full access, 
 
 When an agent invokes a gated tool, it receives an approval-required tool result containing a request identifier, expiry and review link. Open **Approvals**, inspect the agent, connection, account, destination and exact parameters, then choose **Approve once** or **Deny**. Only the connection owner can review arguments and decide. An agent credential cannot use the review API. While the page is visible, new requests appear in the list by themselves within about 10 seconds, and the count in the sidebar updates on every page within about 30 seconds.
 
-Approving does not run anything. The agent must retry the identical call. Changed arguments require a different approval; changing the selected account, credentials or rules invalidates the previous binding, and so does accepting a new definition of the tool when [tool review](tool-review.md) is on. Revoked or expired agents cannot use approvals.
+Approving does not run anything. The agent must retry the identical call. Changed arguments require a different approval; changing the selected account, credentials or rules, or what a [local command](local-operation.md#local-commands) runs (its program, arguments or environment), invalidates the previous binding, and so does accepting a new definition of the tool when [tool review](tool-review.md) is on. Revoked or expired agents cannot use approvals.
 
 ## Expiry and storage
 
