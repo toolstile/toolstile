@@ -192,35 +192,147 @@ export function isEmptyRules(rules: Rules) {
 	);
 }
 
+/** One rule set's own entry for a name; the first that applies, as the gateway decides it. */
+export function ownEntry(rules: Rules, kind: Capability, name: string) {
+	if (rules.block[kind].includes(name)) return "block";
+	if (kind === "tools" && approvals(rules).includes(name)) return "approval";
+	return rules.allow[kind].includes(name) ? "allow" : "none";
+}
+
+/** Names whose allow, block or approval membership differs between two rule sets. */
+export function changedNames(saved: Rules, draft: Rules) {
+	return capabilityKinds.flatMap((kind) =>
+		referencedNames([saved, draft], kind)
+			.filter(
+				(name) =>
+					saved.allow[kind].includes(name) !==
+						draft.allow[kind].includes(name) ||
+					saved.block[kind].includes(name) !==
+						draft.block[kind].includes(name) ||
+					(kind === "tools" &&
+						approvals(saved).includes(name) !==
+							approvals(draft).includes(name)),
+			)
+			.map((name) => ({ kind, name })),
+	);
+}
+
 /**
  * Edited entries between two rule sets: one per changed `full` flag and one per name whose
  * allow/block membership differs, so checking a blocked cell counts once.
  */
-export function countChanges(saved: Rules, draft: Rules) {
-	let count = saved.full === draft.full ? 0 : 1;
-	for (const kind of capabilityKinds) {
-		const names = new Set([
-			...saved.allow[kind],
-			...saved.block[kind],
-			...draft.allow[kind],
-			...draft.block[kind],
-		]);
-		if (kind === "tools")
-			for (const name of [...approvals(saved), ...approvals(draft)])
-				names.add(name);
-		for (const name of names)
-			if (
-				saved.allow[kind].includes(name) !== draft.allow[kind].includes(name) ||
-				saved.block[kind].includes(name) !== draft.block[kind].includes(name) ||
-				(kind === "tools" &&
-					approvals(saved).includes(name) !== approvals(draft).includes(name))
-			)
-				count++;
-	}
-	return count;
-}
+export const countChanges = (saved: Rules, draft: Rules) =>
+	(saved.full === draft.full ? 0 : 1) + changedNames(saved, draft).length;
 
 export const sameRules = (a: Rules, b: Rules) => countChanges(a, b) === 0;
+
+/** `onto` with only what an edit changed between `base` and `edited`; the rest stays as it is. */
+export function reapplyChanges(base: Rules, edited: Rules, onto: Rules): Rules {
+	const next = copyRules(onto);
+	if (base.full !== edited.full) next.full = edited.full;
+	const put = (names: string[], name: string, listed: boolean) => [
+		...names.filter((entry) => entry !== name),
+		...(listed ? [name] : []),
+	];
+	for (const { kind, name } of changedNames(base, edited)) {
+		next.allow[kind] = put(
+			next.allow[kind],
+			name,
+			edited.allow[kind].includes(name),
+		);
+		next.block[kind] = put(
+			next.block[kind],
+			name,
+			edited.block[kind].includes(name),
+		);
+		if (kind === "tools")
+			next.requireApproval = put(
+				approvals(next),
+				name,
+				approvals(edited).includes(name),
+			);
+	}
+	return compact(next);
+}
+
+/** Rules as loaded; `version` is null when nothing is stored. A save sends it back. */
+export interface StoredRules {
+	rules: Rules;
+	version: string | null;
+}
+/** One rule set's unsaved edit and the stored rules it started from. */
+export interface RulesEdit {
+	base: StoredRules;
+	rules: Rules;
+}
+/** Unsaved edits by target. */
+export type RulesEdits = Readonly<Record<string, RulesEdit>>;
+
+/** The stored rules an edit starts from. */
+export const storedRules = (
+	grant: Snapshot["allAgentGrants"][number] | undefined,
+): StoredRules => ({
+	rules: grant?.rules ?? emptyRules(),
+	version: grant ? grant.version : null,
+});
+
+/**
+ * Checks unsaved edits against newly loaded access. An edit whose stored rules changed leaves
+ * `draft`, so the editor shows the current access, and moves to `aside` until the person puts it
+ * back or discards it. An edit whose result is already stored is dropped. `stored` returns
+ * undefined for a target that is gone. Returns null when nothing moves.
+ */
+export function settleEdits(
+	draft: RulesEdits,
+	aside: RulesEdits,
+	stored: (target: string) => StoredRules | undefined,
+): { draft: RulesEdits; aside: RulesEdits } | null {
+	let moved = false;
+	const kept: Record<string, RulesEdit> = {};
+	const changed: Record<string, RulesEdit> = { ...aside };
+	for (const [target, edit] of Object.entries(draft)) {
+		const now = stored(target);
+		if (now && now.version === edit.base.version) {
+			kept[target] = edit;
+			continue;
+		}
+		moved = true;
+		if (now && sameRules(now.rules, edit.base.rules)) {
+			kept[target] = { ...edit, base: now };
+			continue;
+		}
+		const earlier = aside[target];
+		// Every earlier choice stays, whatever was stored in between, unless this edit changed the
+		// same entry; that entry then counts from where this edit found it.
+		changed[target] = earlier
+			? {
+					base: {
+						...edit.base,
+						rules: reapplyChanges(
+							edit.rules,
+							edit.base.rules,
+							earlier.base.rules,
+						),
+					},
+					rules: reapplyChanges(edit.base.rules, edit.rules, earlier.rules),
+				}
+			: edit;
+	}
+	for (const [target, edit] of Object.entries(changed)) {
+		const now = stored(target);
+		if (
+			!now ||
+			!sameRules(
+				reapplyChanges(edit.base.rules, edit.rules, now.rules),
+				now.rules,
+			)
+		)
+			continue;
+		moved = true;
+		delete changed[target];
+	}
+	return moved ? { draft: kept, aside: changed } : null;
+}
 
 /** Names any of these rule sets mention for one capability, in first-seen order. */
 function referencedNames(sets: Rules[], kind: Capability) {

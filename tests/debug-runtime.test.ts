@@ -43,8 +43,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 				})
 			).id;
 			await runtime.services.saveGrant(actor, {
-				agentId,
-				connectionId,
+				from: { agentId, connectionId, version: null },
 				rules: { ...emptyRules(), full: true },
 			});
 		});

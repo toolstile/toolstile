@@ -75,8 +75,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			});
 			for (const connectionId of [good, dead])
 				await runtime.services.saveGrant(actor, {
-					agentId: agent.id,
-					connectionId,
+					from: { agentId: agent.id, connectionId, version: null },
 					rules: { ...emptyRules(), full: true },
 				});
 			client = new Client({ name: "partial", version: "1" });

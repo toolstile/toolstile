@@ -13,6 +13,7 @@ oRPC contracts, routers and clients for the management API.
 | `./contract` | Shared input schemas and validated dashboard search parameters |
 | `./client` | Typed management, account, all-agent grant, approval and tool review clients |
 | `./server` (server) | Common, account and all-agent grant routers and the RPC HTTP handler with origin checks |
+| `./access-version` (server) | The version of a stored rule set and the check that refuses a save made from another version |
 | `./approval-contract`, `./approval-server` (server) | Tool-call approval schemas and the PostgreSQL approval store |
 | `./tool-review-contract`, `./tool-review-server` (server) | Tool definition review schemas and the PostgreSQL review store |
 | `./setup-contract`, `./setup-server` (server) | Guided setup state and its service/router |

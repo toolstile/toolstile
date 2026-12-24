@@ -23,14 +23,14 @@ import {
 	debugPayloadView,
 	debugSelectionInput,
 	debugStatusView,
+	grantInput,
 	idView,
 	mutationView,
 	nameInput,
 	RULES_INPUT_MAX_BYTES,
 	recoveryCodesView,
+	removeAllAgentGrantInput,
 	renameInput,
-	type rules,
-	rulesInput,
 	type Snapshot,
 	snapshotView,
 	toolTestInput,
@@ -94,14 +94,8 @@ export interface Services {
 	renameAgent(actor: Actor, input: z.infer<typeof renameInput>): Promise<void>;
 	revokeAgent(actor: Actor, id: string): Promise<void>;
 	revokeDevice(actor: Actor, id: string): Promise<void>;
-	saveGrant(
-		actor: Actor,
-		input: {
-			agentId: string;
-			connectionId: string;
-			rules: z.infer<typeof rules>;
-		},
-	): Promise<void>;
+	/** Refuses with `requireAccessVersion` when the stored rules are not at `from.version`. */
+	saveGrant(actor: Actor, input: z.infer<typeof grantInput>): Promise<void>;
 	verify(
 		actor: Actor,
 		id: string,
@@ -113,12 +107,16 @@ export interface AccountServices {
 	rotateRecoveryCodes(actor: Actor): Promise<{ codes: string[] }>;
 	deleteAccount(actor: Actor): Promise<{ purgeAfter: string }>;
 }
+/** Both refuse with `requireAccessVersion` when the stored rules are not at `from.version`. */
 export interface AllAgentGrantServices {
 	saveAllAgentGrant(
 		actor: Actor,
 		input: z.infer<typeof allAgentGrantInput>,
 	): Promise<void>;
-	removeAllAgentGrant(actor: Actor, connectionId: string): Promise<void>;
+	removeAllAgentGrant(
+		actor: Actor,
+		input: z.infer<typeof removeAllAgentGrantInput>,
+	): Promise<void>;
 }
 export interface ApiContext {
 	actor: Actor;
@@ -249,13 +247,7 @@ export function createCommonRouter() {
 				return { ok: true };
 			}),
 		saveGrant: procedure
-			.input(
-				z.object({
-					agentId: z.string(),
-					connectionId: z.string(),
-					rules: rulesInput,
-				}),
-			)
+			.input(grantInput)
 			.output(mutationView)
 			.handler(async ({ context, input }) => {
 				await context.services.saveGrant(context.actor, input);
@@ -304,13 +296,10 @@ export function createAllAgentGrantRouter() {
 				return { ok: true };
 			}),
 		removeAllAgentGrant: procedure
-			.input(z.object({ connectionId: z.string().min(1) }))
+			.input(removeAllAgentGrantInput)
 			.output(mutationView)
 			.handler(async ({ context, input }) => {
-				await context.services.removeAllAgentGrant(
-					context.actor,
-					input.connectionId,
-				);
+				await context.services.removeAllAgentGrant(context.actor, input);
 				return { ok: true };
 			}),
 	};

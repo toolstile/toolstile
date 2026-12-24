@@ -70,8 +70,7 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			expect((await setup.setupStatus()).agentId).toBe(agent.id);
 
 			await api().saveGrant({
-				agentId: agent.id,
-				connectionId: conn.id,
+				from: { agentId: agent.id, connectionId: conn.id, version: null },
 				rules: {
 					full: false,
 					allow: { tools: ["read_docs"], resources: [], prompts: [] },

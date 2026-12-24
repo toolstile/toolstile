@@ -8,15 +8,15 @@ GitHub sign-in is enabled by `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`; its 
 
 The application exposes these endpoints under `/api/auth`. POST requests require an `Origin` header matching `BETTER_AUTH_URL`.
 
-| Endpoint | Input | Response |
-| --- | --- | --- |
-| `GET account-options` | Invitation cookie, when present | `{providers, emailRecovery, invitation}`; `invitation` is `null` or `{email: string \| null}` |
-| `GET accept-invitation/<token>` | Operator-issued link | Stores an HttpOnly, SameSite=Lax invitation cookie and redirects to `/auth/sign-up`; unavailable links return 400 |
-| `POST sign-up/email` | `{name, password, email?}` with invitation cookie, or `invitationToken` in the body | Better Auth signup response; email-free signup returns a generated `user.email` login identifier that the user must save |
-| `POST sign-in/social` | `{provider, callbackURL, additionalData?: {invitationToken}}` | Better Auth authorization URL; an invitation cookie is forwarded into protected OAuth state |
-| `POST link-social` | Better Auth `{provider, callbackURL}`, authenticated | Links a configured provider to the current account |
-| `POST recover-account` | `{identifier, code, password}` | `{ok:true}` or status 400 with `{message}` |
-| `POST request-account-recovery` | `{identifier}` | Always `{ok:true}`; queues recovery only for an eligible account with a verified email and configured delivery |
+| Endpoint                        | Input                                                                               | Response                                                                                                                 |
+| ------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET account-options`           | Invitation cookie, when present                                                     | `{providers, emailRecovery, invitation}`; `invitation` is `null` or `{email: string \| null}`                            |
+| `GET accept-invitation/<token>` | Operator-issued link                                                                | Stores an HttpOnly, SameSite=Lax invitation cookie and redirects to `/auth/sign-up`; unavailable links return 400        |
+| `POST sign-up/email`            | `{name, password, email?}` with invitation cookie, or `invitationToken` in the body | Better Auth signup response; email-free signup returns a generated `user.email` login identifier that the user must save |
+| `POST sign-in/social`           | `{provider, callbackURL, additionalData?: {invitationToken}}`                       | Better Auth authorization URL; an invitation cookie is forwarded into protected OAuth state                              |
+| `POST link-social`              | Better Auth `{provider, callbackURL}`, authenticated                                | Links a configured provider to the current account                                                                       |
+| `POST recover-account`          | `{identifier, code, password}`                                                      | `{ok:true}` or status 400 with `{message}`                                                                               |
+| `POST request-account-recovery` | `{identifier}`                                                                      | Always `{ok:true}`; queues recovery only for an eligible account with a verified email and configured delivery           |
 
 Passwords contain 12–128 characters. Invitations expire and are consumed once. A social registration requires a provider-verified email; an invitation addressed to an email must match that identity. Returning linked social identities need no further invitation.
 
@@ -28,17 +28,17 @@ Recovery codes contain 192 random bits, are stored as digests, and can each be r
 
 `createCliHttpHandler` serves `/api/cli/*`. Except for `lookup`, `approve` and `deny`, requests carry that session token as `Authorization: Bearer <token>`. Only these routes accept it: the handler re-signs it into a session cookie, so Better Auth's routes and the dashboard API still require a browser cookie. Responses are `Cache-Control: no-store`; failures return `{message}` with the status (400 invalid input or code, 401 not signed in, 403 refused, 404 not found or another account's agent, 408 or 413 for a stalled or oversized body, 429 too many lookups).
 
-| Endpoint | Input | Response |
-| --- | --- | --- |
-| `POST lookup` | Browser session cookie, same `Origin`; `{userCode}` | `{status}` (`pending`, `approved` or `denied`) for a code bound to this account, binding it if it is pending and unbound; 400 for any other code, 429 over the account's limit |
-| `POST approve` | Browser session cookie, same `Origin`; `{userCode, deviceName}` | `{device: {id, label}}`: the account's device with that name (any case), or a new one, named in the same transaction that approves a pending code bound to this account; a refused approval changes nothing |
-| `POST deny` | Browser session cookie, same `Origin`; `{userCode}` | 204 when a pending code bound to this account was denied; 400 otherwise, leaving the code unchanged |
-| `GET account` | Bearer | `{email, name, expiresAt, device, mcpUrl, edition, workspaces}`; `device` is the one named at approval, or `null`; the self-hosted application returns `edition: "self-hosted"` and `workspaces: []` |
-| `POST sign-out` | Bearer | 204; deletes only this session |
-| `POST device` | Bearer; `{label, id?, rename?}` | `{id, label}`: the device `id` while it is the caller's and not revoked (renamed when `rename` is true), otherwise a new device |
-| `GET agents?deviceId=` | Bearer | `{agents: [{id, label}]}`: the caller's live agents on that device |
-| `POST agents` | Bearer; `{deviceId, label}` | 201 `{id, label, token}`: a token agent (`ts_`, no expiry) on the caller's device, with no grants; the token is shown once |
-| `DELETE agents/<id>` | Bearer | 204; revokes the caller's agent |
+| Endpoint               | Input                                                           | Response                                                                                                                                                                                                    |
+| ---------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST lookup`          | Browser session cookie, same `Origin`; `{userCode}`             | `{status}` (`pending`, `approved` or `denied`) for a code bound to this account, binding it if it is pending and unbound; 400 for any other code, 429 over the account's limit                              |
+| `POST approve`         | Browser session cookie, same `Origin`; `{userCode, deviceName}` | `{device: {id, label}}`: the account's device with that name (any case), or a new one, named in the same transaction that approves a pending code bound to this account; a refused approval changes nothing |
+| `POST deny`            | Browser session cookie, same `Origin`; `{userCode}`             | 204 when a pending code bound to this account was denied; 400 otherwise, leaving the code unchanged                                                                                                         |
+| `GET account`          | Bearer                                                          | `{email, name, expiresAt, device, mcpUrl, edition, workspaces}`; `device` is the one named at approval, or `null`; the self-hosted application returns `edition: "self-hosted"` and `workspaces: []`        |
+| `POST sign-out`        | Bearer                                                          | 204; deletes only this session                                                                                                                                                                              |
+| `POST device`          | Bearer; `{label, id?, rename?}`                                 | `{id, label}`: the device `id` while it is the caller's and not revoked (renamed when `rename` is true), otherwise a new device                                                                             |
+| `GET agents?deviceId=` | Bearer                                                          | `{agents: [{id, label}]}`: the caller's live agents on that device                                                                                                                                          |
+| `POST agents`          | Bearer; `{deviceId, label}`                                     | 201 `{id, label, token}`: a token agent (`ts_`, no expiry) on the caller's device, with no grants; the token is shown once                                                                                  |
+| `DELETE agents/<id>`   | Bearer                                                          | 204; revokes the caller's agent                                                                                                                                                                             |
 
 Labels are 1–100 characters after control characters are removed. The self-hosted application ignores `workspaceId`, which clients written for other servers may send.
 
@@ -70,7 +70,7 @@ vp exec tsx --env-file-if-exists=.env src/server/account-cli.ts purge
 
 ## All-agent grants
 
-`saveAllAgentGrant({connectionId,rules})` grants one owned connection to all current and future agents of the same user. `removeAllAgentGrant({connectionId})` removes that grant. Snapshots expose these rules in `allAgentGrants`; they are resolved during discovery and each admission, without copying grants into future agent records. A block in either a per-agent rule or an all-agent rule defeats every allow/full-access rule. Changes invalidate active sessions for the affected agents so cached streams cannot keep stale access.
+`saveAllAgentGrant({from:{connectionId,version},rules})` grants one owned connection to all current and future agents of the same user. `removeAllAgentGrant({from:{connectionId,version}})` removes that grant. `version` is the one the snapshot gave for the rules the edit started from, or null when none were stored; if the stored rules differ by then, the call fails with `CONFLICT` and changes nothing. `saveGrant({from:{agentId,connectionId,version},rules})` works the same way. Snapshots expose these rules in `allAgentGrants`; they are resolved during discovery and each admission, without copying grants into future agent records. A block in either a per-agent rule or an all-agent rule defeats every allow/full-access rule. Changes invalidate active sessions for the affected agents so cached streams cannot keep stale access.
 
 ## Upstream refresh coordination
 
@@ -82,12 +82,12 @@ The pending marker is committed before the external token exchange. Successful p
 
 What a failed refresh does depends on whether the provider may have used the refresh token:
 
-| Outcome | Result |
-| --- | --- |
+| Outcome                                                                                                                                             | Result                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Name lookup failed, no connection opened (refused, unreachable or connection timeout), certificate rejected, or address refused by network settings | The request was never sent. The account stays connected, the call fails with "Retry the request later" and the next call refreshes again |
-| HTTP 429, or any error response with the OAuth code `temporarily_unavailable` | The provider says it did not process the request. Same as above |
-| Any other 5xx | Sign in again |
-| Connection lost or timed out after it opened, redirect or unreadable response | Sign in again |
-| Any other error response, such as `invalid_grant` | Sign in again |
+| HTTP 429, or any error response with the OAuth code `temporarily_unavailable`                                                                       | The provider says it did not process the request. Same as above                                                                          |
+| Any other 5xx                                                                                                                                       | Sign in again                                                                                                                            |
+| Connection lost or timed out after it opened, redirect or unreadable response                                                                       | Sign in again                                                                                                                            |
+| Any other error response, such as `invalid_grant`                                                                                                   | Sign in again                                                                                                                            |
 
 A 5xx status alone does not show whether the refresh token was replaced. A 500 can follow a completed rotation, and proxies send 502, 503 and 504 when the server behind them stops answering after it received the request, sometimes with `Retry-After`. Sending a replaced refresh token again can make a provider revoke the whole sign-in. So a 5xx is retried only when its body carries the authorization server's own `temporarily_unavailable` error. On Bun, a server that silently drops connection attempts can end as a plain timeout, which also needs a new sign-in.

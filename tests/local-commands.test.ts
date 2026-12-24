@@ -203,8 +203,7 @@ describe("local commands in local mode", () => {
 			expiresInDays: 1,
 		});
 		await api("operator").saveGrant({
-			agentId: ag.id,
-			connectionId: added.body.id,
+			from: { agentId: ag.id, connectionId: added.body.id, version: null },
 			rules: {
 				full: false,
 				allow: { tools: ["echo"], resources: [], prompts: [] },

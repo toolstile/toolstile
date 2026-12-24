@@ -162,7 +162,10 @@ it.each([
 		};
 		expect(rulesInput.safeParse(rules).success).toBe(true);
 		const body = JSON.stringify({
-			json: { agentId: "agent", connectionId: "connection", rules },
+			json: {
+				from: { agentId: "agent", connectionId: "connection", version: null },
+				rules,
+			},
 		});
 		expect(new TextEncoder().encode(body).byteLength).toBeLessThanOrEqual(
 			RULES_INPUT_MAX_BYTES,
@@ -394,8 +397,7 @@ it("enforces MCP bearer expiry, origin, ingress rejection, and specific RPC vali
 		expect(
 			(
 				await call("saveGrant", {
-					agentId: "a",
-					connectionId: "c",
+					from: { agentId: "a", connectionId: "c", version: null },
 					rules: {
 						full: false,
 						allow: { tools: [" padded"], resources: [], prompts: [] },
@@ -404,6 +406,21 @@ it("enforces MCP bearer expiry, origin, ingress rejection, and specific RPC vali
 				})
 			).status,
 		).toBe(400);
+		// A save that does not say which access it started from.
+		expect(
+			await call("saveGrant", {
+				agentId: "a",
+				connectionId: "c",
+				rules: {
+					full: false,
+					allow: { tools: [], resources: [], prompts: [] },
+					block: { tools: [], resources: [], prompts: [] },
+				},
+			}),
+		).toEqual({
+			status: 400,
+			message: "Reload the page, then make this access change again.",
+		});
 	} finally {
 		warn.mockRestore();
 	}

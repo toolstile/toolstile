@@ -1,3 +1,8 @@
+import {
+	allAgentGrantInput,
+	grantInput,
+	removeAllAgentGrantInput,
+} from "@toolstile/api/contract";
 import type {
 	AccountClient,
 	AllAgentGrantClient,
@@ -241,7 +246,7 @@ describe("management response boundaries", () => {
 		});
 		expect(
 			await caps.saveAllAgentGrant({
-				connectionId: "connection",
+				from: { connectionId: "connection", version: null },
 				rules: emptyRules(),
 			}),
 		).toEqual({ ok: true });
@@ -264,6 +269,29 @@ describe("management response boundaries", () => {
 			{ prefix: "/api/rpc", context: { actor, services } },
 		);
 		expect(res.matched).toBe(false);
+	});
+
+	it("keeps access saves from passing between versions that disagree on the stored access", () => {
+		const target = { agentId: "agent", connectionId: "connection" };
+		const saves = [
+			[grantInput, target],
+			[allAgentGrantInput, target],
+			[removeAllAgentGrantInput, target],
+		] as const;
+		for (const [input, from] of saves) {
+			const body = { from: { ...from, version: null }, rules: emptyRules() };
+			expect(input.safeParse(body).success).toBe(true);
+			// A page from before versions sends the target beside the rules.
+			for (const old of [
+				{ ...from, rules: emptyRules() },
+				{ ...body, from },
+			])
+				expect(input.safeParse(old).error?.issues[0].message).toBe(
+					"Reload the page, then make this access change again.",
+				);
+			// A server from before versions needs the target there, so it refuses a newer page.
+			expect(body).not.toHaveProperty("connectionId");
+		}
 	});
 
 	it("derives activity origin and forwards AbortSignal to server checks", async () => {

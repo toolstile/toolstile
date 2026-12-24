@@ -74,6 +74,7 @@ const granted = () =>
 			{
 				agentId: "a",
 				connectionId: "c1",
+				version: "v1",
 				rules: {
 					...emptyRules(),
 					allow: { ...emptyRules().allow, tools: ["ask_wiki_question"] },
@@ -399,6 +400,7 @@ describe("guided setup access from host sources", () => {
 		allAgentGrants: [
 			{
 				connectionId: "c1",
+				version: "v1",
 				rules: { ...emptyRules(), allow: tools("list") },
 			},
 		],

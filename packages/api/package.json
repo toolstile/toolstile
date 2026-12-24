@@ -10,6 +10,10 @@
       "browser": null,
       "default": "./src/server.ts"
     },
+    "./access-version": {
+      "browser": null,
+      "default": "./src/access-version.ts"
+    },
     "./approval-contract": "./src/approval-contract.ts",
     "./approval-server": {
       "browser": null,

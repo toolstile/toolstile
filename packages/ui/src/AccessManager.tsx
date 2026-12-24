@@ -44,6 +44,7 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { AccessChangedNotice, useAccessEdits } from "./AccessEdits";
 import { AgentMark } from "./AgentMark";
 import {
 	type AccessSource,
@@ -55,15 +56,14 @@ import {
 	capabilityRows,
 	cellState,
 	countChanges,
-	emptyRules,
 	groupSources,
 	isEmptyRules,
 	mergeRules,
-	sameRules,
 	setFull,
 	sourceNames,
 	sourceSummary,
 	sourcesFor,
+	storedRules,
 	toggleCell,
 	toggleCells,
 } from "./access-rules";
@@ -822,12 +822,6 @@ function useAccessDirty(
 	}, [dirty]);
 }
 
-type PendingGrant = {
-	agentId: string;
-	connectionId: string;
-	before: Rules;
-	rules: Rules;
-};
 type BulkProps = Pick<
 	Parameters<typeof AccessManager>[0],
 	| "api"
@@ -863,11 +857,32 @@ function BulkAccess({
 	reload,
 	onDirtyChange,
 }: BulkProps) {
-	const [draft, setDraft] = useState(() => new Map<string, PendingGrant>());
 	const [partial, setPartial] = useState(0);
+	const headingRef = useRef<HTMLHeadingElement>(null);
 	const phone = usePhone();
-	const dirty = draft.size > 0;
-	useAccessDirty(dirty, onDirtyChange);
+	const pair = (connectionId: string, agentId: string) =>
+		JSON.stringify([connectionId, agentId]);
+	const grants = new Map(
+		data.grants.map((g) => [pair(g.connectionId, g.agentId), g]),
+	);
+	/** The selected pairs; one that is gone can no longer be edited. */
+	const pairs = new Map(
+		connections.flatMap((connection) =>
+			agents.map((agent) => [
+				pair(connection.id, agent.id),
+				{ agent, connection },
+			]),
+		),
+	);
+	const stored = (id: string) =>
+		pairs.has(id) ? storedRules(grants.get(id)) : undefined;
+	const edits = useAccessEdits(stored);
+	const { draft } = edits;
+	const draftCount = Object.keys(draft).length;
+	const dirty = draftCount > 0;
+	// The count belongs to the edits still waiting; without any it is over.
+	if (partial && !dirty) setPartial(0);
+	useAccessDirty(dirty || Object.keys(edits.aside).length > 0, onDirtyChange);
 	useEffect(() => {
 		for (const c of connections)
 			if (!catalogs[c.id] && c.canCheckTools !== false)
@@ -875,11 +890,6 @@ function BulkAccess({
 	}, [connections, catalogs, loadCatalog]);
 	const kind = view.capability ?? "tools";
 	const needle = view.query?.trim().toLowerCase() ?? "";
-	const pair = (connectionId: string, agentId: string) =>
-		JSON.stringify([connectionId, agentId]);
-	const grants = new Map(
-		data.grants.map((g) => [pair(g.connectionId, g.agentId), g.rules]),
-	);
 	const targets = connections.map((c) => {
 		const catalog = catalogs[c.id];
 		const everyoneRules = data.allAgentGrants.find(
@@ -887,13 +897,11 @@ function BulkAccess({
 		)?.rules;
 		const entries = agents.map((a) => {
 			const id = pair(c.id, a.id);
-			const before = grants.get(id) ?? emptyRules();
+			const before = storedRules(grants.get(id)).rules;
 			return {
 				id,
-				agentId: a.id,
-				connectionId: c.id,
 				before,
-				rules: draft.get(id)?.rules ?? before,
+				rules: draft[id]?.rules ?? before,
 				/** What applies besides this grant. Edits read it; it is never staged. */
 				inherited: mergeRules([
 					...(everyoneRules ? [everyoneRules] : []),
@@ -918,11 +926,6 @@ function BulkAccess({
 				: [];
 		return { c, entries, added, catalog, rows, descriptions };
 	});
-	const valid = new Set(targets.flatMap((t) => t.entries.map((e) => e.id)));
-	const stale = Array.from(draft).some(
-		([id, g]) =>
-			!valid.has(id) || !sameRules(g.before, grants.get(id) ?? emptyRules()),
-	);
 	const allReady = targets.every((t) => t.catalog?.status === "ready");
 	const count = targets.reduce((n, t) => n + t.rows.length, 0);
 	const context =
@@ -934,11 +937,9 @@ function BulkAccess({
 		groups: Target[],
 		mode: "allow" | "approval" | "clear" | "full" | "limited",
 	) {
-		const next = new Map(draft);
-		for (const { entries, rows } of groups) {
-			for (const entry of entries) {
-				const { id, rules: current, inherited, ...identity } = entry;
-				const rules =
+		for (const { entries, rows } of groups)
+			for (const { id, inherited } of entries)
+				edits.edit(id, (current) =>
 					mode === "full" || mode === "limited"
 						? setFull(current, mode === "full")
 						: mode === "approval"
@@ -949,36 +950,30 @@ function BulkAccess({
 									rows,
 									mode === "allow",
 									inherited,
-								);
-				if (sameRules(rules, entry.before)) next.delete(id);
-				else next.set(id, { ...identity, rules });
-			}
-		}
-		setDraft(next);
-		if (!next.size) setPartial(0);
+								),
+				);
 	}
 	async function persist() {
-		if (stale || !dirty) return;
-		const saved = await save(async () => {
-			const remaining = new Map(draft);
-			try {
-				for (const [id, { agentId, connectionId, rules }] of draft) {
-					await api.saveGrant({ agentId, connectionId, rules });
-					remaining.delete(id);
-				}
-			} catch (error) {
-				setDraft(remaining);
-				setPartial((previous) => previous + draft.size - remaining.size);
-				await reload().catch(() => undefined);
-				throw error;
-			}
-		}, "Access saved for " + context);
-		if (saved) {
-			setDraft(new Map());
-			setPartial(0);
-		}
+		if (!dirty) return;
+		const { done, saved } = await edits.save(
+			(work) => save(work, "Access saved for " + context),
+			async (id, { base, rules }) => {
+				const target = pairs.get(id);
+				if (target)
+					await api.saveGrant({
+						from: {
+							agentId: target.agent.id,
+							connectionId: target.connection.id,
+							version: base.version,
+						},
+						rules,
+					});
+			},
+			reload,
+		);
+		setPartial(done ? 0 : partial + saved);
 	}
-	const blocked = busy || stale || !agents.length || !connections.length;
+	const blocked = busy || !agents.length || !connections.length;
 	const bar = (
 		<section
 			aria-label="Unsaved access changes"
@@ -986,7 +981,7 @@ function BulkAccess({
 		>
 			<p aria-live="polite" {...stylex.props(styles.saveText)}>
 				{partial ? partial + " already saved. " : ""}
-				{plural(draft.size, "grant")} not saved · {context}
+				{plural(draftCount, "grant")} not saved · {context}
 			</p>
 			<div {...stylex.props(styles.saveActions)}>
 				<button
@@ -994,7 +989,7 @@ function BulkAccess({
 					disabled={busy}
 					{...stylex.props(controls.button, controls.small, controls.quiet)}
 					onClick={() => {
-						setDraft(new Map());
+						edits.discard();
 						setPartial(0);
 					}}
 				>
@@ -1015,8 +1010,27 @@ function BulkAccess({
 		<div {...stylex.props(styles.access)}>
 			<section aria-label="Bulk access" {...stylex.props(styles.panel)}>
 				<header {...stylex.props(styles.panelHeader)}>
+					<h2
+						ref={headingRef}
+						tabIndex={-1}
+						{...stylex.props(layout.visuallyHidden)}
+					>
+						Bulk access
+					</h2>
 					<div {...stylex.props(styles.panelHeaderMain)}>{scope}</div>
 				</header>
+				<AccessChangedNotice
+					edits={edits}
+					stored={stored}
+					targetLabel={(id) => {
+						const target = pairs.get(id);
+						return target
+							? `${target.agent.label} on ${target.connection.label}`
+							: "No longer listed";
+					}}
+					busy={busy}
+					onDone={() => headingRef.current?.focus({ preventScroll: true })}
+				/>
 				<div {...stylex.props(styles.defaultBand)}>
 					<div>
 						<strong>{context}</strong>
@@ -1074,7 +1088,7 @@ function BulkAccess({
 					/>
 				</div>
 				<div {...stylex.props(styles.agentMain)}>
-					{stale || !connections.length || !agents.length ? (
+					{!connections.length || !agents.length ? (
 						<Notice tone="error">
 							The selected agents or connections changed. Discard any pending
 							changes and select again.
@@ -1117,7 +1131,7 @@ function BulkAccess({
 								const loading =
 									catalog?.status === "loading" ||
 									(!catalog && c.canCheckTools !== false);
-								const changed = entries.filter((e) => draft.has(e.id));
+								const changed = entries.filter((e) => e.id in draft);
 								const full = entries.filter(
 									(e) => e.rules.full || e.inherited?.full,
 								).length;
@@ -1305,8 +1319,6 @@ function ServerAccess({
 
 	const kind: Capability = view.capability ?? "tools";
 	const query = view.query ?? "";
-	/** Edited rule sets by column; a column matching its saved rules is dropped. */
-	const [draft, setDraft] = useState<Record<string, Rules>>({});
 	/** Names typed in by hand, shown as rows until the page is left. */
 	const [added, setAdded] = useState<Record<Capability, string[]>>(noRows);
 	const focusHash = typeof window === "undefined" ? "" : window.location.hash;
@@ -1324,15 +1336,6 @@ function ServerAccess({
 	const [rowFeedback, setRowFeedback] = useState("");
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const revealName = useRef<string | null>(null);
-	const saved = (column: string) =>
-		(column === everyoneColumn
-			? data.allAgentGrants.find((grant) => grant.connectionId === server.id)
-			: data.grants.find(
-					(grant) =>
-						grant.agentId === column && grant.connectionId === server.id,
-				)
-		)?.rules ?? emptyRules();
-	const current = (column: string) => draft[column] ?? saved(column);
 	const columns: Column[] = [
 		...(everyone ? [{ id: everyoneColumn, label: "Everyone" }] : []),
 		...groups.flatMap(({ device, agents }) =>
@@ -1344,6 +1347,22 @@ function ServerAccess({
 			})),
 		),
 	];
+	const storedFor = (column: string) =>
+		storedRules(
+			column === everyoneColumn
+				? data.allAgentGrants.find((grant) => grant.connectionId === server.id)
+				: data.grants.find(
+						(grant) =>
+							grant.agentId === column && grant.connectionId === server.id,
+					),
+		);
+	const stored = (column: string) =>
+		columns.some(({ id }) => id === column) ? storedFor(column) : undefined;
+	const saved = (column: string) => storedFor(column).rules;
+	/** Edited rule sets by column; a column matching its saved rules is dropped. */
+	const edits = useAccessEdits(stored);
+	const { draft, edit } = edits;
+	const current = (column: string) => draft[column]?.rules ?? saved(column);
 	const columnSources = (column: string) =>
 		sourcesFor(sources, column, server.id);
 	// Agent cells inherit from the Everyone column, including its unsaved edits, and from the
@@ -1357,19 +1376,10 @@ function ServerAccess({
 			...columnSources(column).map((source) => source.rules),
 		]);
 	};
-	const changes = Object.entries(draft).reduce(
-		(total, [column, rules]) => total + countChanges(saved(column), rules),
+	const changes = Object.values(draft).reduce(
+		(total, { base, rules }) => total + countChanges(base.rules, rules),
 		0,
 	);
-	function edit(column: string, change: (rules: Rules) => Rules) {
-		setDraft((previous) => {
-			const next = change(previous[column] ?? saved(column));
-			const { [column]: _replaced, ...rest } = previous;
-			return sameRules(next, saved(column))
-				? rest
-				: { ...rest, [column]: next };
-		});
-	}
 	const catalogData = catalog?.data;
 	const descriptions = useMemo(
 		() =>
@@ -1415,7 +1425,7 @@ function ServerAccess({
 		0,
 	);
 	const dirty = changes > 0 || unsavedCount > 0;
-	useAccessDirty(dirty, onDirtyChange);
+	useAccessDirty(dirty || Object.keys(edits.aside).length > 0, onDirtyChange);
 	const rowsFor = (capability: Capability) =>
 		capabilityRows(
 			capability,
@@ -1500,46 +1510,29 @@ function ServerAccess({
 		setApplied({ ...result, column: column.id, name: starter.name });
 	}
 	function discard() {
-		setDraft({});
+		edits.discard();
 		setAdded(noRows());
 		setRowFeedback("");
 		setApplied(null);
 		headingRef.current?.focus({ preventScroll: true });
 	}
 	async function saveDraft() {
-		const pending = Object.entries(draft).filter(
-			([column, rules]) => countChanges(saved(column), rules) > 0,
+		const { done } = await edits.save(
+			(work) => save(work, `Access saved for ${server.label}`),
+			async (column, { base, rules }) => {
+				const from = { connectionId: server.id, version: base.version };
+				if (column !== everyoneColumn)
+					await api.saveGrant({
+						from: { ...from, agentId: column },
+						rules,
+					});
+				else if (!isEmptyRules(rules))
+					await everyone?.saveAllAgentGrant({ from, rules });
+				else await everyone?.removeAllAgentGrant({ from });
+			},
+			reload,
 		);
-		const done = await save(async () => {
-			try {
-				for (const [column, rules] of pending) {
-					if (column !== everyoneColumn)
-						await api.saveGrant({
-							agentId: column,
-							connectionId: server.id,
-							rules,
-						});
-					else if (!everyone) continue;
-					else if (!isEmptyRules(rules))
-						await everyone.saveAllAgentGrant({
-							connectionId: server.id,
-							rules,
-						});
-					else if (
-						data.allAgentGrants.some(
-							(grant) => grant.connectionId === server.id,
-						)
-					)
-						await everyone.removeAllAgentGrant({ connectionId: server.id });
-				}
-			} catch (error) {
-				// Show whatever was saved before the failure; the rest stays in the draft.
-				await reload().catch(() => undefined);
-				throw error;
-			}
-		}, `Access saved for ${server.label}`);
 		if (done) {
-			setDraft({});
 			setApplied(null);
 			headingRef.current?.focus({ preventScroll: true });
 		}
@@ -2128,6 +2121,18 @@ function ServerAccess({
 						) : null}
 					</div>
 				</header>
+				<AccessChangedNotice
+					edits={edits}
+					stored={stored}
+					targetLabel={(id) => {
+						const column = columns.find((column) => column.id === id);
+						return column?.device
+							? `${column.label} on ${column.device.label}`
+							: (column?.label ?? "No longer listed");
+					}}
+					busy={busy}
+					onDone={() => headingRef.current?.focus({ preventScroll: true })}
+				/>
 				{failed ? (
 					<div {...stylex.props(styles.catalogError)}>
 						<Notice tone="error">
@@ -2221,7 +2226,12 @@ function ServerAccess({
 						starters={
 							kind === "tools" && !catalogPending && !failed ? starters : []
 						}
-						applied={applied?.column === selected.id ? applied : null}
+						applied={
+							applied?.column === selected.id &&
+							!(applied.column in edits.aside)
+								? applied
+								: null
+						}
 						onApplyStarter={(starter) => applyStarterTo(selected, starter)}
 						addForm={addForm}
 						addPending={!!addName}
