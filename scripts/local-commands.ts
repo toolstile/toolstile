@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import {
 	grantOperator,
 	inviteUser,
+	resetPassword,
 } from "../apps/web/scripts/admin-operations";
 import { isDraining } from "../apps/web/src/server/lifecycle";
 import {
@@ -34,6 +35,7 @@ const commands = [
 	"start",
 	"bootstrap",
 	"operator",
+	"reset-password",
 	"backup",
 	"restore",
 	"version",
@@ -93,6 +95,10 @@ export async function runLocal(args: string[], runtime: LocalRuntime) {
 		await runtime.startServer();
 		if (local && (await listening(origin)))
 			console.log(startMessage(origin, setup));
+	} else if (command === "reset-password") {
+		if (!argument?.includes("@"))
+			throw new Error(`Usage: ${runtime.name} ${command} email@example.com`);
+		await withDatabase((pool) => resetPassword(pool, argument));
 	} else if (command === "bootstrap" || command === "operator") {
 		if (!argument?.includes("@"))
 			throw new Error(`Usage: ${runtime.name} ${command} email@example.com`);

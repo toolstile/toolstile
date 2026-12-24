@@ -126,6 +126,20 @@ try {
 	let cookie = cookieHeader(signup);
 	const api = createClient(`${origin}/api/rpc`, () => ({ cookie, origin }));
 	await compose("run", "--rm", "--no-deps", "app", "operator", email);
+	const reset = (address) =>
+		exec("docker", [
+			"exec",
+			cid,
+			"/app/entrypoint.sh",
+			"reset-password",
+			address,
+		]);
+	await assert.rejects(
+		reset("nobody@test.invalid"),
+		/No account uses nobody@test\.invalid/,
+	);
+	// The new password is asked for on a terminal, and there is none here.
+	await assert.rejects(reset(email), /Run this command in a terminal/);
 	const device = await api.addDevice({ label: "Container device" });
 	const agent = await api.addAgent({
 		label: "Container agent",

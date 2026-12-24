@@ -43,6 +43,18 @@ docker compose run --rm --no-deps app operator you@example.com
 
 Invitation output is a credential: do not retain it in shared logs. The admin commands require database access and are privileged operator actions. Ordinary startup never creates accounts or changes registration policy.
 
+## Forgotten password
+
+Someone with a saved recovery code can use **Recover account** on the sign-in page. Otherwise, whoever runs the server sets a new password while the app is running:
+
+```sh
+docker compose exec app /app/entrypoint.sh reset-password you@example.com
+```
+
+If the app is not running, use `docker compose run --rm --no-deps app reset-password you@example.com`. Use the email the account signs in with.
+
+It asks for the new password twice without showing it, so the password never reaches your shell history, the process list or a log. It must run in an interactive terminal and refuses to run without one. The reset signs out every browser and removes the account's recovery codes and any other sign-in method, such as Google or GitHub. Agents and command-line sign-ins keep working unless you answer `y` when it asks to disconnect them. Connections and access rules stay as they are, and the reset is recorded in the instance's account audit.
+
 ## HTTPS and reverse proxy
 
 The default host binding is `127.0.0.1:3000`; terminate TLS at a host reverse proxy and firewall direct access. Set `TOOLSTILE_PORT` if another host port is needed. A containerized proxy must share a deliberate Docker network and connect to `app:3000`; its loopback is not the host's loopback. Do not expose the app on the LAN until HTTPS and access controls are configured. Match `BETTER_AUTH_URL` exactly to the externally visible origin, including a nondefault port if used.
@@ -64,7 +76,7 @@ location / {
 }
 ```
 
-Manage certificates and HTTP-to-HTTPS redirection in that proxy. Preserve methods GET/POST/DELETE, cookies, authorization, Origin, `Mcp-Session-Id`, `MCP-Protocol-Version`, `Last-Event-ID`, streaming content types and exact query bytes. Do not add caching, body rewriting, redirects or browser challenges to MCP/OAuth routes. Keep proxy timeouts above the intended SSE lifetime and test reconnect. Configure only trusted forwarding headers; this package does not add an IP-based authorization trust mechanism. `X-Forwarded-For` set to the connecting address gives each client its own sign-in rate limits; without it, every request shares one limit for the whole instance.
+Manage certificates and HTTP-to-HTTPS redirection in that proxy. Preserve methods GET/POST/DELETE, cookies, authorization, Origin, `Mcp-Session-Id`, `MCP-Protocol-Version`, `Last-Event-ID`, streaming content types and exact query bytes. Do not add caching, body rewriting, redirects or browser challenges to MCP/OAuth routes. Keep proxy timeouts above the intended SSE lifetime and test reconnect. Configure only trusted forwarding headers; this package does not add an IP-based authorization trust mechanism. Sign-in attempts are always limited: for one account, 3 every 10 seconds from one client address and 30 a minute from one connecting address (your proxy, or the client without one). The client address is the last `X-Forwarded-For` entry, so have the proxy set that header to the connecting address. Without it, everyone shares the proxy's address: a flood of guesses at one account can then keep its owner waiting, but never locks out other accounts.
 
 A new server refuses upstream connections to private, loopback and unique-local addresses until an operator turns on **Settings, Instance, Private networks**. A server upgraded from 0.4.0 or earlier that already had an account keeps the behaviour it had: private networks stay on unless an operator saved them as off. Check that setting after upgrading and turn it off if no connection needs it. Cloud metadata addresses are always refused. While private networks are on, containers can reach adjacent infrastructure. Review instance destination settings and enforce suitable host/network egress controls without bypassing URL/DNS/redirect checks. Never mount a Docker socket, host filesystem or service credentials into the app. Optional SMTP/social credentials may be supplied through your orchestrator's environment management; consult existing account configuration. No external analytics service is enabled by this package.
 

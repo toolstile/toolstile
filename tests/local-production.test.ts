@@ -54,13 +54,14 @@ test("standalone production output opens persistent PGlite and authenticates aft
 				secret,
 				canRegister: async () => true,
 			});
-			await auth.api.signUpEmail({
-				body: {
-					name: "Persisted",
-					email: "persisted@test.invalid",
-					password: "persistent-production-password",
-				},
-			});
+			for (const name of ["persisted", "neighbour"])
+				await auth.api.signUpEmail({
+					body: {
+						name,
+						email: `${name}@test.invalid`,
+						password: "persistent-production-password",
+					},
+				});
 		} finally {
 			await db.pool.end();
 		}
@@ -81,7 +82,9 @@ test("standalone production output opens persistent PGlite and authenticates aft
 						HOST: "127.0.0.1",
 						PORT: String(port),
 						TOOLSTILE_CATALOG_FETCH: "off",
-						NODE_ENV: "production",
+						// The executable and npx installs run without NODE_ENV.
+						NODE_ENV: i ? "production" : undefined,
+						TEST: undefined,
 					},
 					stdio: ["ignore", "ignore", "pipe"],
 				},
@@ -100,16 +103,39 @@ test("standalone production output opens persistent PGlite and authenticates aft
 					throw new Error(`Not ready: ${errors}`);
 				await new Promise((done) => setTimeout(done, 50));
 			}
-			const res = await fetch(`${origin}/api/auth/sign-in/email`, {
-				method: "POST",
-				headers: { Origin: origin, "Content-Type": "application/json" },
-				body: JSON.stringify({
-					email: "persisted@test.invalid",
-					password: "persistent-production-password",
-				}),
-			});
+			const signIn = (
+				name: string,
+				password = "persistent-production-password",
+				forwarded?: string,
+			) =>
+				fetch(`${origin}/api/auth/sign-in/email`, {
+					method: "POST",
+					headers: {
+						Origin: origin,
+						"Content-Type": "application/json",
+						...(forwarded && { "X-Forwarded-For": forwarded }),
+					},
+					body: JSON.stringify({ email: `${name}@test.invalid`, password }),
+				});
+			const res = await signIn("persisted");
 			expect(res.status).toBe(200);
 			expect((await res.json()).user.email).toBe("persisted@test.invalid");
+
+			// Attempts are limited per account, whichever address a header claims.
+			const plain = [];
+			for (let n = 0; n < 3; n++)
+				plain.push((await signIn("persisted", "wrong-password")).status);
+			expect(plain).toEqual([401, 401, 429]);
+			const claimed = [];
+			for (let n = 0; n < 32; n++)
+				claimed.push(
+					(await signIn("persisted", "wrong-password", `203.0.113.${n}`))
+						.status,
+				);
+			expect(new Set(claimed)).toEqual(new Set([401, 429]));
+			expect(claimed.at(-1)).toBe(429);
+			// Someone else behind the same address still gets in.
+			expect((await signIn("neighbour")).status).toBe(200);
 			await stop(server);
 			server = undefined;
 		}

@@ -1,5 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { liveSession, SESSION_FRESH_AGE_SECONDS } from "@toolstile/auth";
+import {
+	type AccountSecurityChange,
+	endSessions,
+	liveSession,
+	SESSION_FRESH_AGE_SECONDS,
+} from "@toolstile/auth";
 import type { Pool } from "@toolstile/database/sql";
 import {
 	transaction as inTransaction,
@@ -58,7 +63,7 @@ export function createAccountService(
 			[randomUUID(), userId, actor, action, reason ?? null],
 		);
 	}
-	async function revoke(tx: Transaction, userId: string) {
+	async function revokeAgents(tx: Transaction, userId: string) {
 		await tx.query(
 			'update authorizations set "revokedAt"=clock_timestamp() where "agentId" in (select id from agents where "ownerId"=$1) and "revokedAt" is null',
 			[userId],
@@ -71,13 +76,57 @@ export function createAccountService(
 			'update "oauthRefreshToken" set revoked=clock_timestamp() where "userId"=$1 and revoked is null',
 			[userId],
 		);
-		// A CLI sign-in code approved but not yet redeemed would sign in after the revocation.
+	}
+	async function revoke(tx: Transaction, userId: string) {
+		await revokeAgents(tx, userId);
+		await endSessions(tx, userId, { commandLine: true });
+	}
+	/** Codes that were sent or handed out to reset a password, unlike saved recovery codes. */
+	async function deleteResetCodes(tx: Transaction, userId: string) {
 		await tx.query(
-			`update device_code set status='denied' where "userId"=$1 and status in ('pending','approved')`,
+			`delete from account_email_outbox where id in (select hash from recovery_codes where "userId"=$1 and purpose in ('email','emergency'))`,
 			[userId],
 		);
-		await tx.query('delete from session where "userId"=$1', [userId]);
+		await tx.query(
+			`delete from recovery_codes where "userId"=$1 and purpose in ('email','emergency')`,
+			[userId],
+		);
 	}
+	/**
+	 * A reset by whoever runs the server: removes every sign-in method and recovery code, ends
+	 * sessions, and records who did it and why. `replace` then gives the account its new way in.
+	 */
+	async function resetByServer<T>(
+		userId: string,
+		actor: string,
+		reason: string,
+		disconnectAgents: boolean,
+		replace: (tx: Transaction) => Promise<T>,
+	) {
+		if (!actor.trim() || reason.trim().length < 10)
+			throw new Error(
+				"An operator identity and a meaningful reason are required",
+			);
+		return transaction(userId, async (tx) => {
+			await assertActive(tx, userId);
+			if (disconnectAgents) await revokeAgents(tx, userId);
+			await endSessions(tx, userId, { commandLine: disconnectAgents });
+			await tx.query('delete from account where "userId"=$1', [userId]);
+			await tx.query(
+				'delete from account_email_outbox where id in (select hash from recovery_codes where "userId"=$1)',
+				[userId],
+			);
+			await tx.query('delete from recovery_codes where "userId"=$1', [userId]);
+			const result = await replace(tx);
+			await audit(tx, userId, actor, "emergency-reset", reason);
+			return result;
+		});
+	}
+	const addPassword = (tx: Transaction, userId: string, hash: string) =>
+		tx.query(
+			`insert into account(id,"accountId","providerId","userId",password) values($1,$2,'credential',$2,$3)`,
+			[randomUUID(), userId, hash],
+		);
 	async function assertActive(tx: Transaction, userId: string) {
 		const {
 			rows: [profile],
@@ -215,14 +264,7 @@ export function createAccountService(
 					[hash(code), person.id],
 				);
 				await revoke(tx, person.id);
-				await tx.query(
-					`delete from account_email_outbox where id in (select hash from recovery_codes where "userId"=$1 and purpose in ('email','emergency'))`,
-					[person.id],
-				);
-				await tx.query(
-					`delete from recovery_codes where "userId"=$1 and purpose in ('email','emergency')`,
-					[person.id],
-				);
+				await deleteResetCodes(tx, person.id);
 				await tx.query(
 					'update profiles set "deletedAt"=null,"purgeAfter"=null where "userId"=$1',
 					[person.id],
@@ -233,38 +275,44 @@ export function createAccountService(
 						[person.id, passwordHash],
 					);
 				} else {
-					await tx.query(
-						'insert into account(id,"accountId","providerId","userId",password) values($1,$2,\'credential\',$2,$3)',
-						[randomUUID(), person.id, passwordHash],
-					);
+					await addPassword(tx, person.id, passwordHash);
 				}
 				await audit(tx, person.id, person.id, "account-recovered");
 			});
 		},
 		async emergencyReset(userId: string, actor: string, reason: string) {
-			if (!actor.trim() || reason.trim().length < 10)
-				throw new Error(
-					"An operator identity and a meaningful reason are required",
-				);
-			return transaction(userId, async (tx) => {
-				await assertActive(tx, userId);
-				await revoke(tx, userId);
-				await tx.query('delete from account where "userId"=$1', [userId]);
-				await tx.query(
-					'delete from account_email_outbox where id in (select hash from recovery_codes where "userId"=$1)',
-					[userId],
-				);
-				await tx.query('delete from recovery_codes where "userId"=$1', [
-					userId,
-				]);
+			return resetByServer(userId, actor, reason, true, async (tx) => {
 				const code = newCode();
 				await tx.query(
 					`insert into recovery_codes(hash,"userId",purpose,"expiresAt") values($1,$2,'emergency',clock_timestamp() + (86400000) * interval '1 millisecond')`,
 					[hash(code), userId],
 				);
-				await audit(tx, userId, actor, "emergency-reset", reason);
 				return code;
 			});
+		},
+		/** The emergency reset with the new password set at once instead of through a code. Agents
+		 * and command-line sign-ins keep working unless `disconnectAgents` is set. */
+		async resetPassword(
+			userId: string,
+			actor: string,
+			reason: string,
+			input: { password: string; disconnectAgents: boolean },
+		) {
+			const passwordHash = await hashPassword(input.password);
+			await resetByServer(userId, actor, reason, input.disconnectAgents, (tx) =>
+				addPassword(tx, userId, passwordHash),
+			);
+		},
+		/** This instance's part of a password change or sign-out (createAccountSecurity). */
+		async securityChanged(
+			tx: Transaction,
+			userId: string,
+			change: AccountSecurityChange,
+		) {
+			if (change.action === "password-changed")
+				await deleteResetCodes(tx, userId);
+			if (change.disconnectAgents) await revokeAgents(tx, userId);
+			await audit(tx, userId, userId, change.action);
 		},
 		async suspend(
 			userId: string,

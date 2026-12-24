@@ -188,6 +188,9 @@ Then connect Claude Code:
 	server = undefined;
 
 	await run("operator", "owner@example.com");
+	// The new password is asked for on a terminal, and there is none here.
+	await fails("reset-password", "nobody@example.com");
+	await fails("reset-password", "owner@example.com");
 	const backup = join(work, "backup");
 	await run("backup", backup);
 	await fails("backup", backup);

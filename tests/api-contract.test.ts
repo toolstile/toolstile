@@ -5,13 +5,16 @@ import {
 } from "@toolstile/api/contract";
 import type {
 	AccountClient,
+	AccountSecurityClient,
 	AllAgentGrantClient,
 	ManagementClient,
 } from "@toolstile/api/client";
 import {
+	type AccountSecurityServices,
 	type AccountServices,
 	type AllAgentGrantServices,
 	createAccountRouter,
+	createAccountSecurityRouter,
 	createAllAgentGrantRouter,
 	createCommonRouter,
 	type Services,
@@ -33,6 +36,7 @@ const addAgent = vi.fn(async () => ({
 	token: "issued-token",
 	...extra,
 }));
+const changePassword = vi.fn(async (_actor: unknown, _input: unknown) => {});
 const services = {
 	debugStatus: async () => ({
 		sessions: [],
@@ -138,9 +142,14 @@ const services = {
 		purgeAfter: "2026-11-20T00:00:00.000Z",
 		...extra,
 	}),
+	changePassword,
+	signOutOtherSessions: async () => {},
 	saveAllAgentGrant: async () => {},
 	removeAllAgentGrant: async () => {},
-} satisfies Services & AccountServices & AllAgentGrantServices;
+} satisfies Services &
+	AccountServices &
+	AccountSecurityServices &
+	AllAgentGrantServices;
 
 type Ctx = { actor: typeof actor; services: typeof services };
 const link = (router: ConstructorParameters<typeof RPCHandler<Ctx>>[0]) => {
@@ -252,10 +261,33 @@ describe("management response boundaries", () => {
 		).toEqual({ ok: true });
 	});
 
+	it("checks a new password and keeps agents connected unless asked", async () => {
+		const security = createORPCClient<AccountSecurityClient>(
+			link(createAccountSecurityRouter()),
+		);
+		const input = {
+			currentPassword: "current-password",
+			newPassword: "a-new-password",
+		};
+		expect(await security.changePassword(input)).toEqual({ ok: true });
+		expect(changePassword).toHaveBeenLastCalledWith(actor, {
+			...input,
+			disconnectAgents: false,
+		});
+		for (const newPassword of ["too-short", " ".repeat(12), "x".repeat(129)])
+			await expect(
+				security.changePassword({ ...input, newPassword }),
+			).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(changePassword).toHaveBeenCalledTimes(1);
+		expect(await security.signOutOtherSessions()).toEqual({ ok: true });
+	});
+
 	it.each([
 		"accountStatus",
 		"rotateRecoveryCodes",
 		"deleteAccount",
+		"changePassword",
+		"signOutOtherSessions",
 		"saveAllAgentGrant",
 		"removeAllAgentGrant",
 	])("does not mount %s in the common router", async (name) => {

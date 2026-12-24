@@ -1,10 +1,14 @@
 import * as stylex from "@stylexjs/stylex";
-import type { AccountClient } from "@toolstile/api/client";
+import type {
+	AccountClient,
+	AccountSecurityClient,
+} from "@toolstile/api/client";
 import { ConfirmDialog, SettingsRow, SettingsSection } from "@toolstile/ui";
 import { controls } from "@toolstile/ui/controls";
 import { useLoaded } from "@toolstile/ui/shell";
 import { colors, geometry, typeScale } from "@toolstile/ui/tokens.stylex";
 import { useEffect, useState } from "react";
+import { OtherBrowsersRow, PasswordRow } from "./PasswordSettings";
 
 const providerNames: Record<string, string> = {
 	credential: "Email and password",
@@ -12,16 +16,21 @@ const providerNames: Record<string, string> = {
 	github: "GitHub",
 };
 
+export type AccountAction = "password" | "recovery" | "delete";
+
 export function AccountPanel({
 	api,
 	userId,
 	action,
 	onSelect,
+	onAgentsDisconnected,
 }: {
-	api: AccountClient;
+	api: AccountClient & AccountSecurityClient;
 	userId: string;
-	action?: "recovery" | "delete";
-	onSelect(action?: "recovery" | "delete"): void;
+	action?: AccountAction;
+	onSelect(action?: AccountAction): void;
+	/** Agents were revoked along with a password change. */
+	onAgentsDisconnected?(): void;
 }) {
 	const statusLoad = useLoaded<
 		Awaited<ReturnType<AccountClient["accountStatus"]>>
@@ -91,6 +100,7 @@ export function AccountPanel({
 			title="Account security"
 			titleHidden
 		>
+			<OtherBrowsersRow api={api} />
 			<SettingsRow
 				label="Recovery codes"
 				hint={status ? `${status.recoveryCodesRemaining} unused` : undefined}
@@ -158,6 +168,16 @@ export function AccountPanel({
 							.join(", ")}
 					</p>
 				</SettingsRow>
+			)}
+			{/* An account that only uses Google or GitHub has no password to change. */}
+			{status?.providers.includes("credential") && (
+				<PasswordRow
+					api={api}
+					identifier={status.identifier}
+					open={action === "password"}
+					onOpenChange={(open) => onSelect(open ? "password" : undefined)}
+					onAgentsDisconnected={onAgentsDisconnected}
+				/>
 			)}
 			<SettingsRow label="Delete account">
 				<p {...stylex.props(styles.text)}>

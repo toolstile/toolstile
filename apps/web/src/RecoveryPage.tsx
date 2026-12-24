@@ -107,6 +107,10 @@ export function RecoveryPage() {
 						{pending ? "Recovering…" : "Reset password"}
 					</button>
 				</form>
+				<p {...stylex.props(styles.description)}>
+					No code? Whoever runs this server can set a new password with its
+					reset-password command.
+				</p>
 				<p {...stylex.props(styles.back)}>
 					<a
 						href={accountAuthHref("sign-in", context)}

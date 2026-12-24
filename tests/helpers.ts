@@ -45,6 +45,11 @@ export function defined<T>(value: T | null | undefined): T {
 	return value;
 }
 
+/** Sign-in and sign-up limits count per client address, so each fixture account gets its own. */
+export const clientAddressHeader = () => ({
+	"X-Forwarded-For": `10.${[...randomBytes(3)].join(".")}`,
+});
+
 export function extractCookie(response: Response): string {
 	return response.headers
 		.getSetCookie()
@@ -73,7 +78,11 @@ export async function signUpInvited(
 		);
 	const req = new Request(`${base}/api/auth/sign-up/email`, {
 		method: "POST",
-		headers: { Origin: base, "Content-Type": "application/json" },
+		headers: {
+			Origin: base,
+			"Content-Type": "application/json",
+			...clientAddressHeader(),
+		},
 		body: JSON.stringify({
 			name: opts.name ?? "Test user",
 			email: email ?? undefined,

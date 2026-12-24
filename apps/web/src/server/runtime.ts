@@ -27,9 +27,11 @@ import type {
 	Rules,
 } from "@toolstile/api/contract";
 import {
+	type AccountSecurityServices,
 	type AccountServices,
 	type AllAgentGrantServices,
 	createAccountRouter,
+	createAccountSecurityRouter,
 	createAllAgentGrantRouter,
 	createCommonRouter,
 	createRpcHandler,
@@ -42,6 +44,7 @@ import {
 	type ToolReviewServices,
 } from "@toolstile/api/tool-review-server";
 import {
+	createAccountSecurity,
 	createAgentConsentHandler,
 	createAuth,
 	createBrowserDeviceStore,
@@ -132,6 +135,7 @@ import { createAccountEmail } from "./account-email";
 import { createAccountService } from "./accounts";
 import { createInstanceApprovals } from "./approvals";
 import { catalogSource } from "./catalog";
+import { signInSource, withClientAddress } from "./client-address";
 import {
 	commandLabel,
 	createLocalCommandRouter,
@@ -274,6 +278,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		database: db,
 		schema: authSchema,
 		sessionIssuance: accountSessionIssuance(pool),
+		signInSource,
 		baseURL: env.BETTER_AUTH_URL,
 		secret: env.BETTER_AUTH_SECRET,
 		socialProviders: {
@@ -511,6 +516,12 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		);
 		requireAccessVersion(stored?.rules, from.version);
 	}
+	const accountSecurity = createAccountSecurity<Actor>({
+		pool,
+		transaction: accountTransaction,
+		changed: (tx, actor, change) =>
+			accounts.securityChanged(tx, actor.userId, change),
+	});
 	async function revokeUserConnections(userId: string) {
 		const rows = await db
 			.select({ id: agents.id })
@@ -832,6 +843,11 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 				codes: await accounts.rotateCodes(actor.userId, actor.sessionId),
 			};
 		},
+		async changePassword(actor, input) {
+			await accountSecurity.changePassword(actor, input);
+			if (input.disconnectAgents) await revokeUserConnections(actor.userId);
+		},
+		signOutOtherSessions: accountSecurity.signOutOtherSessions,
 		async deleteAccount(actor) {
 			await fresh(actor);
 			// The last-operator check spans every operator profile: the operators fence, then the
@@ -1287,6 +1303,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		},
 	} satisfies Services &
 		AccountServices &
+		AccountSecurityServices &
 		AllAgentGrantServices &
 		ApprovalServices &
 		ToolReviewServices;
@@ -1590,7 +1607,9 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		};
 	}
 	async function handleAuth(request: Request): Promise<Response> {
-		return withOAuthRequest(request, (bounded) => dispatchAuth(bounded));
+		return withOAuthRequest(withClientAddress(request), (bounded) =>
+			dispatchAuth(bounded),
+		);
 	}
 	function jsonAuthRequest(request: Request, body: unknown) {
 		const headers = new Headers(request.headers);
@@ -1937,6 +1956,7 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		...createConnectorRouter(connectorService),
 		...createCommonRouter(),
 		...createAccountRouter(),
+		...createAccountSecurityRouter(),
 		...createAllAgentGrantRouter(),
 		...createOperatorRouter(operatorService),
 		...createLocalCommandRouter(addLocalCommand),

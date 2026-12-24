@@ -20,7 +20,7 @@ Vitest runs the files in `tests/` and `packages/*/tests/`. They use local fixtur
 - **Gateway and protocol:** discovery, dispatch, grants and blocks, resource templates, subscriptions, legacy replay, interactive continuations, stream keep-alive, HTTP envelopes, races during dispatch and a bounded concurrency regression (a correctness check, not a capacity estimate).
 - **Destination policy:** URL, port and DNS checks, connections only to validated addresses (rechecked at connection time on Node.js, pinned on Bun) and redirect refusal.
 - **OAuth:** agent consent and authorization, upstream OAuth discovery, callbacks, refresh and replay refusal.
-- **Accounts and administration:** registration policy, social sign-in linking, recovery and deletion, sessions, operator privacy and telemetry settings.
+- **Accounts and administration:** registration policy, social sign-in linking, recovery and deletion, sessions, password changes and resets, sign-in limits, operator privacy and telemetry settings.
 - **Approvals, debug capture and setup:** approval storage and gateway gating, debug capture authority, redaction, expiry and storage, guided setup.
 - **Catalog and API:** connector catalog data, inventory and RPC contract schemas.
 

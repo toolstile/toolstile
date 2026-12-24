@@ -7,6 +7,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { deviceAuthorization } from "better-auth/plugins";
 import type { BetterAuthPlugin } from "better-auth/types";
 import { z } from "zod";
+import { attemptWindow } from "./attempts";
 import { failureReason } from "./failure";
 import { liveSession } from "./session-check";
 
@@ -94,24 +95,15 @@ const invalidCode = () =>
 	);
 /** Code lookups per account and window: enough for repeated sign-ins, far too few to guess. */
 const LOOKUPS = { max: 10, windowMs: 600_000 };
-/** A per-process fixed-window limit by account, for a host without a shared limiter. */
+/** A per-process limit by account, for a host without a shared limiter. */
 function memoryLimit() {
-	const windows = new Map<string, { count: number; resetsAt: number }>();
+	const lookups = attemptWindow(LOOKUPS.max, LOOKUPS.windowMs);
 	return async (userId: string) => {
-		const now = Date.now();
-		for (const [key, entry] of windows)
-			if (entry.resetsAt <= now) windows.delete(key);
-		const entry = windows.get(userId) ?? {
-			count: 0,
-			resetsAt: now + LOOKUPS.windowMs,
-		};
-		if (entry.count >= LOOKUPS.max)
+		if (!lookups.take(userId))
 			throw new CliError(
 				429,
 				"Too many attempts. Wait a minute and try again.",
 			);
-		entry.count++;
-		windows.set(userId, entry);
 	};
 }
 

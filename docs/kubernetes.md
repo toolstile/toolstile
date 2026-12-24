@@ -63,6 +63,7 @@ The app writes no persistent local files when using PostgreSQL. No application P
    ```
 
 4. Create an invitation with `kubectl --context YOUR_CONTEXT -n toolstile exec deploy/toolstile -- /app/entrypoint.sh bootstrap you@example.com`. Register through the private link. Grant administration using the same command with `operator you@example.com`. Do not run bootstrap automatically or copy its output into shared logs.
+   If someone forgets their password and has no recovery code, set a new one with `kubectl --context YOUR_CONTEXT -n toolstile exec -it deploy/toolstile -- /app/entrypoint.sh reset-password you@example.com`. It asks for the password without showing it, so `-it` is required and it cannot run as a Job. See [what the reset changes](containers.md#forgotten-password).
 5. Verify HTTPS origin, password login, MCP initialize/list/call, reconnect and any upstream provider callbacks before reopening client traffic. Keep invitation/token output private.
 
 The Pod receives SIGTERM on termination, closes admission and streams and closes runtime resources within its bounded lifecycle; termination grace is 35 seconds. Kubernetes endpoint removal and ingress propagation can race with termination, so callers must handle interrupted connections. Unknown outcomes of interrupted non-idempotent tools require operator review. Use the [container recovery runbook](containers.md) for compatible-image rollback or isolated database restore; `kubectl rollout undo` cannot undo a schema migration.

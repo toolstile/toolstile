@@ -4,6 +4,7 @@ import { createAccountService } from "../apps/web/src/server/accounts";
 import { accountSessionIssuance } from "../apps/web/src/server/fences";
 import { createAuth } from "../packages/auth/src/index";
 import { authSchema } from "../packages/database/src/schema";
+import { transaction } from "../packages/database/src/transaction";
 import { createAccountTestDatabase } from "./account-database";
 
 describe("session issuance during account recovery", () => {
@@ -93,20 +94,25 @@ describe("session issuance during account recovery", () => {
 		});
 		const codes = await accounts.rotateCodes(user.id);
 		await auth.api.signInEmail({ body: { email, password } });
-		let reached!: () => void, release!: () => void;
-		const atHook = new Promise<void>((r) => {
-			reached = r;
-		});
-		paused = {
-			reached,
-			release: new Promise<void>((r) => {
-				release = r;
-			}),
+		/** Starts a sign-in that stops once its password was accepted, until `release`. */
+		const startSignIn = async (password: string) => {
+			let reached!: () => void, release!: () => void;
+			const atHook = new Promise<void>((r) => {
+				reached = r;
+			});
+			paused = {
+				reached,
+				release: new Promise<void>((r) => {
+					release = r;
+				}),
+			};
+			const signIn = Promise.allSettled([
+				auth.api.signInEmail({ body: { email, password } }),
+			]);
+			await atHook;
+			return { signIn, release };
 		};
-		const signIn = Promise.allSettled([
-			auth.api.signInEmail({ body: { email, password } }),
-		]);
-		await atHook;
+		const { signIn, release } = await startSignIn(password);
 		await accounts.recover(email, codes[0], "recovered-password-1");
 		expect(await sessions(user.id)).toBe(0);
 		release();
@@ -116,5 +122,34 @@ describe("session issuance during account recovery", () => {
 			body: { email, password: "recovered-password-1" },
 		});
 		expect(await sessions(user.id)).toBe(1);
+
+		// A password change ends sessions too, so a sign-in with the old one is refused.
+		const late = await startSignIn("recovered-password-1");
+		await accounts.resetPassword(user.id, "test", "Password change race", {
+			password: "changed-password-1",
+			disconnectAgents: false,
+		});
+		late.release();
+		expect((await late.signIn)[0].status).toBe("rejected");
+		expect(await sessions(user.id)).toBe(0);
+		const { revokedSince: ended } = accountSessionIssuance(database.pool);
+		for (const action of ["password-changed", "sessions-signed-out"] as const) {
+			const changed = await auth.api.signUpEmail({
+				body: { email: `${randomUUID()}@test.invalid`, password, name: action },
+			});
+			const {
+				rows: [{ now }],
+			} = await database.pool.query<{ now: string }>(
+				// PGlite's clock counts whole milliseconds.
+				"select (clock_timestamp() - interval '1 millisecond')::text as now",
+			);
+			await transaction(database.pool, (tx) =>
+				accounts.securityChanged(tx, changed.user.id, {
+					action,
+					disconnectAgents: false,
+				}),
+			);
+			expect(await ended(database.pool, changed.user.id, now)).toBe(true);
+		}
 	});
 });
