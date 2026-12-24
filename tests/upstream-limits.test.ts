@@ -619,6 +619,38 @@ describe("size limits on upstream responses", () => {
 		},
 	);
 
+	it.each(["\n", "\r", "\r\n"])(
+		"counts every byte of a message whose lines end with %j",
+		async (ending) => {
+			const line = `:${ending}`;
+			const event = line.repeat(100);
+			upstreamLimits.messageBytes = event.length;
+			const read = async (body: string, size: number) => {
+				const response = await fetchWithoutRedirects(
+					async () =>
+						new Response(
+							new ReadableStream<Uint8Array>({
+								start(controller) {
+									const bytes = new TextEncoder().encode(body);
+									for (let at = 0; at < bytes.length; at += size)
+										controller.enqueue(bytes.slice(at, at + size));
+									controller.close();
+								},
+							}),
+							{ headers: events },
+						),
+					"https://fixture/mcp",
+				);
+				for await (const _ of response.body ?? []);
+			};
+			// Read at once, and with every line ending split across two chunks.
+			for (const size of [event.length * 3, 1]) {
+				await read(`${event}${ending}`.repeat(2), size);
+				await expect(read(`${event}:`, size)).rejects.toThrow("is larger than");
+			}
+		},
+	);
+
 	it("accepts a result just under the limit", async () => {
 		upstreamLimits.messageBytes = limit;
 		const upstream = await upstreamServer({
