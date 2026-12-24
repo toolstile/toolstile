@@ -73,6 +73,7 @@ type Flow = {
 	key: string;
 	binding: string;
 	origin: Origin;
+	/** When an unanswered question lapses; a running call has the upstream call limits instead. */
 	expires: number;
 	abort: AbortController;
 	pending: Map<string, Pending>;
@@ -118,13 +119,17 @@ export function continuationHandler(options: ContinuationOptions = {}) {
 		flow.output = { error: reason };
 		pulse(flow);
 	}
-	const timer = options.sweep === false ? undefined : setInterval(
-		() => {
-			for (const flow of flows.values())
-				if (Date.now() >= flow.expires) stop(flow, unavailable());
-		},
-		Math.min(ttl, 60_000),
-	);
+	const timer =
+		options.sweep === false
+			? undefined
+			: setInterval(
+					() => {
+						for (const flow of flows.values())
+							if (!flow.busy && Date.now() >= flow.expires)
+								stop(flow, unavailable());
+					},
+					Math.min(ttl, 60_000),
+				);
 	timer?.unref();
 	return {
 		async run<T>(
@@ -143,8 +148,11 @@ export function continuationHandler(options: ContinuationOptions = {}) {
 					if (typeof echoed !== "string" || echoed.length > 4096)
 						throw unavailable();
 					const prefix = options.routingId ? `${options.routingId}.` : "";
-                    if (prefix && !echoed.startsWith(prefix)) throw unavailable();
-                    ticket = await codec.verify(echoed.slice(prefix.length), origin.context);
+					if (prefix && !echoed.startsWith(prefix)) throw unavailable();
+					ticket = await codec.verify(
+						echoed.slice(prefix.length),
+						origin.context,
+					);
 				} catch {
 					throw unavailable();
 				}
@@ -263,12 +271,15 @@ export function continuationHandler(options: ContinuationOptions = {}) {
 						flow.nonce = randomUUID();
 						const state = await codec.mint({ id: flow.id, nonce: flow.nonce });
 						flow.abort.signal.throwIfAborted();
+						flow.expires = Date.now() + ttl;
 						flow.busy = false;
 						return inputRequired({
 							inputRequests: Object.fromEntries(
 								[...flow.pending].map(([key, value]) => [key, value.request]),
 							),
-							requestState: options.routingId ? `${options.routingId}.${state}` : state,
+							requestState: options.routingId
+								? `${options.routingId}.${state}`
+								: state,
 						});
 					}
 					await flow.changed.promise;

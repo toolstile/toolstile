@@ -49,6 +49,9 @@ it("configures undici attempt timeouts, falls back on refusal/timeout, refuses r
 	expect(agents).toHaveLength(runsOnBun ? 0 : 3);
 	for (const o of agents)
 		expect(o).toMatchObject({
+			// Past the ten minutes a call may stay silent, which undici's default is not.
+			headersTimeout: 11 * 60_000,
+			bodyTimeout: 11 * 60_000,
 			connect: {
 				autoSelectFamily: true,
 				autoSelectFamilyAttemptTimeout: 2_000,

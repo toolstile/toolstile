@@ -28,6 +28,8 @@ export function withSessionCleanup(client: Client, transport: Transport) {
 				}
 			}
 			// Closing aborts any termination I/O still pending at the deadline.
-			await close();
+			// The SDK checks the server's version before the client owns the transport.
+			if (client.transport) await close();
+			else await transport.close();
 		})());
 }

@@ -6,6 +6,7 @@ import {
 	type TransportSendOptions,
 } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { UpstreamTooLargeError, upstreamLimits } from "./limits";
 
 /**
  * An MCP server the gateway starts as a child process and speaks to over stdin and stdout.
@@ -114,6 +115,7 @@ export class LocalCommandTransport implements Transport {
 	) => Promise<void>;
 	readonly #launch?: (spawn: () => void) => Promise<void>;
 	readonly #signal?: AbortSignal;
+	readonly #onTooLarge?: (error: UpstreamTooLargeError) => void;
 	#holding = false;
 	#abort = () => void this.close();
 	#closing?: Promise<void>;
@@ -132,6 +134,8 @@ export class LocalCommandTransport implements Transport {
 			) => Promise<void>;
 			launch?: (spawn: () => void) => Promise<void>;
 			signal?: AbortSignal;
+			/** Hears of a message over `upstreamLimits.messageBytes`; the command is then stopped. */
+			onTooLarge?: (error: UpstreamTooLargeError) => void;
 		} = {},
 	) {
 		this.#inner = new StdioClientTransport({
@@ -139,10 +143,12 @@ export class LocalCommandTransport implements Transport {
 			args: command.args,
 			env: command.env,
 			stderr: "ignore",
+			maxBufferSize: upstreamLimits.messageBytes,
 		});
 		this.#guard = options.guard ?? ((_, forward) => forward());
 		this.#launch = options.launch;
 		this.#signal = options.signal;
+		this.#onTooLarge = options.onTooLarge;
 	}
 	/** Why the command stopped, as fixed text for an error message. */
 	failure(error: unknown) {
@@ -171,7 +177,12 @@ export class LocalCommandTransport implements Transport {
 			this.spawned = true;
 			live.add(this);
 			this.#inner.onmessage = (message) => this.onmessage?.(message);
-			this.#inner.onerror = (error) => this.onerror?.(error);
+			this.#inner.onerror = (error) => {
+				// The SDK closes the transport next and gives this error no type of its own.
+				if (error.message.startsWith("ReadBuffer exceeded"))
+					this.#onTooLarge?.(new UpstreamTooLargeError());
+				this.onerror?.(error);
+			};
 			this.#inner.onclose = () => this.onclose?.();
 			state.started = this.#inner.start();
 			// Handled once the launcher returns; until then a failed spawn (such as a missing

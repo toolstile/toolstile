@@ -9,6 +9,7 @@ import {
 	LOG_LEVEL_META_KEY,
 	type OAuthClientProvider,
 	PROTOCOL_VERSION_META_KEY,
+	SdkError,
 	SdkErrorCode,
 	SdkHttpError,
 	SSEClientTransport,
@@ -32,6 +33,13 @@ import {
 import { type ContinuationOptions, continuationHandler } from "./continuations";
 import { connectionLabel } from "./detect";
 import { connectionFailure } from "./failures";
+import {
+	boundClient,
+	UpstreamTooLargeError,
+	upstreamLimits,
+	withDeadline,
+	withinCallLimits,
+} from "./limits";
 import { type ListenOptions, modernSubscriptions } from "./listen";
 import {
 	fetchWithoutRedirects,
@@ -158,6 +166,8 @@ interface Permit {
 }
 interface RequestOperation {
 	operation: Operation;
+	/** Aborted once the request failed: nothing more is sent for it. */
+	ended: AbortController;
 	permit?: Permit;
 	// Only the first wire belongs to the decoded logical outcome. Later modern
 	// follow-ups remain independently metered; no response data is retained here.
@@ -502,6 +512,9 @@ export async function openUpstream(
 	const expectedIdentity = upstreamIdentity(upstream);
 	const expectedRules = accessState(upstream);
 	let client: Client | undefined;
+	/** Aborted once this connection was given up, for whatever reason. From then on it sends
+	 * only its cleanup (a cancellation, the end of its session) and returns no result. */
+	const lost = new AbortController();
 	let invalidated = false;
 	async function assertExpected() {
 		try {
@@ -519,7 +532,7 @@ export async function openUpstream(
 				invalidated = true;
 				// Reject requests waiting on an interaction response which can no longer
 				// be sent safely on this transport.
-				void client?.close().catch(() => {});
+				lost.abort(error);
 			}
 			throw error;
 		}
@@ -580,6 +593,18 @@ export async function openUpstream(
 				}),
 			_target,
 		);
+	boundClient(client, lost);
+	const tooLarge = (error: UpstreamTooLargeError) => lost.abort(error);
+	/** What ends an outgoing message: its connection or its own request was given up. */
+	const ending = () => {
+		const request = captureOperation.getStore()?.ended.signal;
+		return request ? AbortSignal.any([lost.signal, request]) : lost.signal;
+	};
+	const assertOpen = () => {
+		// The SDK's event source opens a new stream after any other kind of error.
+		if (ending().aborted)
+			throw new DOMException("The connection was closed", "AbortError");
+	};
 	const identities = new Map<string, string>();
 	const capturedOperations = new WeakSet<RequestOperation>();
 	// A server that cannot be reached never gets an admitted operation, so a failed
@@ -631,8 +656,10 @@ export async function openUpstream(
 			payload.id === undefined
 		) {
 			await assertExpected();
+			if (payload.method !== "notifications/cancelled") assertOpen();
 			return carry.maintenance();
 		}
+		assertOpen();
 		const context = captureOperation.getStore();
 		let permit: Permit | undefined;
 		if (
@@ -705,6 +732,7 @@ export async function openUpstream(
 			await assertExpected();
 			await runtime.admit(operation);
 			await assertExpected();
+			assertOpen();
 			if (permit?.state === "claimed") {
 				// Spent before dispatch: a crash or ambiguous write never re-sends it.
 				// The store accepts only this exact claim (or its own earlier consumption
@@ -779,6 +807,7 @@ export async function openUpstream(
 			local = new LocalCommandTransport(upstream.command, {
 				// A request cancelled while it waits for a slot never starts the command.
 				signal,
+				onTooLarge: tooLarge,
 				// Waiting for a slot can outlast the checks above. The host repeats the caller's
 				// checks, then the owner's role and the switch, and starts the child while holding
 				// the lock that access changes take, so none can commit in between.
@@ -808,6 +837,7 @@ export async function openUpstream(
 						runtime.fetch ?? fetch,
 						input,
 						init,
+						tooLarge,
 					);
 					if (!connected && response.status >= 500) unreachable = true;
 					return response;
@@ -856,6 +886,13 @@ export async function openUpstream(
 				// still validates its destination, and never admits another operation.
 				if (init?.method === "DELETE")
 					return fetchWithoutRedirects(runtime.fetch ?? fetch, input, init);
+				const own =
+					init?.signal ?? (input instanceof Request ? input.signal : undefined);
+				if (message?.method !== "notifications/cancelled")
+					init = {
+						...init,
+						signal: own ? AbortSignal.any([own, ending()]) : ending(),
+					};
 				return guard<Response>(
 					payload && typeof payload === "object"
 						? (payload as WireMessage)
@@ -867,6 +904,7 @@ export async function openUpstream(
 								runtime.fetch ?? fetch,
 								input,
 								init,
+								tooLarge,
 							);
 							return {
 								value: response,
@@ -902,7 +940,7 @@ export async function openUpstream(
 									) => {
 										await provider.onUnauthorized?.(context);
 										// The SDK opens a new stream next, even on a closed transport.
-										signal?.throwIfAborted();
+										assertOpen();
 									}),
 							}
 						: provider,
@@ -915,17 +953,28 @@ export async function openUpstream(
 		withSessionCleanup(client, transport);
 		// The SDK's version probe and SSE start do not watch the signal: the open stops waiting
 		// for them, and closing the transport ends what they sent.
-		const stop = () => void transport.close().catch(() => {});
+		const stop = () => lost.abort(signal?.reason);
 		signal?.throwIfAborted();
 		signal?.addEventListener("abort", stop, { once: true });
 		try {
-			await untilAborted(
-				client.connect(transport, {
-					...interactionOptions(),
-					...(signal ? { signal } : {}),
-				}),
-				signal,
-			);
+			const connecting = () =>
+				untilAborted(
+					client.connect(transport, {
+						...interactionOptions(),
+						...(signal ? { signal } : {}),
+					}),
+					lost.signal,
+				);
+			// The SDK sets no limit on an event stream that opens but never names its endpoint.
+			// A local command waits for its turn first; its handshake has the SDK's own limit.
+			await (local
+				? connecting()
+				: withDeadline(upstreamLimits.answerMs, (deadline) => {
+						deadline.addEventListener("abort", () =>
+							lost.abort(deadline.reason),
+						);
+						return connecting();
+					}));
 		} catch (error) {
 			throw error instanceof SseError && streamFailure
 				? streamFailure.error
@@ -934,6 +983,14 @@ export async function openUpstream(
 			signal?.removeEventListener("abort", stop);
 		}
 		connected = true;
+		// While connecting, the SDK closes a client that failed, and that failure is the reason.
+		const close = client.close.bind(client);
+		client.close = () => {
+			lost.abort(
+				new SdkError(SdkErrorCode.ConnectionClosed, "Connection closed"),
+			);
+			return close();
+		};
 
 		const capture = runtime.capture;
 		const original = client.request.bind(client);
@@ -957,7 +1014,10 @@ export async function openUpstream(
 				capability,
 				maintenance: purpose === "maintenance",
 			};
-			const context: RequestOperation = { operation };
+			const context: RequestOperation = {
+				operation,
+				ended: new AbortController(),
+			};
 			const gatedCall =
 				request.method === "tools/call" &&
 				toolDecision(upstream.rules, String(params?.name)) === "approval";
@@ -1029,6 +1089,7 @@ export async function openUpstream(
 				try {
 					result = await original(...args);
 				} catch (error) {
+					context.ended.abort(error);
 					await abandon();
 					// Recording must never replace the SDK's domain error.
 					await recordCompletion(true).catch(() => {});
@@ -1059,11 +1120,13 @@ export async function openUpstream(
 						result,
 					}).catch(() => {});
 				}
+				lost.signal.throwIfAborted();
 				return result;
 			});
 		}) as typeof client.request;
 		return client;
 	} catch (error) {
+		lost.abort(error);
 		await client.close().catch(() => {});
 		// A local command that started but never completed the handshake is unreachable too,
 		// unless the handshake stopped because access changed.
@@ -1239,6 +1302,13 @@ class LocalCommandUnavailableError extends UpstreamUnavailableError {
 		this.message = `Couldn't start ${label}: ${error.reason}`;
 	}
 }
+/** The server answered a check with more than Toolstile reads. */
+class UpstreamTooLargeCheckError extends UpstreamUnavailableError {
+	constructor(label: string, error: UpstreamTooLargeError) {
+		super(label, "response too large", { cause: error });
+		this.message = `${label} sent more data than Toolstile reads from one response, so its tools couldn't be loaded.`;
+	}
+}
 function notMcpStatus(error: unknown) {
 	let current = error;
 	for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
@@ -1257,6 +1327,8 @@ async function dashboardCheck<T>(upstream: Upstream, work: () => Promise<T>) {
 	} catch (error) {
 		if (error instanceof LocalCommandError)
 			throw new LocalCommandUnavailableError(upstream.label, error);
+		if (error instanceof UpstreamTooLargeError)
+			throw new UpstreamTooLargeCheckError(upstream.label, error);
 		const reason = upstreamUnreachable(error);
 		if (reason)
 			throw new UpstreamUnavailableError(upstream.url, reason, {
@@ -1838,11 +1910,15 @@ function createGatewayServer(
 								throw new Error("Tool unavailable or access denied");
 							await reviewedOrDenied(upstream, req.params.name, current);
 						}
-						const result = await client.callTool(
-							gated
-								? { name: tool, arguments: req.params.arguments }
-								: { ...req.params, name: tool },
+						const result = await withinCallLimits(
 							interactionOptions(),
+							(options) =>
+								client.callTool(
+									gated
+										? { name: tool, arguments: req.params.arguments }
+										: { ...req.params, name: tool },
+									options,
+								),
 						);
 						return {
 							...result,
@@ -1905,9 +1981,10 @@ function createGatewayServer(
 				"prompts/get",
 				prompt,
 				async (client) => {
-					const result = await client.getPrompt(
-						{ ...req.params, name: prompt },
+					const result = await withinCallLimits(
 						interactionOptions(),
+						(options) =>
+							client.getPrompt({ ...req.params, name: prompt }, options),
 					);
 					return {
 						...result,
@@ -1945,9 +2022,8 @@ function createGatewayServer(
 			"resources/read",
 			original,
 			async (client) => {
-				const result = await client.readResource(
-					{ ...req.params, uri: original },
-					interactionOptions(),
+				const result = await withinCallLimits(interactionOptions(), (options) =>
+					client.readResource({ ...req.params, uri: original }, options),
 				);
 				return {
 					...result,
