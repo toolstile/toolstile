@@ -192,6 +192,29 @@ describe("the protocol revision a server last agreed on", () => {
 		expect((await client.listPrompts()).prompts).toHaveLength(1);
 	});
 
+	it.each(["supportedVersions", "capabilities"])(
+		"is not kept when the server's answer has large %s",
+		async (field) => {
+			const server = current();
+			const upstream = setup(async (input, init) => {
+				const response = await server(input, init);
+				if (JSON.parse(String(init?.body)).method !== "server/discover")
+					return response;
+				const answer = await response.json();
+				const large = "x".repeat(16 * 1024);
+				if (field === "capabilities")
+					answer.result.capabilities.experimental = { [large]: {} };
+				else answer.result.supportedVersions.push(large);
+				return Response.json(answer);
+			});
+			const client = await upstream.agent();
+			await client.callTool(echo);
+			upstream.sent();
+			await client.callTool(echo);
+			expect(upstream.sent()).toEqual(["server/discover", "tools/call"]);
+		},
+	);
+
 	it("does not make a server that is down answer twice", async () => {
 		const upstream = setup(earlier());
 		const client = await upstream.agent();

@@ -5,8 +5,8 @@ import { upstreamIdentity } from "./sessions";
 /** A server that adds a protocol revision is noticed within this time. */
 const lifetimeMs = 10 * 60_000;
 const maxServers = 1_000;
-/** Larger capabilities are not worth keeping; the server is asked again instead. */
-const maxCapabilityBytes = 16 * 1024;
+/** A larger answer is not kept, whichever part of it is large; the server is asked again. */
+const maxAnswerBytes = 16 * 1024;
 type Negotiated = { prior: PriorDiscovery; expires: number };
 /** In insertion order, so the first is the oldest. */
 const servers = new Map<string, Negotiated>();
@@ -70,13 +70,9 @@ export function negotiatedProtocol(
 			const discover = client.getDiscoverResult();
 			let prior: PriorDiscovery = { kind: "legacy" };
 			if (client.getProtocolEra() === "modern") {
-				if (
-					!discover ||
-					Buffer.byteLength(JSON.stringify(discover.capabilities)) >
-						maxCapabilityBytes
-				)
-					return;
+				if (!discover) return;
 				const { instructions: _, _meta: __, ...kept } = discover;
+				if (Buffer.byteLength(JSON.stringify(kept)) > maxAnswerBytes) return;
 				prior = { kind: "modern", discover: kept };
 			}
 			servers.delete(key);
