@@ -8,7 +8,7 @@
  * | any state but a sign-in state             | `reachable` / `authenticated` | a tool check that succeeded   |
  * | `configured`, `reachable`, `authenticated` | `needs attention`          | a tool check the server failed |
  * | any                                       | `authenticated`             | a completed browser sign-in    |
- * | `authenticated` (the failing grant only)  | `needs reconnection`        | a refresh the provider refused |
+ * | `authenticated` (the failing grant only)  | `needs reconnection`        | a refresh that cannot be repeated |
  *
  * Sign-in states change only through sign-in: a tool check never writes over them.
  */

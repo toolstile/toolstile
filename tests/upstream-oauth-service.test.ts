@@ -23,15 +23,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			connectionId = randomUUID();
 		let allowed = true,
 			authorizedUrl = "",
-			failureMode:
-				| ""
-				| "network"
-				| "invalid_grant"
-				| "discovery"
-				| "refused"
-				| "policy"
-				| "registration" = "",
+			failureMode: "" | "invalid_grant" | "discovery" | "registration" = "",
 			failedRequests = 0;
+		/** Answers the token endpoint in place of the fixture, before or after "sending". */
+		let tokenAnswer: (() => Response) | undefined;
+		let tokenRefusal: Error | undefined;
 		let duringFailedRefresh: (() => Promise<void>) | undefined;
 		const operatorScopes: Record<string, string> = {};
 		const registeredClients: Record<
@@ -102,6 +98,8 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			failureMode = "";
 			failedRequests = 0;
 			duringFailedRefresh = undefined;
+			tokenAnswer = undefined;
+			tokenRefusal = undefined;
 			fixture = oauthFixture(
 				"http://gateway.localhost/oauth/upstream/callback",
 			);
@@ -167,18 +165,13 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 								expires_in: 3600,
 							});
 					}
+					if (url.endsWith("/token") && tokenAnswer) {
+						failedRequests++;
+						return tokenAnswer();
+					}
 					if (url.endsWith("/token") && failureMode) {
 						failedRequests++;
 						await duringFailedRefresh?.();
-						if (failureMode === "network")
-							throw new TypeError("fixture connection refused");
-						if (failureMode === "refused")
-							throw new TypeError("fetch failed", {
-								cause: new DestinationError(
-									"Destination address is not permitted",
-									"network",
-								),
-							});
 						return Response.json({ error: "invalid_grant" }, { status: 400 });
 					}
 					if (
@@ -196,11 +189,8 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 					return fixture.request(input, init);
 				},
 				validateDestination: async (url) => {
-					if (failureMode === "policy" && url.pathname.endsWith("/token"))
-						throw new DestinationError(
-							"Destination address is not permitted",
-							"network",
-						);
+					if (tokenRefusal && url.pathname.endsWith("/token"))
+						throw tokenRefusal;
 					if (
 						![
 							"https://mcp.example",
@@ -366,22 +356,217 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			expect(exp).toBe("");
 		});
 
-		it.each(["network", "invalid_grant", "refused", "policy"] as const)(
-			"requires reconnection on %s refresh failure without retries",
-			async (mode) => {
+		const failed = (cause: Error) => () => {
+			throw new TypeError("fetch failed", { cause });
+		};
+		const coded = (code: string, syscall?: string) =>
+			Object.assign(new Error(code), { code, ...(syscall ? { syscall } : {}) });
+		const refusal = (reason: "network" | "unresolved") =>
+			new DestinationError("Destination address is not permitted", reason);
+		const oauthError = (error: string, status: number) => () =>
+			Response.json({ error }, { status });
+		const page = (status: number, headers?: Record<string, string>) => () =>
+			new Response("<h1>Error</h1>", { status, headers });
+		const storedGrant = async () =>
+			(
+				await pool.query<{
+					id: string;
+					encryptedData: string;
+					leaseId: string | null;
+					refreshPending: boolean;
+				}>(
+					'select g.* from upstream_oauth_grants g join connection_oauth c on c."grantId"=g.id where c."connectionId"=$1',
+					[connectionId],
+				)
+			).rows[0];
+		const expireGrant = async () => {
+			const { id, encryptedData } = defined(await storedGrant());
+			await pool.query(
+				'update upstream_oauth_grants set "encryptedData"=$2 where id=$1',
+				[
+					id,
+					box.encrypt({
+						...box.decrypt<Record<string, unknown>>(encryptedData),
+						expiresAt: Date.now() - 1,
+					}),
+				],
+			);
+		};
+
+		it.each<[string, { answer?: () => Response; refuse?: Error }]>([
+			["a refused connection", { answer: failed(coded("ECONNREFUSED")) }],
+			[
+				"every address failing to connect",
+				{
+					answer: failed(
+						new AggregateError([
+							coded("ECONNREFUSED", "connect"),
+							coded("ETIMEDOUT", "connect"),
+						]),
+					),
+				},
+			],
+			[
+				"a connection timeout",
+				{ answer: failed(coded("UND_ERR_CONNECT_TIMEOUT")) },
+			],
+			["an invalid certificate", { answer: failed(coded("CERT_HAS_EXPIRED")) }],
+			[
+				"a name lookup failure while connecting",
+				{ answer: failed(coded("EAI_AGAIN", "getaddrinfo")) },
+			],
+			[
+				"a name lookup failure before connecting",
+				{ refuse: coded("EAI_AGAIN", "getaddrinfo") },
+			],
+			["an unknown host name", { refuse: refusal("unresolved") }],
+			["an address refused by settings", { refuse: refusal("network") }],
+			[
+				"an address refused while connecting",
+				{ answer: failed(refusal("network")) },
+			],
+			["a rate limit", { answer: page(429) }],
+			["a rate limit in JSON", { answer: oauthError("slow_down", 429) }],
+			[
+				"a server that says it is unavailable",
+				{ answer: oauthError("temporarily_unavailable", 503) },
+			],
+		])("keeps the sign-in after %s", async (_name, failure) => {
+			capturedLogs("warn");
+			await connect();
+			const provider = service.runtimeProvider(connectionId, fixture.server);
+			const before = await storedGrant();
+			await provider.token();
+			tokenAnswer = failure.answer;
+			tokenRefusal = failure.refuse;
+			await expect(provider.onUnauthorized()).rejects.toThrow(
+				"Retry the request later",
+			);
+			expect(await connStatus()).toBe("authenticated");
+			expect(await storedGrant()).toEqual(before);
+			expect(before).toMatchObject({ leaseId: null, refreshPending: false });
+
+			// The next call uses the same sign-in, whether its token was rejected or expired.
+			await expireGrant();
+			await expect(provider.token()).rejects.toThrow("Retry the request later");
+			tokenAnswer = undefined;
+			tokenRefusal = undefined;
+			expect(await provider.token()).toBe("fixture-access-2");
+			expect(await connStatus()).toBe("authenticated");
+		});
+
+		it.each<[string, () => Response]>([
+			["a revoked refresh token", oauthError("invalid_grant", 400)],
+			["a connection reset", failed(coded("ECONNRESET", "read"))],
+			["a closed connection", failed(coded("UND_ERR_SOCKET"))],
+			[
+				"no answer in time",
+				() => {
+					throw new DOMException("The operation timed out.", "TimeoutError");
+				},
+			],
+			[
+				"an address that may have been reached",
+				failed(
+					new AggregateError([
+						coded("ECONNREFUSED", "connect"),
+						coded("ECONNRESET", "read"),
+					]),
+				),
+			],
+			["HTTP 500", oauthError("server_error", 500)],
+			["HTTP 502", page(502)],
+			["HTTP 503 from a proxy", page(503, { "retry-after": "5" })],
+			["HTTP 504", page(504)],
+			["an unreadable success", page(200)],
+		])(
+			"requires signing in again after %s, without sending the refresh again",
+			async (_name, answer) => {
 				capturedLogs("warn");
 				await connect();
 				const provider = service.runtimeProvider(connectionId, fixture.server);
 				await provider.token();
-				failureMode = mode;
+				tokenAnswer = answer;
 				await expect(provider.onUnauthorized()).rejects.toThrow("Reconnect");
 				expect(await connStatus()).toBe("needs reconnection");
-				const attempts = failedRequests;
-				failureMode = "";
-				await expect(provider.token()).rejects.toThrow("Reconnect");
-				expect(failedRequests).toBe(attempts);
+				expect(failedRequests).toBe(1);
+				const sent = fixture.tokenRequests();
+				tokenAnswer = undefined;
+				for (const next of [
+					provider,
+					service.runtimeProvider(connectionId, fixture.server),
+				])
+					await expect(next.token()).rejects.toThrow("Reconnect");
+				expect(failedRequests).toBe(1);
+				expect(fixture.tokenRequests()).toBe(sent);
 			},
 		);
+
+		it("reads a valid token with one query, without waiting for a lease, until access ends", async () => {
+			await connect();
+			const statements: string[] = [];
+			const reading = createUpstreamOAuthService<void>({
+				pool: {
+					...pool,
+					query: <T>(sql: string, params?: unknown[]) => {
+						statements.push(sql);
+						return pool.query<T>(sql, params);
+					},
+				},
+				box,
+				baseURL: "http://gateway.localhost",
+				validateDestination: async () => {},
+				authorize: async () => ({ url: authorizedUrl }),
+				saveContext: async () => {},
+				loadContext: async () => undefined,
+			});
+			// Another process holds the lease and has not started a refresh.
+			await pool.query(
+				'update upstream_oauth_grants set "leaseId"=$2,"leaseUntil"=$3 where id=$1',
+				[
+					defined(await storedGrant()).id,
+					"other",
+					new Date(Date.now() + 60_000),
+				],
+			);
+			const before = await storedGrant();
+			const provider = reading.runtimeProvider(connectionId, fixture.server);
+			expect(
+				await Promise.all(Array.from({ length: 8 }, () => provider.token())),
+			).toEqual(Array(8).fill("fixture-access-1"));
+			expect(statements).toHaveLength(8);
+			for (const sql of statements) expect(sql).toMatch(/^select\b/i);
+			expect(await storedGrant()).toEqual(before);
+
+			await pool.query("update connections set status=$2 where id=$1", [
+				connectionId,
+				"needs reconnection",
+			]);
+			await expect(provider.token()).rejects.toThrow("Reconnect");
+			await pool.query("update connections set status=$2 where id=$1", [
+				connectionId,
+				"authenticated",
+			]);
+			expect(await provider.token()).toBe("fixture-access-1");
+			await pool.query('delete from connection_oauth where "connectionId"=$1', [
+				connectionId,
+			]);
+			await expect(provider.token()).rejects.toThrow("Reconnect");
+		});
+
+		it("refreshes once when parallel requests of one session are all refused", async () => {
+			await connect();
+			const provider = service.runtimeProvider(connectionId, fixture.server);
+			await provider.token();
+			const retried = await Promise.all(
+				Array.from({ length: 8 }, async () => {
+					await provider.onUnauthorized();
+					return provider.token();
+				}),
+			);
+			expect(retried).toEqual(Array(8).fill("fixture-access-2"));
+			expect(fixture.tokenRequests()).toBe(2);
+		});
 
 		it("reports an unreadable database as its own failure, never as a failed sign-in", async () => {
 			await connect();
