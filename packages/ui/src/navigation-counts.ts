@@ -1,5 +1,9 @@
-import { useQueries } from "@tanstack/react-query";
-import { useRef } from "react";
+import {
+	type QueryClient,
+	useQueries,
+	useQueryClient,
+} from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 
 /** Loaders for the sidebar's actionable counts, keyed by navigation section id. */
 export type NavigationCountLoaders = Record<string, () => Promise<number>>;
@@ -8,10 +12,33 @@ export type NavigationCountLoaders = Record<string, () => Promise<number>>;
 export const navigationCountQueryKey = (scopeKey: string, id: string) =>
 	["navigationCount", scopeKey, id] as const;
 
+/** How often waiting work is counted again while the tab is visible. */
+export const NAVIGATION_COUNT_POLL_MS = 30_000;
+
+/** Counts one section again now, after a change to its waiting work. */
+export function refreshNavigationCount(queryClient: QueryClient, id: string) {
+	void queryClient.invalidateQueries({
+		predicate: ({ queryKey }) =>
+			queryKey[0] === "navigationCount" && queryKey[2] === id,
+	});
+}
+
+/** Counts a section again when its own page sees the number change, so the two agree. */
+export function useNavigationCountSync(id: string, count: number | undefined) {
+	const queryClient = useQueryClient();
+	const seen = useRef(count);
+	useEffect(() => {
+		if (count === undefined || count === seen.current) return;
+		if (seen.current !== undefined) refreshNavigationCount(queryClient, id);
+		seen.current = count;
+	}, [queryClient, id, count]);
+}
+
 /**
  * Counts of waiting work for sidebar sections (pending approvals, tool changes to review),
- * fetched and cached via TanStack Query per `scopeKey`. A refused or failed load shows no
- * count rather than an error: the sidebar never blocks on these.
+ * fetched and cached via TanStack Query per `scopeKey`. They load again on an interval while
+ * the tab is visible and when it is shown again. A failed load keeps the last count, or shows
+ * none, rather than an error: the sidebar never blocks on these.
  */
 export function useNavigationCounts(
 	loaders: NavigationCountLoaders,
@@ -24,6 +51,8 @@ export function useNavigationCounts(
 		queries: entries.map(([id]) => ({
 			queryKey: navigationCountQueryKey(scopeKey, id),
 			enabled: Boolean(scopeKey),
+			refetchInterval: NAVIGATION_COUNT_POLL_MS,
+			refetchOnWindowFocus: "always" as const,
 			queryFn: async () => {
 				const load = loadersRef.current[id];
 				if (!load) return 0;

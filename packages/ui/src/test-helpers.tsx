@@ -74,6 +74,15 @@ export async function renderDom(node: ReactNode) {
 
 export const flush = () => act(flushMicrotasks);
 
+/** Hides or shows the tab, as switching browser tabs does. */
+export function setTabHidden(hidden: boolean) {
+	Object.defineProperty(document, "visibilityState", {
+		configurable: true,
+		value: hidden ? "hidden" : "visible",
+	});
+	document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+}
+
 export function findButton(root: ParentNode, text: string) {
 	const match = Array.from(root.querySelectorAll("button")).find(
 		(element) => element.textContent?.trim() === text,

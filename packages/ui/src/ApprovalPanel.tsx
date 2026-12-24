@@ -15,6 +15,7 @@ import {
 	type ApprovalStatus,
 } from "@toolstile/api/approval-contract";
 import type { ApprovalClient } from "@toolstile/api/client";
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentMark } from "./AgentMark";
 import { formatApprovalParameters } from "./approval-parameters";
@@ -22,6 +23,11 @@ import { ConnectionMark, ConnectionMarkPlaceholder } from "./ConnectionMark";
 import { controls } from "./Control.styles";
 import { formatExpiry, formatFullDate, formatRelative } from "./format";
 import { layout } from "./Layout.styles";
+import {
+	NAVIGATION_COUNT_POLL_MS,
+	refreshNavigationCount,
+	useNavigationCountSync,
+} from "./navigation-counts";
 import { EmptyState, Pagination } from "./Primitives";
 import { PlaceholderLine, ReviewPaneState } from "./ReviewPane";
 import { reviewPane } from "./ReviewPane.styles";
@@ -37,6 +43,13 @@ import {
 	text,
 	typeScale,
 } from "./tokens.stylex";
+
+/** How often the open list loads again; an agent may be waiting, and requests last minutes. */
+const LIST_POLL_MS = 10_000;
+/** The list, the waiting tally and each review; a decision in one drops them all. */
+const approvalScope = (scopeKey: string) => ["approvals", scopeKey] as const;
+const listKeyFor = (status: ApprovalFilter, query: string, page: number) =>
+	JSON.stringify([status, query, page]);
 
 type ApprovalFilter = NonNullable<ApprovalListInput["status"]>;
 /** The MCP connections the host knows, so rows can show each connection's logo. */
@@ -182,13 +195,12 @@ export function ApprovalPanel({
 		query: view.query,
 		page: view.page,
 	};
-	const [revision, setRevision] = useScopedState(scopeKey, 0);
-	const listKey = JSON.stringify([status, query.trim(), page]);
-	// A decision reloads the same list in place; a new filter, search or page loads new rows.
-	const { current } = useLoaded<ApprovalList>({
-		scope: scopeKey,
-		key: listKey,
-		revision,
+	// A poll or a decision reloads the same list in place; a new filter, search or page loads
+	// new rows.
+	const { current, refresh } = useLoaded<ApprovalList>({
+		scope: approvalScope(scopeKey),
+		key: listKeyFor(status, query.trim(), page),
+		poll: LIST_POLL_MS,
 		load: () => {
 			const trimmed = query.trim();
 			return api.listApprovals({
@@ -208,21 +220,16 @@ export function ApprovalPanel({
 	const selected = view.approvalId;
 	const showingDefaultPending =
 		status === "pending" && !query.trim() && page === 1;
-	// The waiting tally on the Pending tab, whichever filter is open.
-	// Reuse the main list's total when already showing unfiltered pending page 1.
-	const loadedPendingCount = useLoaded<number>({
-		scope: scopeKey,
-		key: "pending",
-		revision,
-		load: showingDefaultPending
-			? undefined
-			: () =>
-					api.listApprovals({ status: "pending" }).then((list) => list.total),
-		failure: () => "",
-	}).current?.data;
-	const pendingCount = showingDefaultPending
-		? current?.data?.total
-		: loadedPendingCount;
+	// The waiting tally on the Pending tab, whichever filter is open. Unfiltered pending page 1
+	// is the same cached list, which then polls once for both.
+	const pendingCount = useLoaded<ApprovalList>({
+		scope: approvalScope(scopeKey),
+		key: listKeyFor("pending", "", 1),
+		poll: showingDefaultPending ? undefined : NAVIGATION_COUNT_POLL_MS,
+		load: () => api.listApprovals({ status: "pending" }),
+		failure: "",
+	}).current?.data?.total;
+	useNavigationCountSync("approvals", pendingCount);
 	const tabs: { id: ApprovalFilter; label: string; count?: number }[] =
 		filters.map((filter) =>
 			filter.id === "pending" ? { ...filter, count: pendingCount } : filter,
@@ -311,7 +318,7 @@ export function ApprovalPanel({
 						<ReviewPaneState
 							error={current?.error}
 							loadingLabel="Loading approval requests…"
-							onRetry={() => setRevision((value) => value + 1)}
+							onRetry={() => void refresh()}
 							placeholder={
 								<ul {...stylex.props(reviewPane.list)}>
 									{placeholderRows.map((shape) => (
@@ -403,7 +410,6 @@ export function ApprovalPanel({
 							</>
 						),
 					})}
-					onDecided={() => setRevision((value) => value + 1)}
 				/>
 			) : null}
 		</div>
@@ -563,17 +569,15 @@ function ApprovalReview({
 	id,
 	scopeKey,
 	back,
-	onDecided,
 }: {
 	api: Api;
 	id: string;
 	scopeKey: string;
 	back: ReactNode;
-	onDecided(): void;
 }) {
 	const scope = `${scopeKey}:${id}`;
 	const notify = useToastFeedback(scope);
-	const [revision, setRevision] = useScopedState(scope, 0);
+	const queryClient = useQueryClient();
 	const [deciding, setDeciding] = useScopedState<"approve" | "deny" | null>(
 		scope,
 		null,
@@ -582,9 +586,13 @@ function ApprovalReview({
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	// A synchronous guard so a double click cannot send a second decision.
 	const submitting = useRef(false);
-	const { current: fresh, latest: detail } = useLoaded<ApprovalDetail>({
-		scope,
-		key: String(revision),
+	const {
+		current: detail,
+		refreshing,
+		refresh,
+	} = useLoaded<ApprovalDetail>({
+		scope: approvalScope(scopeKey),
+		key: `request:${id}`,
 		load: () => api.approvalDetail({ id }),
 		failure: (error) =>
 			error instanceof Error
@@ -597,7 +605,7 @@ function ApprovalReview({
 		const timer = setInterval(() => setTick((value) => value + 1), 30_000);
 		return () => clearInterval(timer);
 	}, []);
-	const request = (fresh ?? detail)?.data;
+	const request = detail?.data;
 	async function decide(decision: "approve" | "deny") {
 		if (submitting.current || !request) return;
 		submitting.current = true;
@@ -621,9 +629,10 @@ function ApprovalReview({
 			);
 		} finally {
 			submitting.current = false;
+			// Also when the review was closed meanwhile: the list and the sidebar must not keep it.
+			void refresh();
+			refreshNavigationCount(queryClient, "approvals");
 			setDeciding(null);
-			setRevision((value) => value + 1);
-			onDecided();
 			headingRef.current?.focus({ preventScroll: true });
 		}
 	}
@@ -637,7 +646,7 @@ function ApprovalReview({
 		: { text: "", hasHiddenCharacters: false };
 	const decidable =
 		!!request &&
-		!!fresh?.data &&
+		!refreshing &&
 		request.status === "pending" &&
 		request.canDecide &&
 		!expired(request);
@@ -674,6 +683,7 @@ function ApprovalReview({
 							: undefined
 					}
 					loadingLabel="Loading request…"
+					onRetry={() => void refresh()}
 				/>
 			) : (
 				<div {...stylex.props(reviewPane.reviewBody)}>

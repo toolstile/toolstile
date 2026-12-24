@@ -14,16 +14,19 @@ const providerNames: Record<string, string> = {
 
 export function AccountPanel({
 	api,
+	userId,
 	action,
 	onSelect,
 }: {
 	api: AccountClient;
+	userId: string;
 	action?: "recovery" | "delete";
 	onSelect(action?: "recovery" | "delete"): void;
 }) {
 	const statusLoad = useLoaded<
 		Awaited<ReturnType<AccountClient["accountStatus"]>>
 	>({
+		scope: ["account-security", userId],
 		key: "status",
 		load: () => api.accountStatus(),
 		failure: "Unable to load account security.",
@@ -43,7 +46,7 @@ export function AccountPanel({
 		setError("");
 		try {
 			setCodes((await api.rotateRecoveryCodes()).codes);
-			statusLoad.set(await api.accountStatus());
+			await statusLoad.refresh();
 		} catch (error) {
 			setError(
 				error instanceof Error

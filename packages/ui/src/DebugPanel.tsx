@@ -19,6 +19,8 @@ export interface DebugPanelProps {
 	connections: Snapshot["connections"];
 	selectedPayloadId?: string;
 	onSelectPayload(id?: string): void;
+	/** The signed-in user and client these captures belong to. */
+	scopeKey: string;
 }
 export function DebugPanel({
 	api,
@@ -26,6 +28,7 @@ export function DebugPanel({
 	connections,
 	selectedPayloadId,
 	onSelectPayload,
+	scopeKey,
 }: DebugPanelProps) {
 	const fieldId = useId();
 	const [agentDraft, setAgentDraft] = useState<string[]>([]),
@@ -33,6 +36,7 @@ export function DebugPanel({
 		[error, setError] = useState(""),
 		[busy, setBusy] = useState(false);
 	const statusLoad = useLoaded<DebugStatus>({
+		scope: ["debug-capture", scopeKey],
 		key: "status",
 		load: () => api.debugStatus(),
 		failure: "Debug capture is unavailable or you do not have access.",
@@ -40,6 +44,7 @@ export function DebugPanel({
 	const status = statusLoad.latest?.data ?? null;
 	// The capture's own error belongs to that selection and clears when another is chosen.
 	const payloadLoad = useLoaded<DebugPayload>({
+		scope: ["debug-payload", scopeKey],
 		key: selectedPayloadId ?? "",
 		load: selectedPayloadId
 			? () => api.debugPayload({ id: selectedPayloadId })
@@ -51,15 +56,13 @@ export function DebugPanel({
 		: null;
 	const shownError =
 		error || statusLoad.current?.error || payloadLoad.current?.error;
-	async function load() {
-		statusLoad.set(await api.debugStatus());
-	}
-	async function action(work: () => Promise<unknown>) {
+	async function action(work?: () => Promise<unknown>) {
 		setBusy(true);
 		setError("");
 		try {
-			await work();
-			await load();
+			await work?.();
+			// Its own error shows below, so a failed reload never reads as a failed change.
+			await statusLoad.refresh();
 		} catch (failure) {
 			setError(
 				failure instanceof Error
@@ -160,7 +163,7 @@ export function DebugPanel({
 								{...stylex.props(controls.button)}
 								type="button"
 								disabled={busy}
-								onClick={() => void action(load)}
+								onClick={() => void action()}
 							>
 								Refresh
 							</button>
