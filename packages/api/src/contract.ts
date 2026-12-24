@@ -355,6 +355,20 @@ export const accountStatusView = z.object({
 	providers: z.array(z.string()),
 	recoveryWindowDays: z.number().int(),
 });
+export const changePasswordInput = z.object({
+	currentPassword: z.string().min(1, "Enter your current password.").max(128),
+	/** The sign-up rules: 12 to 128 characters, not only spaces. */
+	newPassword: z
+		.string()
+		.min(12, "Use a new password of at least 12 characters.")
+		.max(128, "Use a new password of at most 128 characters.")
+		.refine((value) => !!value.trim(), {
+			message:
+				"Use letters, numbers or symbols. A password of only spaces is not allowed.",
+		}),
+	/** Also revoke every agent and command-line sign-in, which otherwise keep working. */
+	disconnectAgents: z.boolean().default(false),
+});
 
 export const debugSelectionInput = z.object({
 	agentIds: z.array(z.string().min(1).max(200)).min(1).max(100),

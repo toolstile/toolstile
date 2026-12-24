@@ -29,6 +29,8 @@ const REVOKING = [
 	"account-suspended",
 	"account-deletion-requested",
 	"account-purged",
+	"password-changed",
+	"sessions-signed-out",
 ];
 /** Sign-ins are ordered with those changes by the account fence (session-issuance.ts). */
 export function accountSessionIssuance(pool: Pool): SessionIssuanceOptions {

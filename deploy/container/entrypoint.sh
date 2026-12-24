@@ -26,6 +26,6 @@ case "${1:-serve}" in
     bun --no-env-file commands/admin.mjs validate
     bun --no-env-file commands/admin.mjs migrate
     exec bun --smol --no-env-file .output/server/index.mjs ;;
-  migrate|bootstrap|operator) exec bun --no-env-file commands/admin.mjs "$@" ;;
-  *) echo 'Usage: serve | migrate | bootstrap email@example.com | operator email@example.com' >&2; exit 1 ;;
+  migrate|bootstrap|operator|reset-password) exec bun --no-env-file commands/admin.mjs "$@" ;;
+  *) echo 'Usage: serve | migrate | bootstrap email@example.com | operator email@example.com | reset-password email@example.com' >&2; exit 1 ;;
 esac

@@ -1,17 +1,18 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
 	click,
 	findButton,
 	flush,
+	hasButton,
 	makeSnapshot,
 	renderDom,
 	setupDomCleanup,
 	typeInto,
 } from "../../../packages/ui/src/test-helpers";
 import { ActivityPanel } from "../../../packages/ui/src/ActivityPanel";
-import { AccountPanel } from "./AccountPanel";
+import { type AccountAction, AccountPanel } from "./AccountPanel";
 import { OperatorPanel } from "./OperatorPanel";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -107,4 +108,92 @@ it("keeps saved instance settings on screen when only the reload fails", async (
 	await flush();
 	expect(container.textContent).not.toContain("The server is restarting.");
 	expect(days()?.value).toBe("9");
+});
+
+it("offers a password change only to an account with a password", async () => {
+	const changePassword = vi.fn(async (_input: unknown) => ({ ok: true }));
+	const signOutOtherSessions = vi.fn(async () => ({ ok: true }));
+	const onAgentsDisconnected = vi.fn();
+	function Panel({ providers }: { providers: string[] }) {
+		const [action, setAction] = useState<AccountAction>();
+		return (
+			<AccountPanel
+				api={
+					{
+						accountStatus: async () => ({
+							...accountStatus,
+							identifier: "owner@example.test",
+							providers,
+						}),
+						changePassword,
+						signOutOtherSessions,
+					} as never
+				}
+				userId={providers.join()}
+				action={action}
+				onSelect={setAction}
+				onAgentsDisconnected={onAgentsDisconnected}
+			/>
+		);
+	}
+	const view = await renderDom(<Panel providers={["github"]} />);
+	await flush();
+	expect(hasButton(view.container, "Change password")).toBe(false);
+	await click(findButton(view.container, "Sign out other browsers"));
+	await flush();
+	expect(signOutOtherSessions).toHaveBeenCalledOnce();
+	expect(view.container.textContent).toContain(
+		"Other browsers are signed out.",
+	);
+
+	await view.rerender(null);
+	await view.rerender(<Panel providers={["github", "credential"]} />);
+	await flush();
+	await click(findButton(view.container, "Change password"));
+	const field = (name: string) =>
+		view.container.querySelector<HTMLInputElement>(
+			`input[name="${name}"]`,
+		) as HTMLInputElement;
+	const submit = async () => {
+		await act(async () => {
+			view.container
+				.querySelector("form")
+				?.dispatchEvent(
+					new Event("submit", { bubbles: true, cancelable: true }),
+				);
+		});
+		await flush();
+	};
+	await typeInto(field("currentPassword"), "wrong-password");
+	await typeInto(field("newPassword"), "a-new-password");
+	changePassword.mockRejectedValueOnce(
+		new Error("The current password is incorrect."),
+	);
+	await submit();
+	expect(view.container.textContent).toContain(
+		"The current password is incorrect.",
+	);
+
+	await typeInto(field("currentPassword"), "current-password");
+	await submit();
+	expect(changePassword).toHaveBeenLastCalledWith({
+		currentPassword: "current-password",
+		newPassword: "a-new-password",
+		disconnectAgents: false,
+	});
+	expect(view.container.querySelector("form")).toBeNull();
+	expect(view.container.textContent).toContain(
+		"Password changed. Other browsers are signed out.",
+	);
+	expect(onAgentsDisconnected).not.toHaveBeenCalled();
+
+	await click(findButton(view.container, "Change password"));
+	await click(
+		view.container.querySelector('input[type="checkbox"]') as HTMLElement,
+	);
+	await submit();
+	expect(changePassword).toHaveBeenLastCalledWith(
+		expect.objectContaining({ disconnectAgents: true }),
+	);
+	expect(onAgentsDisconnected).toHaveBeenCalledOnce();
 });

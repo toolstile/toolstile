@@ -89,6 +89,22 @@ vp run local start
 
 Operators manage registration and users without viewing another user's connections, credentials or activity. Registration defaults to invitations. Each person remains independent; this installation does not add team collaboration.
 
+## Forgot your password
+
+If you have a saved recovery code, choose **Recover account** on the sign-in page. Without one, set a new password from the computer that runs the server. Stop the server first, because the command opens the same PGlite directory:
+
+```sh
+npx toolstile server stop
+npx toolstile server reset-password you@example.com
+npx toolstile server start
+```
+
+With the installed executable the command is `toolstile-server reset-password you@example.com`, and from a source checkout `vp run local reset-password you@example.com`. Add `--data-dir` if the instance is not in the default directory. Use the email the account signs in with.
+
+It asks for the new password twice without showing it, so the password never reaches your shell history, the process list or a log. It must run in an interactive terminal and refuses to run without one. The reset signs out every browser and removes the account's recovery codes and any other sign-in method, such as Google or GitHub. Agents and command-line sign-ins keep working unless you answer `y` when it asks to disconnect them. Connections and access rules stay as they are, and the reset is recorded in the instance's account audit.
+
+To change a password you still know, open **Settings**, **Security** in the dashboard.
+
 ## Data and lifecycle
 
 The default origin is `http://127.0.0.1:4310`. The persistent directory defaults to `~/.local/share/toolstile`. Use `--data-dir /absolute/path` consistently on every command, or set `TOOLSTILE_DATA_DIR`. `instance.json` contains the stable authentication and encryption keys and listening configuration; `pglite/` contains the application data. Keep both private, on the server's local disk. Do not put the database on NFS, SMB, a cloud-synced folder or a file share. Devices connect to the server's HTTP endpoint and never open the database file. Keep the machine awake while clients need the gateway.
@@ -137,7 +153,7 @@ For other devices, choose a stable HTTPS hostname and configure a TLS reverse pr
 vp run local init --data-dir /srv/toolstile --origin https://gateway.example.com
 ```
 
-If the proxy is on another machine, explicitly bind with `--listen <private-interface-address>` and restrict that port to the proxy with the host firewall. The public origin must still use HTTPS. `init` rejects plain HTTP LAN origins. Trust the proxy's certificate on every client; do not disable TLS verification. Configure upstream OAuth applications with the exact callback `https://gateway.example.com/oauth/upstream/callback`. Dashboard sign-in OAuth callbacks are under `/api/auth/callback/<provider>`. Provider-specific registrations may reject private hostnames; validate them before relying on that provider. A tunnel or proxy supplies reachability; all clients still need application authentication and individual grants.
+If the proxy is on another machine, explicitly bind with `--listen <private-interface-address>` and restrict that port to the proxy with the host firewall. The public origin must still use HTTPS. `init` rejects plain HTTP LAN origins. Trust the proxy's certificate on every client; do not disable TLS verification. Configure upstream OAuth applications with the exact callback `https://gateway.example.com/oauth/upstream/callback`. Dashboard sign-in OAuth callbacks are under `/api/auth/callback/<provider>`. Provider-specific registrations may reject private hostnames; validate them before relying on that provider. Set `X-Forwarded-For` to the connecting address in the proxy, as in the [nginx example](containers.md#https-and-reverse-proxy), so that sign-in limits can tell people apart. A tunnel or proxy supplies reachability; all clients still need application authentication and individual grants.
 
 ## Upgrade, backup and restore
 

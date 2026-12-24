@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { APIError, createAuthMiddleware, getOAuthState } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
+import { type SignInSource, signInAttempts } from "./attempts";
 import { cliDevicePlugins } from "./cli";
 import { type AgentOAuthOptions, agentOAuthPlugins } from "./oauth";
 import {
@@ -22,6 +23,7 @@ function displayName<T>(value: T): T {
 	return name as T;
 }
 
+export * from "./account-security";
 export * from "./cli";
 export { digest } from "./digest";
 export * from "./email";
@@ -173,6 +175,11 @@ export function createAuth(options: {
 		url: string;
 		token: string;
 	}) => Promise<void>;
+	/**
+	 * Where a password sign-in came from. With it, attempts are counted per account and address
+	 * (signInAttempts) instead of per address alone, for a host whose proxy may hide its clients.
+	 */
+	signInSource?: (headers: Headers) => SignInSource;
 	oauth?: AgentOAuthOptions;
 	/** CLI sign-in through device authorization; see cliDevicePlugins. */
 	cliDevices?: Parameters<typeof cliDevicePlugins>[0];
@@ -186,6 +193,8 @@ export function createAuth(options: {
 	const issuance = options.sessionIssuance
 		? sessionIssuanceGuard(options.sessionIssuance)
 		: undefined;
+	const { signInSource } = options;
+	const countSignIn = signInSource ? signInAttempts() : undefined;
 	return safeAuth(
 		betterAuth({
 			database: drizzleAdapter(options.database, {
@@ -194,6 +203,24 @@ export function createAuth(options: {
 			}),
 			onAPIError: { throw: true },
 			disabledPaths: UNUSED_AUTH_PATHS,
+			// Always on: the library's default depends on NODE_ENV, which only the container sets.
+			rateLimit: {
+				enabled: true,
+				// Password attempts are counted per account below, and provider sign-in tests no secret.
+				// What is left per address only bounds the work a flood can cause, so that people who
+				// share one address behind a proxy are not kept out by each other.
+				...(countSignIn && {
+					customRules: {
+						"/sign-in/email": { window: 10, max: 300 },
+						"/sign-in/social": { window: 10, max: 300 },
+						// Agents on one machine or behind one proxy register and renew access together, and
+						// these endpoints take nothing that could be guessed.
+						"/oauth2/register": { window: 60, max: 30 },
+						"/oauth2/authorize": { window: 60, max: 300 },
+						"/oauth2/token": { window: 60, max: 300 },
+					},
+				}),
+			},
 			// Library errors may contain SQL parameters or provider response bodies.
 			logger: {
 				log: (level) => {
@@ -238,6 +265,13 @@ export function createAuth(options: {
 					// such as /reset-password/:token, and calls that bypass the router.
 					if (ctx.path && UNUSED_AUTH_PATHS.includes(ctx.path))
 						throw new APIError("NOT_FOUND");
+					if (
+						signInSource &&
+						ctx.path === "/sign-in/email" &&
+						ctx.headers &&
+						typeof ctx.body?.email === "string"
+					)
+						countSignIn?.(signInSource(ctx.headers), ctx.body.email);
 					await issuance?.begin(ctx.context, ctx.path, ctx.body);
 					if (
 						ctx.path === "/sign-up/email" &&
@@ -307,4 +341,5 @@ export function createAuth(options: {
 }
 export * from "./http";
 export * from "./session-check";
+export type { SignInSource } from "./attempts";
 export type { SessionIssuanceOptions } from "./session-issuance";

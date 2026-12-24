@@ -5,7 +5,12 @@ import { createAccountService } from "../apps/web/src/server/accounts";
 import type { Actor } from "../packages/api/src/contract";
 import { digest, issueToken, secretBox } from "../packages/auth/src/index";
 import { accountTestEnv, createAccountTestDatabase } from "./account-database";
-import { extractCookie, startFixture, TEST_PASSWORD } from "./helpers";
+import {
+	clientAddressHeader,
+	extractCookie,
+	startFixture,
+	TEST_PASSWORD,
+} from "./helpers";
 
 describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 	let runtime: typeof import("../apps/web/src/server/runtime");
@@ -49,7 +54,12 @@ describe.skipIf(!process.env.TEST_BASE_URL)("durable account security", () => {
 	const req = (path: string, body: unknown, cookie = "", origin = base) =>
 		new Request(`${base}/api/auth/${path}`, {
 			method: "POST",
-			headers: { Origin: origin, "Content-Type": "application/json", cookie },
+			headers: {
+				Origin: origin,
+				"Content-Type": "application/json",
+				cookie,
+				...clientAddressHeader(),
+			},
 			body: JSON.stringify(body),
 		});
 

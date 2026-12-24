@@ -118,8 +118,8 @@ export function OperatorPanel({
 		<div {...stylex.props(styles.panel)}>
 			<p {...stylex.props(layout.description)}>
 				Each person's connections, credentials and activity remain private.
-				Security changes require a sign-in within the last ten minutes;
-				emergency account resets require the audited server CLI.
+				Security changes require a sign-in within the last ten minutes; only the
+				server's reset-password command can reset someone's password.
 			</p>
 			{error && <Notice tone="error">{error}</Notice>}
 			{message && <Notice tone="success">{message}</Notice>}

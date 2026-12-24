@@ -53,6 +53,7 @@ import {
 } from "react";
 import { AccountRedirect } from "./AccountRedirect";
 import { useAccountSession } from "./account-session";
+import type { AccountAction } from "./AccountPanel";
 import { createInstanceClient, DashboardAppContext } from "./dashboard-context";
 
 type CatalogDialogProps = { onClose(): void; onUnavailable(): void };
@@ -85,7 +86,7 @@ const destinations = {
 const settingsPages = {
 	security: {
 		label: "Security",
-		description: "Recovery codes, sign-in methods and account deletion",
+		description: "Password, sessions, recovery codes and account deletion",
 	},
 	endpoint: {
 		label: "Endpoint",
@@ -112,7 +113,7 @@ const settingsGroups = (operator: boolean) =>
 type LocalDialogs = {
 	modal?: DashboardDialog;
 	selection?: DashboardDialogSelection;
-	accountAction?: "recovery" | "delete";
+	accountAction?: AccountAction;
 	/** The connector catalog; any other dialog replaces it. */
 	catalog?: boolean;
 };

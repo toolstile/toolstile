@@ -5,6 +5,7 @@ import type { ConnectorClient } from "@toolstile/api/connector-client";
 import type { DashboardDialog, Snapshot } from "@toolstile/api/contract";
 import type { DashboardDialogSelection } from "@toolstile/ui/shell";
 import { createContext, useContext } from "react";
+import type { AccountAction } from "./AccountPanel";
 import type { instanceRouter } from "./server/runtime";
 
 export const createInstanceClient = (url: string) =>
@@ -25,8 +26,8 @@ export interface DashboardAppContextValue {
 		modal: DashboardDialog,
 		selection?: DashboardDialogSelection,
 	): void;
-	accountAction?: "recovery" | "delete";
-	onAccountAction(action?: "recovery" | "delete"): void;
+	accountAction?: AccountAction;
+	onAccountAction(action?: AccountAction): void;
 }
 
 export const DashboardAppContext =

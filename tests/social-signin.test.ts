@@ -14,7 +14,7 @@ import { createAccountService } from "../apps/web/src/server/accounts";
 import { createAuth, digest, issueToken } from "../packages/auth/src/index";
 import { authSchema } from "../packages/database/src/index";
 import { accountTestEnv, createAccountTestDatabase } from "./account-database";
-import { extractCookie } from "./helpers";
+import { clientAddressHeader, extractCookie } from "./helpers";
 
 describe.skipIf(!process.env.TEST_BASE_URL)(
 	"invitation-aware social callbacks",
@@ -159,7 +159,11 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 			const res = await auth.handler(
 				new Request(`${base}/api/auth/sign-in/social`, {
 					method: "POST",
-					headers: { Origin: base, "Content-Type": "application/json" },
+					headers: {
+						Origin: base,
+						"Content-Type": "application/json",
+						...clientAddressHeader(),
+					},
 					body: JSON.stringify({
 						provider,
 						callbackURL: `${base}/`,

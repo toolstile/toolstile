@@ -22,9 +22,25 @@ Passwords contain 12–128 characters. Invitations expire and are consumed once.
 
 Recovery codes contain 192 random bits, are stored as digests, and can each be redeemed once. Rotating codes requires a session created in the preceding ten minutes and invalidates previous codes. Recovery changes the password, revokes dashboard sessions and agent bearer/OAuth credentials, and can restore a deletion request before its deadline. It does not restore revoked agent access or bypass suspension. Sign in again after recovery.
 
+## Sign-in limits
+
+`createAuth` turns Better Auth's in-memory rate limits on whatever `NODE_ENV` is. By default they count per path and per address in `X-Forwarded-For`, 3 sign-ins every 10 seconds, so a host must replace that header with an address it trusts. Requests without one share a single count.
+
+A host that cannot always tell its clients apart passes `signInSource(headers)`, returning the connecting address (`peer`) and the address the nearest proxy reported (`client`). Password sign-ins are then counted per account: 3 every 10 seconds for one `client`, and 30 a minute for one `peer` whatever `client` says. The self-hosted application does this (`apps/web/src/server/client-address.ts`). Agents that share an address can then also register 30 times and request 300 tokens a minute together, instead of 5 and 20. Counts are kept per process.
+
+## Changing a password and signing out
+
+`createAccountSecurity` supplies both actions for a signed-in account; `createAccountSecurityRouter` in `@toolstile/api/server` exposes them as the RPC methods `changePassword({currentPassword, newPassword, disconnectAgents?})` and `signOutOtherSessions()`. The host passes:
+
+- `transaction(actor, work)`: a transaction that holds the account's fence exclusively and has checked that the account is active and the session is live.
+- `changed(tx, actor, change)`: the host's part of the same transaction. It audits `change.action` (`password-changed` or `sessions-signed-out`), deletes pending emailed or operator-issued reset codes after a password change, and revokes agent access when `change.disconnectAgents` is set. Both actions must count as revoking changes in `sessionIssuance.revokedSince`, so a sign-in that started before the change is refused.
+- `attempt(userId)`, optional: counts current-password attempts. The default allows 10 every 10 minutes per account in one process.
+
+Both actions keep the caller's session and end the account's other browser sessions. Command-line sign-ins and agents keep working unless `disconnectAgents` is set. CLI codes that were approved but not used yet always stop working. `endSessions` does this part alone, for a host's own reset. An account without a password is refused; `accountStatus().providers` contains `credential` only for accounts that have one.
+
 ## CLI sign-in
 
-`createAuth({cliDevices})` adds Better Auth's device authorization plugin (RFC 8628). It issues codes only to client `toolstile-cli`; they expire after ten minutes and the CLI polls every five seconds. The plugin's own lookup, approval and denial routes are disabled. The self-hosted application serves the approval page at `/auth/device`, which reads `user_code`, `device_name` and `next=setup` from its link. The page first looks the code up (`POST /api/cli/lookup`), which binds a pending code to the signed-in account; only that account can then approve it (`POST /api/cli/approve`) or deny it (`POST /api/cli/deny`). Redeeming an approved code (`POST /api/auth/device/token`) issues an ordinary session, ordered with account recovery and resets like every other sign-in; those changes also deny codes approved but not yet redeemed. Lookups need a signed-in account and are limited per account, ten per ten minutes, misses included, so anonymous traffic cannot use up anyone's quota and short user codes cannot be guessed. In production, Better Auth's in-memory rate limits also apply per client address (its `x-forwarded-for` header), including to code requests. Unredeemed codes and approvals are purged an hour after they expire.
+`createAuth({cliDevices})` adds Better Auth's device authorization plugin (RFC 8628). It issues codes only to client `toolstile-cli`; they expire after ten minutes and the CLI polls every five seconds. The plugin's own lookup, approval and denial routes are disabled. The self-hosted application serves the approval page at `/auth/device`, which reads `user_code`, `device_name` and `next=setup` from its link. The page first looks the code up (`POST /api/cli/lookup`), which binds a pending code to the signed-in account; only that account can then approve it (`POST /api/cli/approve`) or deny it (`POST /api/cli/deny`). Redeeming an approved code (`POST /api/auth/device/token`) issues an ordinary session, ordered with account recovery and resets like every other sign-in; those changes also deny codes approved but not yet redeemed. Lookups need a signed-in account and are limited per account, ten per ten minutes, misses included, so anonymous traffic cannot use up anyone's quota and short user codes cannot be guessed. Better Auth's in-memory rate limits also apply per client address (its `x-forwarded-for` header), including to code requests. Unredeemed codes and approvals are purged an hour after they expire.
 
 `createCliHttpHandler` serves `/api/cli/*`. Except for `lookup`, `approve` and `deny`, requests carry that session token as `Authorization: Bearer <token>`. Only these routes accept it: the handler re-signs it into a session cookie, so Better Auth's routes and the dashboard API still require a browser cookie. Responses are `Cache-Control: no-store`; failures return `{message}` with the status (400 invalid input or code, 401 not signed in, 403 refused, 404 not found or another account's agent, 408 or 413 for a stalled or oversized body, 429 too many lookups).
 
@@ -54,7 +70,9 @@ Signup email verification and recovery messages use an encrypted outbox in the a
 
 Operators can list account administration fields, invite users, suspend accounts and request deletion of suspended accounts through `operatorUsers`, `inviteUser`, `suspendUser`, and `operatorDeleteUser`. These methods expose no other account's connections, credentials or gateway activity. Emergency reset has no dashboard endpoint.
 
-With Node.js 26.13.1 selected, run the audited emergency procedure from `apps/web`, after verifying the account holder's identity through a trusted channel:
+Whoever runs the server resets a forgotten password with the shipped `reset-password you@example.com` command: see [local operation](../../docs/local-operation.md#forgot-your-password), [containers](../../docs/containers.md#forgotten-password) and [Kubernetes](../../docs/kubernetes.md#install-and-upgrade). It is the emergency reset below with the new password typed on the terminal instead of a code, and it keeps agents connected unless told otherwise.
+
+To hand the account holder a one-use code instead, verify their identity through a trusted channel and run the emergency procedure from `apps/web` in a source checkout, with Node.js 26.13.1 selected:
 
 ```sh
 vp exec tsx --env-file-if-exists=.env src/server/account-cli.ts emergency-reset USER_ID OPERATOR_ID 'Reason for the verified reset'

@@ -17,6 +17,7 @@ import {
 	agentCatalogView,
 	agentCreatedView,
 	allAgentGrantInput,
+	changePasswordInput,
 	connectionCreatedView,
 	connectionInput,
 	connectionOAuthView,
@@ -106,6 +107,13 @@ export interface AccountServices {
 	accountStatus(actor: Actor): Promise<z.infer<typeof accountStatusView>>;
 	rotateRecoveryCodes(actor: Actor): Promise<{ codes: string[] }>;
 	deleteAccount(actor: Actor): Promise<{ purgeAfter: string }>;
+}
+export interface AccountSecurityServices {
+	changePassword(
+		actor: Actor,
+		input: z.infer<typeof changePasswordInput>,
+	): Promise<void>;
+	signOutOtherSessions(actor: Actor): Promise<void>;
 }
 /** Both refuse with `requireAccessVersion` when the stored rules are not at `from.version`. */
 export interface AllAgentGrantServices {
@@ -281,6 +289,31 @@ export function createAccountRouter() {
 	};
 }
 export type AccountRouter = ReturnType<typeof createAccountRouter>;
+
+export function createAccountSecurityRouter() {
+	const procedure = os.$context<{
+		actor: Actor;
+		services: AccountSecurityServices;
+	}>();
+	return {
+		changePassword: procedure
+			.input(changePasswordInput)
+			.output(mutationView)
+			.handler(async ({ context, input }) => {
+				await context.services.changePassword(context.actor, input);
+				return { ok: true };
+			}),
+		signOutOtherSessions: procedure
+			.output(mutationView)
+			.handler(async ({ context }) => {
+				await context.services.signOutOtherSessions(context.actor);
+				return { ok: true };
+			}),
+	};
+}
+export type AccountSecurityRouter = ReturnType<
+	typeof createAccountSecurityRouter
+>;
 
 export function createAllAgentGrantRouter() {
 	const procedure = os.$context<{
