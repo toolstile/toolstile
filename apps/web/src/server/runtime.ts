@@ -96,7 +96,6 @@ import {
 	type DebugSql,
 	detectServerAddress,
 	inspect,
-	type LocalCommand,
 	LocalCommandError,
 	observeToolCatalog,
 	operationCapability,
@@ -134,6 +133,7 @@ import {
 	displayCommand,
 } from "./commands";
 import { createInstanceDebug } from "./debug";
+import { type ConnectionRows, describeConnection } from "./describe-connection";
 import { env } from "./env";
 import { accountFence, accountSessionIssuance, operatorsFence } from "./fences";
 import { registerLifecycleRuntime } from "./lifecycle";
@@ -502,18 +502,6 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		ownAgent,
 		ownConnection,
 	});
-	/** What a stored local command runs; the environment is decrypted only here, on the server. */
-	function localCommand(
-		row: typeof localCommands.$inferSelect | null | undefined,
-	): LocalCommand | undefined {
-		return row
-			? {
-					command: row.command,
-					args: row.args,
-					env: box.decrypt(row.encryptedEnv),
-				}
-			: undefined;
-	}
 	/** Local commands need the server's switch and, every time, an operator as their owner: a
 	 * child process runs as the server's user and could read the instance keys. */
 	async function commandOwner(actor: Actor, executor: DebugSql = pool) {
@@ -1260,6 +1248,10 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 		AllAgentGrantServices &
 		ApprovalServices &
 		ToolReviewServices;
+	const connectionAuthProvider = (connection: ConnectionRows["connection"]) =>
+		connection.authentication === "oauth"
+			? upstreamOAuth.runtimeProvider(connection.id, connection.url)
+			: undefined;
 	async function inspectionUpstream(
 		actor: Actor,
 		id: string,
@@ -1284,17 +1276,19 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 			.from(localCommands)
 			.where(eq(localCommands.connectionId, id));
 		return {
-			...connection,
-			command: localCommand(local),
+			...describeConnection(
+				box,
+				{
+					connection,
+					local: local ?? null,
+					oauthGrantId: oauth?.grantId ?? null,
+					rules: null,
+					allRules: null,
+				},
+				review.get(id),
+			),
 			namespace: namespaces.get(id),
-			toolReview: review.get(id),
-			identityKey: oauth?.grantId ?? connection.encryptedHeaders,
-			headers: box.decrypt(connection.encryptedHeaders),
-			authProvider:
-				connection.authentication === "oauth"
-					? upstreamOAuth.runtimeProvider(connection.id, connection.url)
-					: undefined,
-			rules: [],
+			authProvider: connectionAuthProvider(connection),
 		};
 	}
 	/** The agent's authorization, its device and its owner's profile, checked in one query. */
@@ -1368,25 +1362,14 @@ It expires in 15 minutes. If you did not request recovery, ignore this message.`
 					),
 				);
 		const liveAgent = (id: string) => liveAgentOf(actor.userId, id);
-		type GrantedRow = Awaited<ReturnType<typeof grantedConnections>>[number];
 		const describe = (
-			row: GrantedRow,
+			row: ConnectionRows,
 			namespace: string | undefined,
 			review: Upstream["toolReview"],
 		): Upstream => ({
-			...row.connection,
-			command: localCommand(row.local),
+			...describeConnection(box, row, review),
 			namespace,
-			toolReview: review,
-			identityKey: row.oauthGrantId ?? row.connection.encryptedHeaders,
-			headers: box.decrypt(row.connection.encryptedHeaders),
-			authProvider:
-				row.connection.authentication === "oauth"
-					? upstreamOAuth.runtimeProvider(row.connection.id, row.connection.url)
-					: undefined,
-			rules: [row.rules, row.allRules].filter(
-				(rule): rule is NonNullable<typeof rule> => !!rule,
-			),
+			authProvider: connectionAuthProvider(row.connection),
 		});
 		return {
 			approvals: agentId

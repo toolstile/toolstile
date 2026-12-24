@@ -5,14 +5,14 @@ import {
 	type ApprovalSql,
 	createApprovalStore,
 } from "@toolstile/api/approval-server";
-import type { Actor, Rules } from "@toolstile/api/contract";
+import type { Actor } from "@toolstile/api/contract";
 import { liveSession } from "@toolstile/auth";
-import type { connections } from "@toolstile/database";
 import {
 	approvalRequest,
 	type ToolReview,
 	toolDecision,
 } from "@toolstile/gateway";
+import { type ConnectionRows, describeConnection } from "./describe-connection";
 import { accountFence } from "./fences";
 
 type Box = {
@@ -62,14 +62,10 @@ export function createInstanceApprovals(options: {
 			const {
 				rows: [current],
 			} = await executor.query<
-				{
-					specific: Rules | null;
-					everyone: Rules | null;
-					grantId: string | null;
-				} & typeof connections.$inferSelect
+				ConnectionRows["connection"] & Omit<ConnectionRows, "connection">
 			>(
-				`select c.*,g.rules as specific,ag.rules as everyone,
-				o."grantId" as "grantId" from agents a
+				`select c.*,g.rules as rules,ag.rules as "allRules",
+				o."grantId" as "oauthGrantId",row_to_json(l) as local from agents a
 				join devices d on d.id=a."deviceId"
 				join authorizations au on au."agentId"=a.id
 				join "user" u on u.id=a."ownerId"
@@ -78,6 +74,7 @@ export function createInstanceApprovals(options: {
 				left join grants g on g."agentId"=a.id and g."connectionId"=c.id
 				left join all_agent_grants ag on ag."ownerId"=u.id and ag."connectionId"=c.id
 				left join connection_oauth o on o."connectionId"=c.id
+				left join local_commands l on l."connectionId"=c.id
 				where a.id=$1 and a."ownerId"=$2 and d."ownerId"=u.id
 				and d."revokedAt" is null and au."revokedAt" is null
 				and (au."expiresAt" is null or au."expiresAt">clock_timestamp())
@@ -85,25 +82,17 @@ export function createInstanceApprovals(options: {
 				[row.agentId, row.requesterId, row.connectionId],
 			);
 			if (!current) return false;
-			const rules = [current.specific, current.everyone].filter(
-				(r): r is Rules => !!r,
-			);
-			if (toolDecision(rules, row.tool) !== "approval") return false;
+			const { local, oauthGrantId, rules, allRules, ...connection } = current;
 			const reviews = await options.toolReviews(executor, row.scopeId, [
 				row.connectionId,
 			]);
-			return approvalRequest(
-				{
-					...current,
-					toolReview: reviews.get(row.connectionId),
-					identityKey: current.grantId ?? current.encryptedHeaders,
-					headers: options.box.decrypt<Record<string, string>>(
-						current.encryptedHeaders,
-					),
-					rules,
-				},
-				parameters,
+			const upstream = describeConnection(
+				options.box,
+				{ connection, local, oauthGrantId, rules, allRules },
+				reviews.get(row.connectionId),
 			);
+			if (toolDecision(upstream.rules, row.tool) !== "approval") return false;
+			return approvalRequest(upstream, parameters);
 		},
 		reviewUrl(row) {
 			const url = new URL("/app/approvals", options.baseURL);
