@@ -7,6 +7,7 @@ import {
 	recheckLive,
 	upstreamIdentity,
 } from "./sessions";
+import { tracker } from "./teardown";
 
 type Subscription = {
 	aliases: Set<string>;
@@ -30,18 +31,38 @@ export function resourceSubscriptions(
 	},
 ) {
 	const entries = new Map<string, Promise<Subscription>>();
+	const track = tracker();
 	let closed = false;
 	async function discard(key: string, entry: Subscription) {
 		if (entry.closing) return entry.closing;
-		entry.closing = (async () => {
-			if ((await entries.get(key)) === entry) entries.delete(key);
-			entry.client.onclose = undefined;
-			entry.client.onerror = undefined;
-			await entry.listener?.close();
-			await entry.client.close();
-		})();
+		entry.closing = track(
+			(async () => {
+				if ((await entries.get(key)) === entry) entries.delete(key);
+				entry.client.onclose = undefined;
+				entry.client.onerror = undefined;
+				await entry.listener?.close();
+				await entry.client.close();
+			})(),
+		);
 		return entry.closing;
 	}
+	/** Passes a change on while access still allows it; otherwise ends the subscription. */
+	const notify = (
+		key: string,
+		entry: Subscription,
+		send: () => Promise<void>,
+	) =>
+		track(
+			(async () => {
+				try {
+					await valid(entry);
+					helpers.touch();
+					await send();
+				} catch {
+					void discard(key, entry).catch(() => {});
+				}
+			})(),
+		);
 	async function valid(entry: Subscription) {
 		await recheckLive(
 			runtime,
@@ -112,29 +133,17 @@ export function resourceSubscriptions(
 							"notifications/resources/updated",
 							async (notification) => {
 								if (notification.params.uri !== original) return;
-								try {
-									await valid(entry);
-									helpers.touch();
+								await notify(key, entry, async () => {
 									for (const alias of entry.aliases)
 										await server.sendResourceUpdated({
 											uri: alias,
 										});
-								} catch {
-									void discard(key, entry).catch(() => {});
-								}
+								});
 							},
 						);
 						client.setNotificationHandler(
 							"notifications/resources/list_changed",
-							async () => {
-								try {
-									await valid(entry);
-									helpers.touch();
-									await server.sendResourceListChanged();
-								} catch {
-									void discard(key, entry).catch(() => {});
-								}
-							},
+							() => notify(key, entry, () => server.sendResourceListChanged()),
 						);
 						if ((client.getNegotiatedProtocolVersion() ?? "") >= "2026-07-28") {
 							entry.listener = await client.listen(

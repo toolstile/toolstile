@@ -12,6 +12,7 @@ import {
 import { canonicalJson, sha256Hex } from "./approval";
 import type { Runtime } from "./index";
 import { clientCapabilities, type Origin, origins } from "./sessions";
+import { tracker } from "./teardown";
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -244,16 +245,19 @@ export function continuationHandler(options: ContinuationOptions = {}) {
 						pending.resolve(value);
 					}
 				} else {
-					void origins.run(flow.origin, async () => {
-						try {
-							const value = await work();
-							if (!flow.abort.signal.aborted) flow.output = { value };
-						} catch (error) {
-							if (!flow.abort.signal.aborted) flow.output = { error };
-						} finally {
-							pulse(flow);
-						}
-					});
+					// Stopping the flow answers the request at once; the work still has to end.
+					void tracker()(
+						origins.run(flow.origin, async () => {
+							try {
+								const value = await work();
+								if (!flow.abort.signal.aborted) flow.output = { value };
+							} catch (error) {
+								if (!flow.abort.signal.aborted) flow.output = { error };
+							} finally {
+								pulse(flow);
+							}
+						}),
+					);
 				}
 				// Let answered handlers advance before deciding whether another round is needed.
 				await Promise.resolve();

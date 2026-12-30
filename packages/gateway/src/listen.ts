@@ -12,6 +12,7 @@ import {
 import type { Kind, Runtime, Upstream } from "./index";
 import type { KeepAliveOptions } from "./keep-alive";
 import { accessState, recheckLive, upstreamIdentity } from "./sessions";
+import { tracker } from "./teardown";
 
 export type ListenOptions = {
 	maxSubscriptionStreams?: number;
@@ -70,6 +71,7 @@ export function modernSubscriptions(
 			const clients = new Set<Client>();
 			const subscriptions = new Set<McpSubscription>();
 			const abort = new AbortController();
+			const track = tracker();
 			let entry: Entry | undefined;
 			let stopped = false;
 			let closing: Promise<void> | undefined;
@@ -231,28 +233,30 @@ export function modernSubscriptions(
 									);
 									return;
 								}
-								dispatch = dispatch.then(async () => {
-									try {
-										if (stopped) return;
-										await valid(watch);
-										if (stopped) return;
-										if (watch.aliases)
-											for (const uri of watch.aliases)
-												bus.publish({ kind: "resource_updated", uri });
-										else
-											bus.publish({
-												kind: `${watch.kind}_list_changed`,
-											} as ServerEvent);
-									} catch {
-										void stop(
-											new Error(
-												"Subscription access changed; re-listen and refetch",
-											),
-										);
-									} finally {
-										queued--;
-									}
-								});
+								dispatch = track(
+									dispatch.then(async () => {
+										try {
+											if (stopped) return;
+											await valid(watch);
+											if (stopped) return;
+											if (watch.aliases)
+												for (const uri of watch.aliases)
+													bus.publish({ kind: "resource_updated", uri });
+											else
+												bus.publish({
+													kind: `${watch.kind}_list_changed`,
+												} as ServerEvent);
+										} catch {
+											void stop(
+												new Error(
+													"Subscription access changed; re-listen and refetch",
+												),
+											);
+										} finally {
+											queued--;
+										}
+									}),
+								);
 							});
 							if (
 								(client.getNegotiatedProtocolVersion() ?? "") >= "2026-07-28"
@@ -332,17 +336,19 @@ export function modernSubscriptions(
 				if (entry) entries.delete(entry);
 				signal.removeEventListener("abort", onAbort);
 				if (error) output?.error(error);
-				closing = (async () => {
-					if (graceful) await handler.close();
-					abort.abort();
-					await Promise.allSettled(
-						[...subscriptions].map((subscription) => subscription.close()),
-					);
-					await Promise.allSettled(
-						[...clients].map((client) => client.close()),
-					);
-					if (!graceful) await handler.close();
-				})();
+				closing = track(
+					(async () => {
+						if (graceful) await handler.close();
+						abort.abort();
+						await Promise.allSettled(
+							[...subscriptions].map((subscription) => subscription.close()),
+						);
+						await Promise.allSettled(
+							[...clients].map((client) => client.close()),
+						);
+						if (!graceful) await handler.close();
+					})(),
+				);
 				return closing;
 			}
 			const onAbort = () => {
