@@ -34,10 +34,11 @@ type Call = {
 	finish(text?: string): void;
 };
 
-/** An agent's view of a gateway whose one upstream server answers tool calls by hand. */
+/** An agent's view of a gateway whose one upstream server answers `held` requests by hand. */
 function setup(
 	options: Parameters<typeof createMcpGateway>[0] = {},
 	overrides: Partial<Runtime> = {},
+	held = "tools/call",
 ) {
 	const calls: Call[] = [];
 	const sent: string[] = [];
@@ -55,11 +56,11 @@ function setup(
 			return reply({
 				result: {
 					protocolVersion: "2025-11-25",
-					capabilities: { tools: {} },
+					capabilities: { tools: {}, prompts: {}, completions: {} },
 					serverInfo: { name: "slow", version: "1" },
 				},
 			});
-		if (message.method !== "tools/call")
+		if (message.method !== held)
 			return reply({ error: { code: -32601, message: "Method not found" } });
 		return new Promise<Response>((resolve, reject) => {
 			init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
@@ -606,5 +607,121 @@ describe("a client that goes away or does not read", () => {
 		const text = (await response?.text()) ?? "";
 		expect(comments([text])).toBe(1);
 		expect(messages([text])).toMatchObject([{ id: 7 }]);
+	});
+});
+
+describe("closing the gateway", () => {
+	const envelope = toolCall(modern).params._meta;
+	const list = (revision: string) => ({
+		jsonrpc: "2.0",
+		id: 7,
+		method: "tools/list",
+		params: revision === modern ? { _meta: envelope } : {},
+	});
+	const completion = (revision: string) => ({
+		jsonrpc: "2.0",
+		id: 7,
+		method: "completion/complete",
+		params: {
+			ref: { type: "ref/prompt", name: "slow__work" },
+			argument: { name: "topic", value: "a" },
+			...(revision === modern ? { _meta: envelope } : {}),
+		},
+	});
+	const work = {
+		"tools/call": toolCall,
+		"tools/list": list,
+		"completion/complete": completion,
+	};
+
+	it.each([
+		["2025-03-26", "tools/call"],
+		["2025-11-25", "tools/call"],
+		["2025-11-25", "tools/list"],
+		["2025-11-25", "completion/complete"],
+		[modern, "tools/list"],
+		[modern, "completion/complete"],
+	] as const)(
+		"ends a request without a session on %s: %s",
+		async (revision, method) => {
+			// Before the first comment, and once the answer is an event stream.
+			for (const waited of [1_000, 20_000]) {
+				const s = setup({}, {}, method);
+				const seen = collect(s.send(revision, work[method](revision)));
+				await vi.advanceTimersByTimeAsync(waited);
+				expect(s.calls).toHaveLength(1);
+				expect(s.calls[0]?.signal?.aborted).toBe(false);
+				await s.gateway.close();
+				await settle();
+				expect(s.calls[0]?.signal?.aborted).toBe(true);
+				expect(seen.ended).toBe(true);
+				const answers =
+					waited > 15_000
+						? messages(seen.chunks)
+						: [JSON.parse(seen.chunks.join(""))];
+				expect(answers).toMatchObject([
+					{
+						id: 7,
+						error: { message: expect.stringContaining("shutting down") },
+					},
+				]);
+				expect(s.outcomes).toEqual([`${method} upstream_error`]);
+				expect(vi.getTimerCount()).toBe(0);
+			}
+		},
+	);
+
+	it("ends every call of a batch", async () => {
+		const s = setup();
+		const revision = "2025-03-26";
+		const seen = collect(
+			s.send(revision, [
+				toolCall(revision, { id: 1 }),
+				toolCall(revision, { id: 2 }),
+			]),
+		);
+		await vi.advanceTimersByTimeAsync(minute);
+		await s.gateway.close();
+		await settle();
+		expect(s.calls.map(({ signal }) => signal?.aborted)).toEqual([true, true]);
+		expect(messages(seen.chunks)).toMatchObject([
+			{ id: 1, error: {} },
+			{ id: 2, error: {} },
+		]);
+	});
+
+	it.each(["2025-11-25", modern])(
+		"sends nothing upstream on %s for a request it was still checking",
+		async (revision) => {
+			let checks = 0;
+			const s = setup(
+				{},
+				{
+					authenticate: async () => {
+						// The first check is the request's own; the second guards its work.
+						if (++checks === 2)
+							await new Promise((resolve) => setTimeout(resolve, 1_000));
+					},
+				},
+			);
+			const seen = collect(s.send(revision, toolCall(revision)));
+			await settle();
+			await s.gateway.close();
+			await vi.advanceTimersByTimeAsync(1_000);
+			await settle();
+			expect(s.sent).toEqual([]);
+			expect(JSON.parse(seen.chunks.join(""))).toMatchObject({
+				id: 7,
+				error: { message: expect.stringContaining("shutting down") },
+			});
+		},
+	);
+
+	it("refuses requests afterwards", async () => {
+		const s = setup();
+		await s.gateway.close();
+		for (const revision of ["2025-11-25", modern])
+			expect((await s.send(revision, toolCall(revision))).status).toBe(503);
+		expect(s.sent).toEqual([]);
 	});
 });

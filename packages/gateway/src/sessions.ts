@@ -35,6 +35,8 @@ export function transportResponse(response: Response) {
 export interface Origin {
 	server: Server;
 	context: ServerContext;
+	/** Aborts when the request is cancelled or the gateway closes. */
+	signal: AbortSignal;
 	active: boolean;
 	flow?: InteractionFlow;
 }
@@ -66,7 +68,7 @@ export function interactionOptions() {
 	const origin = origins.getStore();
 	if (!origin) return {};
 	return {
-		signal: origin.flow?.signal ?? origin.context.mcpReq.signal,
+		signal: origin.flow?.signal ?? origin.signal,
 		timeout: upstreamLimits.answerMs,
 		onprogress: (progress: {
 			progress: number;
@@ -96,10 +98,7 @@ export function wireInteractions(
 	if (!origin) return;
 	const caps = clientCapabilities(origin);
 	const allowed = async () => {
-		if (
-			!origin.active ||
-			(origin.flow?.signal ?? origin.context.mcpReq.signal).aborted
-		)
+		if (!origin.active || (origin.flow?.signal ?? origin.signal).aborted)
 			throw new Error("Originating request is no longer active");
 		await recheckLive(
 			runtime,
@@ -122,7 +121,7 @@ export function wireInteractions(
 	}
 	const options = {
 		relatedRequestId: origin.context.mcpReq.id,
-		signal: origin.context.mcpReq.signal,
+		signal: origin.signal,
 	};
 	if (caps.roots)
 		client.setRequestHandler("roots/list", (req) =>

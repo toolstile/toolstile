@@ -90,7 +90,7 @@ export function destinationRefusal(error: unknown) {
 }
 const upstreamAttemptTimeout = 2_000;
 /** How long undici waits on a silent connection: its five-minute default would end a call
- * before the call's own idle limit does. Bun sets no such limit. */
+ * before the call's own idle limit does. Bun has the same default; `sendPinned` turns it off. */
 const silentConnectionTimeout =
 	upstreamLimits.callIdleMs + upstreamLimits.answerMs;
 /** Syntax checks shared by every destination: http(s) only, no credentials, fragments or metadata hosts. */
@@ -122,6 +122,7 @@ export type DestinationOptions = {
  * Validate before I/O and enforce destination policy at connection time: on Node the
  * dispatcher checks the addresses it connects to, and on Bun the request goes only to
  * the addresses already validated. Redirects are rejected.
+ * Give `fetch` a signal with a time limit: on Bun nothing else ends a silent request.
  * Plain http:// is refused unless every address is private/loopback/unique-local and private
  * networks are allowed, so credentials and tool traffic never cross the internet unencrypted.
  */
