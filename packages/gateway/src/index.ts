@@ -33,6 +33,7 @@ import {
 import { type ContinuationOptions, continuationHandler } from "./continuations";
 import { connectionLabel } from "./detect";
 import { connectionFailure } from "./failures";
+import { type KeepAliveOptions, withKeepAlive } from "./keep-alive";
 import {
 	boundClient,
 	UpstreamTooLargeError,
@@ -1701,6 +1702,8 @@ function createGatewayServer(
 	hooks?: SessionHooks,
 	continuations?: ReturnType<typeof continuationHandler>,
 	notifications?: ServerCapabilities,
+	/** Called once a request is authenticated and only its own work remains. */
+	running?: () => void,
 ) {
 	const server = new Server(
 		{ name: "toolstile", version: "0.1.0" },
@@ -1728,6 +1731,7 @@ function createGatewayServer(
 				if (hooks) hooks.active++;
 				try {
 					await runtime.authenticate?.();
+					running?.();
 					if (
 						continuations &&
 						modernOrigin(origin) &&
@@ -2156,6 +2160,7 @@ function createGatewayServer(
 export async function handleMcp(
 	request: Request,
 	runtime: Runtime,
+	{ keepAliveMs }: KeepAliveOptions = {},
 ): Promise<Response> {
 	const bounded = await boundedMcpRequest(request);
 	if (bounded instanceof Response) return bounded;
@@ -2165,27 +2170,41 @@ export async function handleMcp(
 			status: 405,
 			headers: { Allow: "POST" },
 		});
-	const server = createGatewayServer(runtime);
-	const transport = new WebStandardStreamableHTTPServerTransport({
-		sessionIdGenerator: undefined,
-		enableJsonResponse: true,
+	// These revisions do not take a disconnect for a cancellation, so the signal is unused.
+	return withKeepAlive(request, keepAliveMs, async (_signal, running) => {
+		const server = createGatewayServer(
+			runtime,
+			undefined,
+			undefined,
+			undefined,
+			running,
+		);
+		const transport = new WebStandardStreamableHTTPServerTransport({
+			sessionIdGenerator: undefined,
+			enableJsonResponse: true,
+		});
+		await server.connect(transport);
+		try {
+			return transportResponse(await transport.handleRequest(request));
+		} finally {
+			await server.close();
+		}
 	});
-	await server.connect(transport);
-	try {
-		return transportResponse(await transport.handleRequest(request));
-	} finally {
-		await server.close();
-	}
 }
 
 export const createMcpGateway = (
 	options?: SessionOptions &
 		ContinuationOptions &
 		ListenOptions &
-		ReplayOptions,
+		ReplayOptions &
+		KeepAliveOptions,
 ) => {
 	const continuations = continuationHandler(options);
-	const sessions = sessionHandler(createGatewayServer, handleMcp, options);
+	const sessions = sessionHandler(
+		createGatewayServer,
+		(request, runtime) => handleMcp(request, runtime, options),
+		options,
+	);
 	const streams = modernSubscriptions(
 		{
 			original: originalResource,
@@ -2220,16 +2239,23 @@ export const createMcpGateway = (
 			if (await isLegacyRequest(request))
 				return sessions.handle(request, runtime);
 			return transportResponse(
-				await streams.handle(request, runtime, (caps) =>
-					createGatewayServer(
+				await withKeepAlive(request, options?.keepAliveMs, (signal, running) =>
+					streams.handle(
+						request,
 						runtime,
-						undefined,
-						continuations,
-						caps ?? {
-							tools: { listChanged: true },
-							prompts: { listChanged: true },
-							resources: { listChanged: true, subscribe: true },
-						},
+						(caps) =>
+							createGatewayServer(
+								runtime,
+								undefined,
+								continuations,
+								caps ?? {
+									tools: { listChanged: true },
+									prompts: { listChanged: true },
+									resources: { listChanged: true, subscribe: true },
+								},
+								running,
+							),
+						signal,
 					),
 				),
 			);
