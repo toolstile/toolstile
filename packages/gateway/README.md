@@ -165,6 +165,12 @@ upstream access) until the response body ends, not only until `handle()` returns
 the body on unbuffered. It must abort the request's signal or cancel the body when the client
 disconnects.
 
+`close()` ends every request that is still running and cancels it upstream. A request without a
+session, and a 2026-07-28 list or completion, is answered with a JSON-RPC error that says Toolstile
+is shutting down. `close()` does not wait for that answer, so wait for the response bodies before
+closing the database. Requests that arrive afterwards get HTTP 503. A request sent to `handleMcp`
+directly belongs to no gateway, so `close()` does not reach it.
+
 ## Limits on upstream servers
 
 `src/limits.ts` defines every limit on what an upstream server may take or send. They are the
@@ -183,6 +189,12 @@ fails with an error, is cancelled upstream and has its connection closed. The se
 have finished the action, so check before calling again. Agents have time limits of their own,
 often shorter, and need not count [keep-alives](#keeping-slow-requests-connected) as progress.
 The time an agent has to answer a server's question (`continuationMs`, 10 minutes) starts at each question and does not count while the call runs.
+
+Bun and Node.js both cut a connection that is silent for five minutes unless told otherwise. The
+`fetch` of `createDestinationPolicy` turns that off on Bun and raises it to 11 minutes on Node.js,
+so the limits above decide. On Bun a request of your own through that `fetch` therefore ends only
+with its signal: always pass one with a time limit. A runtime without a `fetch` uses the global
+one, which still cuts a silent call after five minutes.
 
 A connection that is closed for any reason (a limit, a cancelled request, changed access) returns
 no more results and sends no new request, even if a sign-in refresh or an answer arrives late.
