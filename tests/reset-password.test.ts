@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetPassword } from "../apps/web/scripts/admin-operations";
+import { withTerminal } from "../apps/web/scripts/prompt";
 import { createAuth } from "../packages/auth/src/index";
 import { authSchema } from "../packages/database/src/schema";
 import { createAccountTestDatabase } from "./account-database";
@@ -170,6 +171,25 @@ describe("reset-password command", () => {
 		expect(screen.shown()).not.toContain(newPassword);
 		expect(await person.sessions()).toEqual([]);
 		expect(await person.agentLive()).toBe(false);
+	});
+
+	it("reads \\r\\n as one line end, also when it arrives in two parts", async () => {
+		const ask = (screen: ReturnType<typeof terminal>) =>
+			withTerminal(screen, async (ask) => [
+				await ask("One: "),
+				await ask("Two: "),
+				await ask("Three: "),
+			]);
+		expect(await ask(typedAhead("a\r\nb\r\nc\r\n"))).toEqual(["a", "b", "c"]);
+		// Each `\n` arrives only once the next question is waiting; the last never does.
+		expect(await ask(terminal(["a\r", "\nb\r", "\nc\r"]))).toEqual([
+			"a",
+			"b",
+			"c",
+		]);
+		// Only the `\n` of a `\r\n` is skipped: an empty line still answers a question.
+		expect(await ask(typedAhead("a\r\n\r\nc\r\n"))).toEqual(["a", "", "c"]);
+		expect(await ask(typedAhead("a\n\nc\n"))).toEqual(["a", "", "c"]);
 	});
 
 	it("explains what is wrong and changes nothing", async () => {

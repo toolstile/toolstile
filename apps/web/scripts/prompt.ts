@@ -38,12 +38,20 @@ export async function withTerminal<T>(
 		ended = true;
 		wake();
 	};
+	let returned = false;
+	/** The next key. A `\n` right after `\r` belongs to the same line end, so it is skipped when
+	 * it arrives, which may be during the next question. */
 	async function nextKey() {
-		while (!keys.length && !ended)
-			await new Promise<void>((done) => {
-				wake = done;
-			});
-		return keys.shift();
+		for (;;) {
+			while (!keys.length && !ended)
+				await new Promise<void>((done) => {
+					wake = done;
+				});
+			const key = keys.shift();
+			const sameLineEnd = returned && key === "\n";
+			returned = key === "\r";
+			if (!sameLineEnd) return key;
+		}
 	}
 	const ask: Ask = async (question, { hidden = false } = {}) => {
 		const echo = (text: string) => {

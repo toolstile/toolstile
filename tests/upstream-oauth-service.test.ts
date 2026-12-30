@@ -457,6 +457,9 @@ describe.skipIf(!process.env.TEST_BASE_URL)(
 
 		it.each<[string, () => Response]>([
 			["a revoked refresh token", oauthError("invalid_grant", 400)],
+			["a refused request", oauthError("invalid_request", 400)],
+			["an unsupported grant type", oauthError("unsupported_grant_type", 400)],
+			["a refusal without an OAuth code", page(400)],
 			["a connection reset", failed(coded("ECONNRESET", "read"))],
 			["a closed connection", failed(coded("UND_ERR_SOCKET"))],
 			[
