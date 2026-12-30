@@ -528,7 +528,6 @@ describe("a client that goes away or does not read", () => {
 		);
 		await vi.advanceTimersByTimeAsync(minute);
 		const { message, signal, answer } = s.calls[0] as Call;
-		const cut = vi.fn();
 		answer(
 			new Response(
 				new ReadableStream({
@@ -539,7 +538,6 @@ describe("a client that goes away or does not read", () => {
 							),
 						);
 					},
-					cancel: cut,
 				}),
 				{ headers: { "content-type": "text/event-stream" } },
 			),
@@ -548,7 +546,48 @@ describe("a client that goes away or does not read", () => {
 		expect(messages(seen.chunks)).toHaveLength(1);
 		await seen.reader?.cancel();
 		await vi.advanceTimersByTimeAsync(5_000);
-		expect(signal?.aborted || cut.mock.calls.length > 0).toBe(true);
+		expect(signal?.aborted).toBe(true);
+		expect(s.gateway.pendingContinuations).toBe(0);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("cancels a call whose progress a client never read", async () => {
+		const s = setup();
+		let response: Response | undefined;
+		void s
+			.send(modern, toolCall(modern, { meta: { progressToken: 5 } }))
+			.then((value) => {
+				response = value;
+			});
+		await vi.advanceTimersByTimeAsync(minute);
+		const { message, signal, answer } = s.calls[0] as Call;
+		let report = (_progress: number) => {};
+		answer(
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						report = (progress) =>
+							controller.enqueue(
+								new TextEncoder().encode(
+									`data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: message.params?._meta?.progressToken, progress } })}\n\n`,
+								),
+							);
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			),
+		);
+		for (let progress = 1; progress <= 20; progress++) {
+			report(progress);
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
+		await settle();
+		expect(signal?.aborted).toBe(false);
+		await response?.body?.cancel();
+		await vi.advanceTimersByTimeAsync(5_000);
+		await settle();
+		expect(signal?.aborted).toBe(true);
+		expect(s.outcomes).toEqual(["tools/call upstream_error"]);
 		expect(s.gateway.pendingContinuations).toBe(0);
 		expect(vi.getTimerCount()).toBe(0);
 	});
