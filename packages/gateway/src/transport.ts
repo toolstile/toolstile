@@ -62,7 +62,8 @@ function reachable(
  * header and TLS server name, so the name is never resolved again. Bun checks the
  * certificate against that name and never reuses a connection opened for another one.
  * `proxy: false` keeps HTTP(S)_PROXY, which Bun's fetch would otherwise follow, from
- * carrying the request elsewhere.
+ * carrying the request elsewhere. `timeout: false` turns off Bun's own limit on a silent
+ * connection (five minutes by default), so `signal` alone ends the request and its body.
  *
  * Addresses are tried IPv4 first, the one that last answered for this host before the
  * rest. Before sending to an address with others left to try, a TCP connection checks
@@ -100,6 +101,7 @@ export async function sendPinned(
 				headers: { ...init.headers, host: url.host },
 				redirect: "error",
 				proxy: false,
+				timeout: false,
 				// An IP literal has no name to send; Node also omits SNI for one.
 				...(url.protocol === "https:" && !isIP(hostname)
 					? { tls: { serverName: hostname } }

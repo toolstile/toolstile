@@ -1704,6 +1704,8 @@ function createGatewayServer(
 	notifications?: ServerCapabilities,
 	/** Called once a request is authenticated and only its own work remains. */
 	running?: () => void,
+	/** Aborts when the gateway closes, which then ends the request with this reason. */
+	closing?: AbortSignal,
 ) {
 	const server = new Server(
 		{ name: "toolstile", version: "0.1.0" },
@@ -1726,11 +1728,20 @@ function createGatewayServer(
 		) => HandlerResultTypeMap[M] | Promise<HandlerResultTypeMap[M]>,
 	) {
 		server.setRequestHandler(method, (req, context) => {
-			const origin: Origin = { server, context, active: true };
+			const ended = new AbortController();
+			const end = () => ended.abort(closing?.reason);
+			closing?.addEventListener("abort", end, { once: true });
+			const origin: Origin = {
+				server,
+				context,
+				signal: AbortSignal.any([context.mcpReq.signal, ended.signal]),
+				active: true,
+			};
 			return origins.run(origin, async () => {
 				if (hooks) hooks.active++;
 				try {
 					await runtime.authenticate?.();
+					closing?.throwIfAborted();
 					running?.();
 					if (
 						continuations &&
@@ -1742,6 +1753,7 @@ function createGatewayServer(
 						)) as HandlerResultTypeMap[M];
 					return await handler(req, context);
 				} finally {
+					closing?.removeEventListener("abort", end);
 					if (!origin.flow) origin.active = false;
 					if (hooks) {
 						hooks.active--;
@@ -1792,7 +1804,7 @@ function createGatewayServer(
 	) {
 		const capability = kind === "resourceTemplates" ? "resources" : kind;
 		const began = Date.now();
-		const request = origins.getStore()?.context.mcpReq.signal;
+		const request = origins.getStore()?.signal;
 		const lists = await inOrder(
 			await runtime.connections(),
 			async (
@@ -2122,13 +2134,16 @@ function createGatewayServer(
 						throw new Error("Completion unavailable or access denied");
 					if (!client.getServerCapabilities()?.completions)
 						throw new Error("Upstream completion is unavailable");
-					const result = await client.complete({
-						...req.params,
-						ref:
-							ref.type === "ref/prompt"
-								? { ...ref, name: resolvedTarget }
-								: { ...ref, uri: resolvedTarget },
-					});
+					const result = await client.complete(
+						{
+							...req.params,
+							ref:
+								ref.type === "ref/prompt"
+									? { ...ref, name: resolvedTarget }
+									: { ...ref, uri: resolvedTarget },
+						},
+						interactionOptions(),
+					);
 					if (kind !== "resources") return result;
 					const template = new UriTemplate(resolvedTarget);
 					const values = result.completion.values.filter((value) => {
@@ -2157,10 +2172,18 @@ function createGatewayServer(
 	});
 	return server;
 }
-export async function handleMcp(
+export function handleMcp(
+	request: Request,
+	runtime: Runtime,
+	options: KeepAliveOptions = {},
+): Promise<Response> {
+	return handleStateless(request, runtime, options);
+}
+async function handleStateless(
 	request: Request,
 	runtime: Runtime,
 	{ keepAliveMs }: KeepAliveOptions = {},
+	closing?: AbortSignal,
 ): Promise<Response> {
 	const bounded = await boundedMcpRequest(request);
 	if (bounded instanceof Response) return bounded;
@@ -2178,6 +2201,7 @@ export async function handleMcp(
 			undefined,
 			undefined,
 			running,
+			closing,
 		);
 		const transport = new WebStandardStreamableHTTPServerTransport({
 			sessionIdGenerator: undefined,
@@ -2199,10 +2223,13 @@ export const createMcpGateway = (
 		ReplayOptions &
 		KeepAliveOptions,
 ) => {
+	/** Ends the requests that belong to no session, continuation or subscription stream. */
+	const closing = new AbortController();
 	const continuations = continuationHandler(options);
 	const sessions = sessionHandler(
 		createGatewayServer,
-		(request, runtime) => handleMcp(request, runtime, options),
+		(request, runtime) =>
+			handleStateless(request, runtime, options, closing.signal),
 		options,
 	);
 	const streams = modernSubscriptions(
@@ -2236,6 +2263,8 @@ export const createMcpGateway = (
 			const bounded = await boundedMcpRequest(request);
 			if (bounded instanceof Response) return bounded;
 			request = bounded;
+			if (closing.signal.aborted)
+				return new Response("Gateway is shutting down", { status: 503 });
 			if (await isLegacyRequest(request))
 				return sessions.handle(request, runtime);
 			return transportResponse(
@@ -2254,6 +2283,7 @@ export const createMcpGateway = (
 									resources: { listChanged: true, subscribe: true },
 								},
 								running,
+								closing.signal,
 							),
 						signal,
 					),
@@ -2266,6 +2296,11 @@ export const createMcpGateway = (
 			await streams.revoke(key);
 		},
 		async close() {
+			closing.abort(
+				new Error(
+					"Toolstile is shutting down. The server may still have finished the action, so check before trying again.",
+				),
+			);
 			continuations.close();
 			await sessions.close();
 			await streams.close();
