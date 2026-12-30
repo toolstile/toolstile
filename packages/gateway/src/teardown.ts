@@ -10,6 +10,21 @@ const tracking = new AsyncLocalStorage<Track>();
  * the work. Outside a gateway it does nothing. */
 export const tracker = (): Track => tracking.getStore() ?? ((work) => work);
 
+/** `host`, with whatever its methods return tracked. They still run on `host` itself. */
+export const trackedCalls = <T extends object>(host: T, track: Track): T =>
+	// The stand-in is another object, so a frozen host can be wrapped too.
+	new Proxy(Object.create(host) as T, {
+		get(_, key) {
+			const value: unknown = Reflect.get(host, key);
+			if (typeof value !== "function") return value;
+			return (...args: unknown[]) => {
+				const result = value.apply(host, args);
+				if (typeof result?.then === "function") track(Promise.resolve(result));
+				return result;
+			};
+		},
+	});
+
 /** What one gateway is running, including work that outlives the request it began with. */
 export function runningWork() {
 	const running = new Set<Promise<unknown>>();

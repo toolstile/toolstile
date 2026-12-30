@@ -87,7 +87,7 @@ import {
 	LocalCommandTransport,
 } from "./stdio";
 import { resourceSubscriptions } from "./subscriptions";
-import { closeLimitMs, runningWork, tracker } from "./teardown";
+import { closeLimitMs, runningWork, trackedCalls, tracker } from "./teardown";
 import { withSessionCleanup } from "./upstream-cleanup";
 
 export * from "./approval";
@@ -635,12 +635,8 @@ export async function openUpstream(
 	 * each message it writes. `maintenance` sends protocol traffic (the handshake,
 	 * notifications and replies to the server) unadmitted; `forward` sends an admitted request.
 	 * `opening` marks the first event stream, which is part of the handshake.
-	 *
-	 * The SDK stops waiting for a cancelled message at once, before its outcome is recorded.
 	 */
-	const guard = <T>(...message: Parameters<typeof guarded<T>>) =>
-		track(guarded<T>(...message));
-	async function guarded<T>(
+	async function guard<T>(
 		payload: WireMessage | unknown[],
 		carry: {
 			maintenance(): Promise<T>;
@@ -841,7 +837,7 @@ export async function openUpstream(
 			transport = local;
 		} else {
 			const url = new URL(upstream.url);
-			await untilAborted(runtime.validateDestination(url), signal);
+			await untilAborted(track(runtime.validateDestination(url)), signal);
 			const handshake = async (
 				input: RequestInfo | URL,
 				init?: RequestInit,
@@ -938,24 +934,17 @@ export async function openUpstream(
 					opening,
 				);
 			};
-			const signIn = upstream.authProvider;
-			// A refreshed token is still being saved when the request that needed it is cancelled.
-			const provider: typeof signIn =
-				signIn && "token" in signIn
-					? {
-							token: () => track((async () => signIn.token())()),
-							onUnauthorized:
-								signIn.onUnauthorized &&
-								((context) =>
-									track((async () => signIn.onUnauthorized?.(context))())),
-						}
-					: signIn;
+			const provider =
+				upstream.authProvider && trackedCalls(upstream.authProvider, track);
 			const sse = upstream.transport === "sse";
 			const options = {
 				requestInit: { headers: upstream.headers },
-				fetch: (sse
-					? (input, init) => noted(() => guardedFetch(input, init))
-					: guardedFetch) as typeof fetch,
+				fetch: ((input, init) =>
+					track(
+						sse
+							? noted(() => guardedFetch(input, init))
+							: guardedFetch(input, init),
+					)) as typeof fetch,
 				authProvider:
 					sse && provider && "token" in provider
 						? {
@@ -978,6 +967,18 @@ export async function openUpstream(
 			transport = sse
 				? new SSEClientTransport(url, options)
 				: new StreamableHTTPClientTransport(url, options);
+		}
+		// The SDK stops waiting for these as soon as a request is cancelled, while they may still
+		// sign in, check access or record an outcome. (Starting an SSE stream may never settle.)
+		const calls = transport as unknown as Record<
+			string,
+			((...args: unknown[]) => Promise<unknown>) | undefined
+		>;
+		for (const name of local
+			? ["start", "send"]
+			: ["send", "terminateSession", "_startOrAuthSse"]) {
+			const call = calls[name]?.bind(transport);
+			if (call) calls[name] = (...args) => track(call(...args));
 		}
 		withSessionCleanup(client, transport);
 		// The SDK's version probe and SSE start do not watch the signal: the open stops waiting
@@ -2298,12 +2299,15 @@ export const createMcpGateway = (
 	}
 	return {
 		async handle(request: Request, runtime: Runtime) {
-			await runtime.authenticate?.();
+			const refused = () =>
+				new Response("Gateway is shutting down", { status: 503 });
+			// Checked first too, so that a closed gateway no longer uses the host.
+			if (closing.signal.aborted) return refused();
+			await work.run(async () => runtime.authenticate?.());
 			const bounded = await boundedMcpRequest(request);
 			if (bounded instanceof Response) return bounded;
 			request = bounded;
-			if (closing.signal.aborted)
-				return new Response("Gateway is shutting down", { status: 503 });
+			if (closing.signal.aborted) return refused();
 			return work.run(async () => {
 				if (await isLegacyRequest(request))
 					return sessions.handle(request, runtime);

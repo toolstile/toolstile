@@ -790,34 +790,70 @@ describe("closing the gateway", () => {
 		},
 	);
 
-	it("waits for a token that is still being refreshed and saved", async () => {
-		let saved = false;
-		const s = setup();
-		const [source] = await s.runtime.connections();
-		s.runtime.connections = async () => [
-			{
-				...source,
-				authProvider: {
-					token: async () => {
-						await new Promise((resolve) => setTimeout(resolve, 1_000));
-						saved = true;
-						return "refreshed";
-					},
-				},
-			} as typeof source,
-		];
-		const seen = collect(s.send("2025-11-25", list("2025-11-25")));
-		await settle();
-		const closed = close(s);
-		await settle();
-		expect(closed.recorded).toBeUndefined();
-		await vi.advanceTimersByTimeAsync(1_000);
-		await settle();
-		expect(closed.recorded).toBeDefined();
-		expect(saved).toBe(true);
-		expect(seen.ended).toBe(true);
-		expect(s.sent).toEqual([]);
-	});
+	it.each(["a token", "an OAuth provider", "an address check"])(
+		"waits for the host to finish %s after the request has ended",
+		async (kind) => {
+			const used: string[] = [];
+			const late = async (name: string) => {
+				await new Promise((resolve) => setTimeout(resolve, 1_000));
+				used.push(name);
+			};
+			const s = setup(
+				{},
+				kind === "an address check"
+					? { validateDestination: () => late("address checked") }
+					: {},
+			);
+			const [source] = await s.runtime.connections();
+			/** The SDK recognizes this shape and reads and saves the tokens itself. */
+			class Provider {
+				#saved = "saved";
+				redirectUrl = "https://gateway/callback";
+				clientMetadata = { redirect_uris: ["https://gateway/callback"] };
+				clientInformation() {}
+				saveTokens() {}
+				redirectToAuthorization() {}
+				saveCodeVerifier() {}
+				codeVerifier() {
+					return "";
+				}
+				async tokens() {
+					await late(this.#saved);
+					return { access_token: "refreshed", token_type: "Bearer" };
+				}
+			}
+			const authProvider = Object.freeze(
+				kind === "a token"
+					? {
+							token: async () => {
+								await late("saved");
+								return "refreshed";
+							},
+						}
+					: new Provider(),
+			);
+			if (kind !== "an address check")
+				s.runtime.connections = async () => [
+					{ ...source, authProvider } as typeof source,
+				];
+			const seen = collect(s.send("2025-11-25", list("2025-11-25")));
+			await settle();
+			const closed = close(s);
+			await settle();
+			expect(closed.recorded).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1_000);
+			await settle();
+			expect(closed.recorded).toBeDefined();
+			expect(used).toEqual([
+				kind === "an address check" ? "address checked" : "saved",
+			]);
+			await vi.advanceTimersByTimeAsync(5_000);
+			await settle();
+			expect(used).toHaveLength(1);
+			expect(seen.ended).toBe(true);
+			expect(s.sent).toEqual([]);
+		},
+	);
 
 	it.each([
 		["a question from the server", { id: 900, method: "roots/list" }],
@@ -902,8 +938,11 @@ describe("closing the gateway", () => {
 	it("refuses requests afterwards", async () => {
 		const s = setup();
 		await s.gateway.close();
+		const authenticate = vi.fn(async () => {});
+		s.runtime.authenticate = authenticate;
 		for (const revision of ["2025-11-25", modern])
 			expect((await s.send(revision, toolCall(revision))).status).toBe(503);
+		expect(authenticate).not.toHaveBeenCalled();
 		expect(s.sent).toEqual([]);
 	});
 });
