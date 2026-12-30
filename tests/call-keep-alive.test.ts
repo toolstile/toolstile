@@ -706,14 +706,87 @@ describe("closing the gateway", () => {
 			);
 			const seen = collect(s.send(revision, toolCall(revision)));
 			await settle();
-			await s.gateway.close();
+			const closed = s.gateway.close();
 			await vi.advanceTimersByTimeAsync(1_000);
+			await closed;
 			await settle();
 			expect(s.sent).toEqual([]);
 			expect(JSON.parse(seen.chunks.join(""))).toMatchObject({
 				id: 7,
 				error: { message: expect.stringContaining("shutting down") },
 			});
+		},
+	);
+
+	/** Closes the gateway and tells which outcomes were recorded by the time it had closed. */
+	function close(s: ReturnType<typeof setup>) {
+		const seen: { recorded?: string[] } = {};
+		void s.gateway.close().then(() => {
+			seen.recorded = [...s.outcomes];
+		});
+		return seen;
+	}
+	/** A host whose database takes a second to record an outcome. */
+	function slowToRecord(method: keyof typeof work) {
+		const s = setup(
+			{},
+			{
+				record: async (operation, outcome) => {
+					await new Promise((resolve) => setTimeout(resolve, 1_000));
+					s.outcomes.push(`${operation.method} ${outcome}`);
+				},
+			},
+			method,
+		);
+		return s;
+	}
+	it.each([
+		["a call whose client has gone", "2025-11-25", "tools/call", "gone"],
+		["a call that can ask questions", modern, "tools/call", "waiting"],
+		["a call in a session", "2025-11-25", "tools/call", "session"],
+		["a list", "2025-11-25", "tools/list", "waiting"],
+		["a list", modern, "tools/list", "waiting"],
+		["a list in a session", "2025-11-25", "tools/list", "session"],
+	] as const)(
+		"waits until the outcome is recorded: %s, on %s",
+		async (_name, revision, method, client) => {
+			const s = slowToRecord(method);
+			const headers =
+				client === "session" ? await openSession(s, revision) : {};
+			const connection = new AbortController();
+			const seen = collect(
+				s.send(revision, work[method](revision), headers, connection.signal),
+			);
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(s.calls).toHaveLength(1);
+			if (client === "gone") connection.abort();
+			await settle();
+			expect(s.calls[0]?.signal?.aborted).toBe(false);
+
+			const closed = close(s);
+			await settle();
+			expect(s.calls[0]?.signal?.aborted).toBe(true);
+			expect(closed.recorded).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1_000);
+			await settle();
+			expect(closed.recorded).toEqual([`${method} upstream_error`]);
+			expect(seen.ended).toBe(true);
+			expect(vi.getTimerCount()).toBe(0);
+		},
+	);
+
+	it.each(["2025-11-25", modern])(
+		"does not wait longer than 8 seconds for a call that never ends on %s",
+		async (revision) => {
+			const s = setup({}, { record: () => new Promise(() => {}) });
+			collect(s.send(revision, toolCall(revision)));
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(s.calls).toHaveLength(1);
+			const closed = close(s);
+			await vi.advanceTimersByTimeAsync(7_999);
+			expect(closed.recorded).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(closed.recorded).toEqual([]);
 		},
 	);
 

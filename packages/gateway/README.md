@@ -163,13 +163,20 @@ limits a request's total time, can still cut a slow call.
 A host that embeds the gateway must keep what a request needs (its runtime, database and
 upstream access) until the response body ends, not only until `handle()` returns, and must pass
 the body on unbuffered. It must abort the request's signal or cancel the body when the client
-disconnects.
+disconnects. An interrupted request can record its outcome shortly after its response ended, so
+keep the database open until `close()` has resolved.
 
 `close()` ends every request that is still running and cancels it upstream. A request without a
 session, and a 2026-07-28 list or completion, is answered with a JSON-RPC error that says Toolstile
-is shutting down. `close()` does not wait for that answer, so wait for the response bodies before
-closing the database. Requests that arrive afterwards get HTTP 503. A request sent to `handleMcp`
-directly belongs to no gateway, so `close()` does not reach it.
+is shutting down. Requests that arrive afterwards get HTTP 503.
+
+`close()` resolves once every interrupted request has recorded its outcome and closed its upstream
+connection, also when its client has disconnected or its response has already ended. It is then safe
+to close the database. It waits at most 8 seconds: work that ignores the cancellation, such as a
+runtime hook that never returns, may still be running after that. Allow for those 8 seconds in your
+own shutdown deadline. Calling `close()` again returns the same result. It does not wait for a client
+to read its answer, so let the response bodies end before you stop the process. A request sent to
+`handleMcp` directly belongs to no gateway: `close()` neither ends it nor waits for it.
 
 ## Limits on upstream servers
 
@@ -181,6 +188,7 @@ same for both protocol revisions and are not configurable.
 | Handshake, one list page, a completion or a subscription request | 60 seconds |
 | Tool call, prompt or resource read with no progress message | 10 minutes |
 | Tool call, prompt or resource read in total | 60 minutes |
+| Answering the notice that a request was cancelled | 3 seconds |
 | One response, one event-stream message, one local command message, or all pages of one list together | 16 MiB |
 
 A progress message from the server restarts the 10 minutes but never the 60. The gateway asks for

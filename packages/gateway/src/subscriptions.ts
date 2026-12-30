@@ -7,6 +7,7 @@ import {
 	recheckLive,
 	upstreamIdentity,
 } from "./sessions";
+import { tracker } from "./teardown";
 
 type Subscription = {
 	aliases: Set<string>;
@@ -30,16 +31,19 @@ export function resourceSubscriptions(
 	},
 ) {
 	const entries = new Map<string, Promise<Subscription>>();
+	const track = tracker();
 	let closed = false;
 	async function discard(key: string, entry: Subscription) {
 		if (entry.closing) return entry.closing;
-		entry.closing = (async () => {
-			if ((await entries.get(key)) === entry) entries.delete(key);
-			entry.client.onclose = undefined;
-			entry.client.onerror = undefined;
-			await entry.listener?.close();
-			await entry.client.close();
-		})();
+		entry.closing = track(
+			(async () => {
+				if ((await entries.get(key)) === entry) entries.delete(key);
+				entry.client.onclose = undefined;
+				entry.client.onerror = undefined;
+				await entry.listener?.close();
+				await entry.client.close();
+			})(),
+		);
 		return entry.closing;
 	}
 	async function valid(entry: Subscription) {

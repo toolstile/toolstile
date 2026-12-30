@@ -87,6 +87,7 @@ import {
 	LocalCommandTransport,
 } from "./stdio";
 import { resourceSubscriptions } from "./subscriptions";
+import { closeLimitMs, runningWork, tracker } from "./teardown";
 import { withSessionCleanup } from "./upstream-cleanup";
 
 export * from "./approval";
@@ -528,6 +529,7 @@ export async function openUpstream(
 	/** Aborted once this connection was given up, for whatever reason. From then on it sends
 	 * only its cleanup (a cancellation, the end of its session) and returns no result. */
 	const lost = new AbortController();
+	const track = tracker();
 	let invalidated = false;
 	async function assertExpected() {
 		try {
@@ -633,8 +635,12 @@ export async function openUpstream(
 	 * each message it writes. `maintenance` sends protocol traffic (the handshake,
 	 * notifications and replies to the server) unadmitted; `forward` sends an admitted request.
 	 * `opening` marks the first event stream, which is part of the handshake.
+	 *
+	 * The SDK stops waiting for a cancelled message at once, before its outcome is recorded.
 	 */
-	async function guard<T>(
+	const guard = <T>(...message: Parameters<typeof guarded<T>>) =>
+		track(guarded<T>(...message));
+	async function guarded<T>(
 		payload: WireMessage | unknown[],
 		carry: {
 			maintenance(): Promise<T>;
@@ -896,11 +902,12 @@ export async function openUpstream(
 					return fetchWithoutRedirects(runtime.fetch ?? fetch, input, init);
 				const own =
 					init?.signal ?? (input instanceof Request ? input.signal : undefined);
-				if (message?.method !== "notifications/cancelled")
-					init = {
-						...init,
-						signal: own ? AbortSignal.any([own, ending()]) : ending(),
-					};
+				// A cancellation goes out after its request ended, so it has a time limit instead.
+				const end =
+					message?.method === "notifications/cancelled"
+						? AbortSignal.timeout(upstreamLimits.cancelMs)
+						: ending();
+				init = { ...init, signal: own ? AbortSignal.any([own, end]) : end };
 				const opening = method === "GET" && !streaming;
 				if (opening) streaming = true;
 				return guard<Response>(
@@ -1707,6 +1714,7 @@ function createGatewayServer(
 	/** Aborts when the gateway closes, which then ends the request with this reason. */
 	closing?: AbortSignal,
 ) {
+	const track = tracker();
 	const server = new Server(
 		{ name: "toolstile", version: "0.1.0" },
 		{
@@ -1737,7 +1745,7 @@ function createGatewayServer(
 				signal: AbortSignal.any([context.mcpReq.signal, ended.signal]),
 				active: true,
 			};
-			return origins.run(origin, async () => {
+			const handled = origins.run(origin, async () => {
 				if (hooks) hooks.active++;
 				try {
 					await runtime.authenticate?.();
@@ -1761,6 +1769,8 @@ function createGatewayServer(
 					}
 				}
 			});
+			// The SDK answers no one once the client or the session is gone; the work still ends.
+			return track(handled);
 		});
 	}
 	if (hooks) {
@@ -1790,7 +1800,7 @@ function createGatewayServer(
 			subscriptions.change(req.params.uri, false),
 		);
 		server.onclose = () => {
-			void subscriptions.close();
+			void track(subscriptions.close());
 		};
 	}
 	/**
@@ -2225,6 +2235,7 @@ export const createMcpGateway = (
 ) => {
 	/** Ends the requests that belong to no session, continuation or subscription stream. */
 	const closing = new AbortController();
+	const work = runningWork();
 	const continuations = continuationHandler(options);
 	const sessions = sessionHandler(
 		createGatewayServer,
@@ -2257,6 +2268,23 @@ export const createMcpGateway = (
 		},
 		options,
 	);
+	let closed: Promise<void> | undefined;
+	async function close() {
+		closing.abort(
+			new Error(
+				"Toolstile is shutting down. The server may still have finished the action, so check before trying again.",
+			),
+		);
+		continuations.close();
+		const failures: unknown[] = [];
+		void work.track(
+			Promise.all([sessions.close(), streams.close()]).catch((error) => {
+				failures.push(error);
+			}),
+		);
+		await work.ended(closeLimitMs);
+		if (failures.length) throw failures[0];
+	}
 	return {
 		async handle(request: Request, runtime: Runtime) {
 			await runtime.authenticate?.();
@@ -2265,46 +2293,46 @@ export const createMcpGateway = (
 			request = bounded;
 			if (closing.signal.aborted)
 				return new Response("Gateway is shutting down", { status: 503 });
-			if (await isLegacyRequest(request))
-				return sessions.handle(request, runtime);
-			return transportResponse(
-				await withKeepAlive(request, options?.keepAliveMs, (signal, running) =>
-					streams.handle(
+			return work.run(async () => {
+				if (await isLegacyRequest(request))
+					return sessions.handle(request, runtime);
+				return transportResponse(
+					await withKeepAlive(
 						request,
-						runtime,
-						(caps) =>
-							createGatewayServer(
+						options?.keepAliveMs,
+						(signal, running) =>
+							streams.handle(
+								request,
 								runtime,
-								undefined,
-								continuations,
-								caps ?? {
-									tools: { listChanged: true },
-									prompts: { listChanged: true },
-									resources: { listChanged: true, subscribe: true },
-								},
-								running,
-								closing.signal,
+								(caps) =>
+									createGatewayServer(
+										runtime,
+										undefined,
+										continuations,
+										caps ?? {
+											tools: { listChanged: true },
+											prompts: { listChanged: true },
+											resources: { listChanged: true, subscribe: true },
+										},
+										running,
+										closing.signal,
+									),
+								signal,
 							),
-						signal,
 					),
-				),
-			);
+				);
+			});
 		},
 		async revoke(key: string) {
 			continuations.revoke(key);
 			await sessions.revoke(key);
 			await streams.revoke(key);
 		},
-		async close() {
-			closing.abort(
-				new Error(
-					"Toolstile is shutting down. The server may still have finished the action, so check before trying again.",
-				),
-			);
-			continuations.close();
-			await sessions.close();
-			await streams.close();
-		},
+		/**
+		 * Ends everything that runs and resolves once each interrupted request has recorded its
+		 * outcome, or after `closeLimitMs` if something does not end. Every call shares one close.
+		 */
+		close: () => (closed ??= close()),
 		get size() {
 			return sessions.size;
 		},
