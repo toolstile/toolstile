@@ -225,6 +225,61 @@ describe("modern subscriptions over HTTP", () => {
 		},
 	);
 
+	it.each(["legacy", "modern"] as const)(
+		"checks a notification to its end before the gateway has closed (%s agent)",
+		async (protocol) => {
+			const s = await setup();
+			const client = new Client(
+				{ name: "agent", version: "1" },
+				{
+					versionNegotiation: {
+						mode: protocol === "legacy" ? "legacy" : { pin: "2026-07-28" },
+					},
+				},
+			);
+			await client.connect(
+				new StreamableHTTPClientTransport(new URL("https://gateway/mcp"), {
+					fetch: (input, init) =>
+						s.gateway.handle(new Request(input, init), s.runtime),
+				}),
+			);
+			let release: (() => void) | undefined;
+			let closed = false;
+			const late: string[] = [];
+			try {
+				if (protocol === "legacy") await client.subscribeResource({ uri });
+				else await client.listen({ resourceSubscriptions: [uri] });
+				const { connections } = s.runtime;
+				s.runtime.connections = async () => {
+					if (closed) late.push("connections");
+					return connections();
+				};
+				s.runtime.check = () =>
+					new Promise((done) => {
+						release = done;
+					});
+				await s.fixture.publish({
+					kind: "resource_updated",
+					uri: "docs://one",
+				});
+				await vi.waitFor(() => expect(release).toBeDefined());
+				const closing = s.gateway.close().then(() => {
+					closed = true;
+				});
+				await new Promise((done) => setTimeout(done, 200));
+				expect(closed).toBe(false);
+				release?.();
+				await closing;
+				await new Promise((done) => setTimeout(done, 50));
+				expect(late).toEqual([]);
+			} finally {
+				release?.();
+				await client.close();
+				await s.close();
+			}
+		},
+	);
+
 	it("handles AbortSignal, legacy Streamable HTTP bridge, graceful shutdown, wire framing, framework Request and capacity", async () => {
 		const s = await setup(false, { maxSubscriptionStreamsPerAgent: 1 }),
 			client = await s.agent();

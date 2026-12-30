@@ -4,6 +4,7 @@ import type { EventStore, JSONRPCMessage } from "@modelcontextprotocol/server";
 import { sha256Hex } from "./approval";
 import type { Kind, Operation, Runtime, Upstream } from "./index";
 import { admitInFlight, upstreamIdentity } from "./sessions";
+import { tracker } from "./teardown";
 
 export type ReplayOptions = {
 	replayMaxEvents?: number;
@@ -133,7 +134,8 @@ export function sessionReplay(
 		}
 		return { anchor, following };
 	}
-	const store: EventStore = {
+	const track = tracker();
+	const reads = {
 		async storeEvent(stream, message) {
 			const id = randomUUID();
 			if (closed) return id;
@@ -161,10 +163,6 @@ export function sessionReplay(
 			prune();
 			return id;
 		},
-		async getStreamIdForEventId(id) {
-			prune();
-			return events.get(id)?.stream;
-		},
 		async replayEventsAfter(id, { send }) {
 			const { anchor, following } = retained(id);
 			await valid(anchor);
@@ -173,6 +171,15 @@ export function sessionReplay(
 				await send(event.id, event.message);
 			}
 			return anchor.stream;
+		},
+	} satisfies EventStore;
+	/** The SDK stores a notification without anyone waiting for it. */
+	const store: EventStore = {
+		storeEvent: (...event) => track(reads.storeEvent(...event)),
+		replayEventsAfter: (...from) => track(reads.replayEventsAfter(...from)),
+		async getStreamIdForEventId(id) {
+			prune();
+			return events.get(id)?.stream;
 		},
 	};
 	return {

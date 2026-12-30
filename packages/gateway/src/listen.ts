@@ -233,28 +233,30 @@ export function modernSubscriptions(
 									);
 									return;
 								}
-								dispatch = dispatch.then(async () => {
-									try {
-										if (stopped) return;
-										await valid(watch);
-										if (stopped) return;
-										if (watch.aliases)
-											for (const uri of watch.aliases)
-												bus.publish({ kind: "resource_updated", uri });
-										else
-											bus.publish({
-												kind: `${watch.kind}_list_changed`,
-											} as ServerEvent);
-									} catch {
-										void stop(
-											new Error(
-												"Subscription access changed; re-listen and refetch",
-											),
-										);
-									} finally {
-										queued--;
-									}
-								});
+								dispatch = track(
+									dispatch.then(async () => {
+										try {
+											if (stopped) return;
+											await valid(watch);
+											if (stopped) return;
+											if (watch.aliases)
+												for (const uri of watch.aliases)
+													bus.publish({ kind: "resource_updated", uri });
+											else
+												bus.publish({
+													kind: `${watch.kind}_list_changed`,
+												} as ServerEvent);
+										} catch {
+											void stop(
+												new Error(
+													"Subscription access changed; re-listen and refetch",
+												),
+											);
+										} finally {
+											queued--;
+										}
+									}),
+								);
 							});
 							if (
 								(client.getNegotiatedProtocolVersion() ?? "") >= "2026-07-28"

@@ -938,7 +938,18 @@ export async function openUpstream(
 					opening,
 				);
 			};
-			const provider = upstream.authProvider;
+			const signIn = upstream.authProvider;
+			// A refreshed token is still being saved when the request that needed it is cancelled.
+			const provider: typeof signIn =
+				signIn && "token" in signIn
+					? {
+							token: () => track((async () => signIn.token())()),
+							onUnauthorized:
+								signIn.onUnauthorized &&
+								((context) =>
+									track((async () => signIn.onUnauthorized?.(context))())),
+						}
+					: signIn;
 			const sse = upstream.transport === "sse";
 			const options = {
 				requestInit: { headers: upstream.headers },

@@ -46,6 +46,23 @@ export function resourceSubscriptions(
 		);
 		return entry.closing;
 	}
+	/** Passes a change on while access still allows it; otherwise ends the subscription. */
+	const notify = (
+		key: string,
+		entry: Subscription,
+		send: () => Promise<void>,
+	) =>
+		track(
+			(async () => {
+				try {
+					await valid(entry);
+					helpers.touch();
+					await send();
+				} catch {
+					void discard(key, entry).catch(() => {});
+				}
+			})(),
+		);
 	async function valid(entry: Subscription) {
 		await recheckLive(
 			runtime,
@@ -116,29 +133,17 @@ export function resourceSubscriptions(
 							"notifications/resources/updated",
 							async (notification) => {
 								if (notification.params.uri !== original) return;
-								try {
-									await valid(entry);
-									helpers.touch();
+								await notify(key, entry, async () => {
 									for (const alias of entry.aliases)
 										await server.sendResourceUpdated({
 											uri: alias,
 										});
-								} catch {
-									void discard(key, entry).catch(() => {});
-								}
+								});
 							},
 						);
 						client.setNotificationHandler(
 							"notifications/resources/list_changed",
-							async () => {
-								try {
-									await valid(entry);
-									helpers.touch();
-									await server.sendResourceListChanged();
-								} catch {
-									void discard(key, entry).catch(() => {});
-								}
-							},
+							() => notify(key, entry, () => server.sendResourceListChanged()),
 						);
 						if ((client.getNegotiatedProtocolVersion() ?? "") >= "2026-07-28") {
 							entry.listener = await client.listen(

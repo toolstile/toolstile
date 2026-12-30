@@ -790,6 +790,115 @@ describe("closing the gateway", () => {
 		},
 	);
 
+	it("waits for a token that is still being refreshed and saved", async () => {
+		let saved = false;
+		const s = setup();
+		const [source] = await s.runtime.connections();
+		s.runtime.connections = async () => [
+			{
+				...source,
+				authProvider: {
+					token: async () => {
+						await new Promise((resolve) => setTimeout(resolve, 1_000));
+						saved = true;
+						return "refreshed";
+					},
+				},
+			} as typeof source,
+		];
+		const seen = collect(s.send("2025-11-25", list("2025-11-25")));
+		await settle();
+		const closed = close(s);
+		await settle();
+		expect(closed.recorded).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(1_000);
+		await settle();
+		expect(closed.recorded).toBeDefined();
+		expect(saved).toBe(true);
+		expect(seen.ended).toBe(true);
+		expect(s.sent).toEqual([]);
+	});
+
+	it.each([
+		["a question from the server", { id: 900, method: "roots/list" }],
+		[
+			"progress in a session",
+			{
+				method: "notifications/progress",
+				params: { progressToken: 0, progress: 1 },
+			},
+		],
+	])("uses nothing of the host afterwards: %s", async (_name, message) => {
+		let slow = false;
+		let busy = 0;
+		const used: string[] = [];
+		/** A use of the host once the call runs: the first takes 5 seconds, each further one 1. */
+		const host = async (name: string) => {
+			if (!slow) return;
+			busy++;
+			const ms = used.push(name) === 1 ? 5_000 : 1_000;
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			busy--;
+		};
+		const s = setup({}, { check: () => host("check") });
+		const { connections } = s.runtime;
+		s.runtime.connections = async () => {
+			await host("connections");
+			return connections();
+		};
+		const revision = "2025-11-25";
+		const opened = await s.send(revision, {
+			jsonrpc: "2.0",
+			id: 1,
+			method: "initialize",
+			params: {
+				protocolVersion: revision,
+				capabilities: { roots: {} },
+				clientInfo: { name: "agent", version: "1" },
+			},
+		});
+		await opened.text();
+		collect(
+			s.send(revision, toolCall(revision, { meta: { progressToken: 5 } }), {
+				"mcp-session-id": opened.headers.get("mcp-session-id") ?? "",
+			}),
+		);
+		await settle();
+		slow = true;
+		const call = s.calls[0] as Call;
+		if ("params" in message)
+			message.params.progressToken = Number(
+				call.message.params?._meta?.progressToken,
+			);
+		call.answer(
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(
+							new TextEncoder().encode(
+								`data: ${JSON.stringify({ jsonrpc: "2.0", ...message })}\n\n`,
+							),
+						);
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			),
+		);
+		await settle();
+		expect(busy).toBe(1);
+		let after: { busy: number; used: number } | undefined;
+		void s.gateway.close().then(() => {
+			after = { busy, used: used.length };
+		});
+		await settle();
+		expect(after).toBeUndefined();
+		for (let second = 0; second < 7; second++) {
+			await vi.advanceTimersByTimeAsync(1_000);
+			await settle();
+		}
+		expect(after).toEqual({ busy: 0, used: used.length });
+	});
+
 	it("refuses requests afterwards", async () => {
 		const s = setup();
 		await s.gateway.close();

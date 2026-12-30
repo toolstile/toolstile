@@ -26,8 +26,11 @@ export function runningWork() {
 		/** Waits until nothing runs, at most `limitMs`. */
 		async ended(limitMs: number) {
 			const idle = async () => {
-				// Work that ends may have started more.
-				while (running.size) await Promise.allSettled(running);
+				do {
+					await Promise.allSettled(running);
+					// What just ended may start more work before the next turn of the event loop.
+					await new Promise((resolve) => setImmediate(resolve));
+				} while (running.size);
 			};
 			await settlesWithin(idle(), limitMs);
 		},
