@@ -10,6 +10,7 @@ import {
 	specTypeSchemas,
 } from "@modelcontextprotocol/server";
 import type { Kind, Runtime, Upstream } from "./index";
+import type { KeepAliveOptions } from "./keep-alive";
 import { accessState, recheckLive, upstreamIdentity } from "./sessions";
 
 export type ListenOptions = {
@@ -43,7 +44,7 @@ type Entry = {
 /** Request-local buses prevent notifications crossing authenticated agent streams. */
 export function modernSubscriptions(
 	helpers: Helpers,
-	options: ListenOptions = {},
+	options: ListenOptions & KeepAliveOptions = {},
 ) {
 	const entries = new Set<Entry>();
 	let closed = false;
@@ -52,13 +53,19 @@ export function modernSubscriptions(
 			request: Request,
 			runtime: Runtime,
 			build: (caps?: ServerCapabilities) => Server,
+			/** Aborts when the client disconnects. */
+			signal: AbortSignal = request.signal,
 		) {
 			// The SDK consumes the request before invoking its factory.
 			const body = await request
 				.clone()
 				.json()
-                .then((value): Record<string,unknown> => value && typeof value === "object" ? value as Record<string,unknown> : {})
-                .catch((): Record<string,unknown> => ({}));
+				.then((value): Record<string, unknown> =>
+					value && typeof value === "object"
+						? (value as Record<string, unknown>)
+						: {},
+				)
+				.catch((): Record<string, unknown> => ({}));
 			const bus = new InMemoryServerEventBus();
 			const clients = new Set<Client>();
 			const subscriptions = new Set<McpSubscription>();
@@ -76,7 +83,10 @@ export function modernSubscriptions(
 				async () => {
 					try {
 						if (body.method !== "subscriptions/listen") return build();
-						id = typeof body.id === "string" || typeof body.id === "number" ? body.id : null;
+						id =
+							typeof body.id === "string" || typeof body.id === "number"
+								? body.id
+								: null;
 						const parsed =
 							specTypeSchemas.SubscriptionsListenRequest["~standard"].validate(
 								body,
@@ -290,7 +300,12 @@ export function modernSubscriptions(
 						throw error;
 					}
 				},
-				{ legacy: "reject", responseMode: "auto", bus },
+				{
+					legacy: "reject",
+					responseMode: "auto",
+					bus,
+					keepAliveMs: options.keepAliveMs,
+				},
 			);
 			async function valid(watch: Watch) {
 				await recheckLive(
@@ -315,7 +330,7 @@ export function modernSubscriptions(
 				stopped = true;
 				failure = error;
 				if (entry) entries.delete(entry);
-				request.signal.removeEventListener("abort", onAbort);
+				signal.removeEventListener("abort", onAbort);
 				if (error) output?.error(error);
 				closing = (async () => {
 					if (graceful) await handler.close();
@@ -333,8 +348,8 @@ export function modernSubscriptions(
 			const onAbort = () => {
 				void stop();
 			};
-			request.signal.addEventListener("abort", onAbort, { once: true });
-			if (request.signal.aborted) onAbort();
+			signal.addEventListener("abort", onAbort, { once: true });
+			if (signal.aborted) onAbort();
 			try {
 				// Framework request wrappers can be fetch-compatible without carrying
 				// the native Request constructor brand. Copy their explicit fields.
@@ -351,7 +366,7 @@ export function modernSubscriptions(
 					throw setupError;
 				}
 				if (!entry) {
-					request.signal.removeEventListener("abort", onAbort);
+					signal.removeEventListener("abort", onAbort);
 					return response;
 				}
 				if (

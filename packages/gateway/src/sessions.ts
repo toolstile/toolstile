@@ -17,6 +17,7 @@ import {
 import { sha256Hex } from "./approval";
 import type { InteractionFlow } from "./continuations";
 import type { Kind, Runtime, Upstream } from "./index";
+import type { KeepAliveOptions } from "./keep-alive";
 import { upstreamLimits } from "./limits";
 import { type ReplayOptions, sessionReplay } from "./replay";
 
@@ -198,7 +199,7 @@ type Entry = {
 export function sessionHandler(
 	build: (runtime: Runtime, hooks: SessionHooks) => Server,
 	fallback: (request: Request, runtime: Runtime) => Promise<Response>,
-	options: SessionOptions & ReplayOptions = {},
+	options: SessionOptions & ReplayOptions & KeepAliveOptions = {},
 ) {
 	const sessions = new Map<string, Entry>();
 	let reserved = 0;
@@ -342,6 +343,7 @@ export function sessionHandler(
 					sessionIdGenerator: options.sessionIdGenerator ?? randomUUID,
 					enableJsonResponse: false,
 					eventStore: replay.store,
+					keepAliveMs: options.keepAliveMs,
 					onsessioninitialized: (id) => {
 						initialized = true;
 						if (entry) sessions.set(id, entry);

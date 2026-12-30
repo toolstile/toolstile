@@ -137,6 +137,34 @@ Upstream JSON-RPC batches are rejected before operation admission or network for
 
 MCP ingress reads at most 2 MiB of actual request bytes within ten seconds before SDK routing or complete JSON parsing, for modern/legacy and new/established requests. Overflow returns HTTP 413; stalled body reads return 408. Declared Content-Length does not bypass the streaming bound. Responses follow the limits below.
 
+## Keeping slow requests connected
+
+Proxies often close a connection that carries no data for a minute or more. Every event stream
+the gateway sends therefore carries a comment line (`: keepalive`) every 15 seconds. `keepAliveMs`
+in `createMcpGateway` changes the interval; 0 turns it off.
+
+| Request | While it runs silently |
+| --- | --- |
+| In a session (2025-03-26 to 2025-11-25) | Always an event stream, with comments |
+| Without a session, on those revisions | Becomes an event stream after 15 seconds |
+| 2026-07-28 | Becomes an event stream after 15 seconds, or at its first progress message |
+| 2026-07-28, from a client whose `Accept` leaves out `text/event-stream` | Nothing is sent until the JSON answer, so a proxy can still cut it |
+
+An answer ready within 15 seconds is plain JSON as before. The wait starts only after the request
+is parsed, authenticated and given to its method, so a refusal keeps its HTTP status. An error
+after that arrives as a JSON-RPC error in the stream. This includes the one error that 2026-07-28
+otherwise sends as HTTP 400 while a method runs, a missing client capability (`-32021`).
+
+Comments go only to the client. They are not progress: no time limit restarts, and nothing is
+sent to the upstream server. They stop when the request ends or the client disconnects. The
+stream asks proxies not to buffer it (`X-Accel-Buffering: no`). A proxy that buffers anyway, or
+limits a request's total time, can still cut a slow call.
+
+A host that embeds the gateway must keep what a request needs (its runtime, database and
+upstream access) until the response body ends, not only until `handle()` returns, and must pass
+the body on unbuffered. It must abort the request's signal or cancel the body when the client
+disconnects.
+
 ## Limits on upstream servers
 
 `src/limits.ts` defines every limit on what an upstream server may take or send. They are the
@@ -153,8 +181,8 @@ A progress message from the server restarts the 10 minutes but never the 60. The
 progress on every call and forwards it when the agent asked for it. A call that passes a limit
 fails with an error, is cancelled upstream and has its connection closed. The server may still
 have finished the action, so check before calling again. Agents have time limits of their own,
-often shorter. The time an agent has to answer a server's question (`continuationMs`, 10 minutes)
-starts at each question and does not count while the call runs.
+often shorter, and need not count [keep-alives](#keeping-slow-requests-connected) as progress.
+The time an agent has to answer a server's question (`continuationMs`, 10 minutes) starts at each question and does not count while the call runs.
 
 A connection that is closed for any reason (a limit, a cancelled request, changed access) returns
 no more results and sends no new request, even if a sign-in refresh or an answer arrives late.

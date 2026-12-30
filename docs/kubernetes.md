@@ -70,7 +70,7 @@ The Pod receives SIGTERM on termination, closes admission and streams and closes
 
 ## Ingress and TLS
 
-`deploy/kubernetes/ingress.example.yaml` is optional and deliberately outside the base. Select your installed ingress class, stable hostname and existing TLS Secret. Arrange certificates using your own infrastructure. The same HTTPS origin serves the app and `/mcp`; do not split MCP onto another hostname. Add controller-specific settings for long SSE timeouts and disabled response buffering/caching. Preserve authorization, cookies, MCP headers, methods and query bytes as described in [proxy guidance](containers.md#https-and-reverse-proxy). There is no universal Ingress annotation for streaming; validate with your actual controller. The Service remains ClusterIP and these manifests provision no LoadBalancer.
+`deploy/kubernetes/ingress.example.yaml` is optional and deliberately outside the base. Select your installed ingress class, stable hostname and existing TLS Secret. Arrange certificates using your own infrastructure. The same HTTPS origin serves the app and `/mcp`; do not split MCP onto another hostname. Add controller-specific settings for long SSE timeouts and disabled response buffering/caching; without buffering, silent tool calls [stay connected](containers.md#https-and-reverse-proxy) under an idle timeout of 60 seconds or more. Preserve authorization, cookies, MCP headers, methods and query bytes as described in [proxy guidance](containers.md#https-and-reverse-proxy). There is no universal Ingress annotation for streaming; validate with your actual controller. The Service remains ClusterIP and these manifests provision no LoadBalancer.
 
 ## Backup and recovery
 
