@@ -4,6 +4,7 @@ import ipaddr from "ipaddr.js";
 import { lookup, resolveDestination } from "./dns";
 import { boundResponse, untilAborted, upstreamLimits } from "./limits";
 import { isRedirectResponse } from "./redirects";
+import { tracker } from "./teardown";
 import { Agent, runsOnBun, send, sendPinned } from "./transport";
 
 export { untilAborted };
@@ -241,7 +242,7 @@ export function createDestinationPolicy(options: DestinationOptions = {}) {
 		const request = new Request(input, init);
 		// A stalled resolver or settings lookup must not outlive the caller's deadline.
 		request.signal.throwIfAborted();
-		const allow = await untilAborted(allowPrivate(), request.signal);
+		const allow = await untilAborted(tracker()(allowPrivate()), request.signal);
 		const url = new URL(request.url);
 		const entries = await validate(url, allow, request.signal);
 		request.signal.throwIfAborted();

@@ -14,6 +14,8 @@ export const upstreamLimits = {
 	callIdleMs: 10 * minute,
 	/** A tool call, prompt or resource read in total, whatever progress it reports. */
 	callTotalMs: 60 * minute,
+	/** Taking the notice that a request was cancelled, which outlives the request itself. */
+	cancelMs: 3_000,
 	/** One response, one event-stream message or one paginated list, after decompression. */
 	messageBytes: 16 * 1024 * 1024,
 };

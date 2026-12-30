@@ -20,6 +20,7 @@ import type { Kind, Runtime, Upstream } from "./index";
 import type { KeepAliveOptions } from "./keep-alive";
 import { upstreamLimits } from "./limits";
 import { type ReplayOptions, sessionReplay } from "./replay";
+import { tracker } from "./teardown";
 
 export function transportResponse(response: Response) {
 	const headers = new Headers(response.headers);
@@ -113,12 +114,16 @@ export function wireInteractions(
 		);
 	};
 	origin.flow?.guard(allowed);
-	async function forward<T>(work: () => Promise<T>) {
-		await allowed();
-		const result = await work();
-		await allowed();
-		return result;
-	}
+	const track = tracker();
+	const forward = <T>(work: () => Promise<T>) =>
+		track(
+			(async () => {
+				await allowed();
+				const result = await work();
+				await allowed();
+				return result;
+			})(),
+		);
 	const options = {
 		relatedRequestId: origin.context.mcpReq.id,
 		signal: origin.signal,
